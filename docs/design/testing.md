@@ -102,8 +102,8 @@ same check stays below; `--list` names them. Seven stay below `all` because no f
   (`test_invariant_beam_fibers.py`; 24 s CPU, 41 s GPU);
 - the small frame deployment to t = 1.3 against FEBio (`tests/test_tpvr_small_deploy.py`,
   `ShortTests`; 70 s CPU, 2.3 s GPU), the only check past the crimp;
-- the gradient of a small valve through its closing (`test_valve_gradient.py`, `SmallValve`; 9 s CPU,
-  33 to 50 s on a shared GPU), the fast case of the mitral closure in `all`.
+- the gradient of a small valve through its closing (`test_valve_gradient.py`, `SmallValve`; 11 to 13 s
+  CPU, about 75 s on a busy GPU), the fast case of the mitral closure in `all`.
 
 The times are warm, from the old note; no commit was recorded. A review on two RTX 6000 Ada found no
 other comprehensive test over about 30 s warm.

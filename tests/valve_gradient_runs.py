@@ -13,8 +13,8 @@ mode, and the test calls `check` for it in its own process.
 
 One check serves both cases. The base run keeps its States; `run_gradient`
 gives dJ/dp for two outputs J of the end-time State, one sweep each; then each
-of two parameters is moved up and down by a relative step and the model is run
-again. `check_parameter_gradients` (sensitivity/check.py) makes the same
+parameter is moved up and down by a relative step and the model is run again.
+What is compared is p dJ/dp, summed over the parameters that move together. `check_parameter_gradients` (sensitivity/check.py) makes the same
 comparison; it does not keep the times and the iterations of the runs, by which
 a wrong gradient is told from a path that changed, and takes one output.
 
@@ -25,7 +25,9 @@ Outputs
                         the pressure.
 
 Parameters: `c1` of the leaflet material and the rest length of one chord, not
-a slack one (its difference would be zero, which the test refuses).
+a slack one (its difference would be zero, which the test refuses). The small
+case also moves the pressure, the damping `C` and `c0` together, in one pair of
+runs: an error in one of them shows unless another cancels it.
 
 This file is not a test module: unittest discovery looks for test*.py.
 """
@@ -89,21 +91,31 @@ class Case:
     Args:
         name: The name of the case, for messages.
         chords: The discrete set whose leaflet ends give the edge displacement.
-        parameters: (key of `System.parameters()`, index in that array) of each
-            parameter moved. Entry 1 of the Lee-Sacks `material` is `c1`.
-        rel_step: The step of the differences, relative to the parameter.
+        moves: One entry per pair of runs, each a tuple of the parameters that
+            move together, as (key of `System.parameters()`, index in that
+            array). Entries 0 and 1 of the Lee-Sacks `material` are `c0`, `c1`.
+        rel_step: The step of the differences, relative to each parameter.
         traction_scale: The traction scale of the soft contact area.
     """
 
     name: str
     chords: str
-    parameters: tuple
+    moves: tuple
     rel_step: float
     traction_scale: float = 1.33
 
 
-SMALL = Case("small valve", "A", (("Leaflets.material", 1), ("A.rest_length", 1)), 1e-5)
-CLOSURE = Case("mitral closure", "A1", (("Part3.material", 1), ("A1.rest_length", 7)), 1e-6)
+SMALL = Case(
+    "small valve",
+    "A",
+    (
+        (("Leaflets.material", 1),),
+        (("A.rest_length", 1),),
+        (("Pressure.pressure", 0), ("mass damping.C", 0), ("Leaflets.material", 0)),
+    ),
+    1e-5,
+)
+CLOSURE = Case("mitral closure", "A1", ((("Part3.material", 1),), (("A1.rest_length", 7),)), 1e-6)
 
 
 def closure_model():
@@ -282,8 +294,8 @@ def check(case: Case, model, device: str, state: str = "end", say=None) -> dict:
     Returns:
         {"case", "state", "deterministic", "runs", "rows"}. A run has its
         `label`, `times`, `iterations` per step and `outputs`, the base run
-        first. A row has an `output`, a `parameter`, both derivatives (`sweep`,
-        `difference`) and their `relative` difference.
+        first. A row has an `output`, a `parameter`, both values of p dJ/dp
+        (`sweep`, `difference`) and their `relative` difference.
     """
     if state != "end":
         raise ValueError(f'state must be "end", got {state!r}')
@@ -330,23 +342,28 @@ def check(case: Case, model, device: str, state: str = "end", say=None) -> dict:
     del states
 
     rows = []
-    for key, index in case.parameters:
-        array = system.parameters()[key]
-        base = array.numpy().copy()
-        step = case.rel_step * abs(float(base.flat[index]))
-        parameter = f"{key}[{index}]"
+    arrays = system.parameters()
+    for move in case.moves:
+        base = {key: arrays[key].numpy().copy() for key, _ in move}
+        parameter = " and ".join(f"{key}[{index}]" for key, index in move)
         try:
             for sign in (1.0, -1.0):
-                moved = base.copy()
-                moved.flat[index] += sign * step
-                array.assign(moved)
+                moved = {key: values.copy() for key, values in base.items()}
+                for key, index in move:
+                    moved[key].flat[index] *= 1.0 + sign * case.rel_step
+                for key, values in moved.items():
+                    arrays[key].assign(values)
                 forward(f"{parameter} {sign * case.rel_step:+.0e}")
         finally:
-            array.assign(base)
+            for key, values in base.items():
+                arrays[key].assign(values)
         up, down = (r["outputs"] for r in runs[-2:])
         for name in outputs:
-            difference = (up[name] - down[name]) / (2.0 * step)
-            sweep = float(np.asarray(gradients[name][key]).flat[index])
+            difference = (up[name] - down[name]) / (2.0 * case.rel_step)
+            sweep = sum(
+                float(np.asarray(gradients[name][key]).flat[index]) * float(base[key].flat[index])
+                for key, index in move
+            )
             relative = abs(sweep - difference) / abs(difference) if difference else math.inf
             rows.append(
                 {
@@ -366,7 +383,8 @@ def check(case: Case, model, device: str, state: str = "end", say=None) -> dict:
 
 def path_text(runs) -> str:
     """The iterations of every run, and where a run leaves the path of the
-    base run: with the same counts throughout the sweep is the suspect."""
+    base run. The same counts throughout point to the sweep but do not prove the
+    same path: the contact pairs may still differ."""
     base = runs[0]
     lines = []
     for r in runs:
@@ -384,7 +402,10 @@ def path_text(runs) -> str:
                 line += "; the count of the base run in every step"
         lines.append(line)
     if all(r["iterations"] == base["iterations"] for r in runs):
-        lines.append("  Every run took the base run's iterations: suspect the gradient, not a changed path.")
+        lines.append(
+            "  Every run took the base run's iterations, which points to the gradient; the contact pairs are not "
+            "compared, so a changed path is not excluded."
+        )
     else:
         lines.append("  The runs took different iterations: the path may have changed, and the difference with it.")
     return "\n".join(lines)

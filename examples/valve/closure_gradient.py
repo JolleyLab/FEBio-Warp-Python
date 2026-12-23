@@ -3,7 +3,8 @@ an optimization with them, with a count of what the linear solver was asked.
 
 The input is the one of mitral_closure.py (FEBio model repository, project
 134): 7,200 quad4 shells, 100 chord springs, pressure, mass damping, leaflet
-self-contact, dynamic. Here it runs with the smooth contact tier
+self-contact, dynamic. Here it runs on the `febio_warp`
+preset (analysis/choices.py), with the smooth contact tier
 (contact/in_run.py), and then:
 
 1. The soft contact area at the end of the run (contact/objectives.py, with
@@ -28,7 +29,7 @@ section 6, "cuDSS on the device").
     uv run examples/valve/closure_gradient.py [device] [ascent steps] [largest change of a rest length per step]
 
 It needs a CUDA device and the optional "cudss" solver
-(solvers/linear/cudss.py). About 2 minutes for the gradient, and 2 more per
+(solvers/linear/cudss.py). About 2 minutes for the gradient (254 steps), and 2 more per
 ascent step, on a Quadro RTX 8000.
 """
 
@@ -41,6 +42,7 @@ import numpy as np
 import warp as wp
 
 import febio_warp.solvers.linear.cudss as cudss
+from febio_warp.analysis.choices import FEBIO_WARP
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.objectives import coaptation_measures
 from febio_warp.io import read_feb
@@ -109,7 +111,7 @@ def closure_and_gradient(system, measures, count, log):
 
 def main(device="cuda:0", ascent_steps=0, largest_change=0.5, log=print):
     wp.config.quiet = True
-    system = build_system(read_feb(CASE / "mitral_p2prolapse.feb"), device=device, contact="smooth")
+    system = build_system(read_feb(CASE / "mitral_p2prolapse.feb"), device=device, **FEBIO_WARP)
     measures = coaptation_measures(system, 0.1 * PRESSURE)
     count = SolverCount(system.device)
     parameters = system.parameters()
