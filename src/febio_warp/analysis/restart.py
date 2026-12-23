@@ -34,6 +34,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import SolveError, State, System
+from ..sensitivity.adjoint import hold_corrections, leaves_corrections
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
 from .steps import check_linear_solver, chosen_linear_solver, newton_strategy, roll_back
 
@@ -44,6 +45,7 @@ def _norm(x: wp.array) -> float:
     return float(np.sqrt(wp.utils.array_inner(x, x)))
 
 
+@leaves_corrections
 def rest_measures(system: System, state: State) -> dict:
     """How far `state` is from static equilibrium of the system as it now
     is, and how fast it moves.
@@ -67,10 +69,12 @@ def rest_measures(system: System, state: State) -> dict:
         max_acceleration  the largest nodal acceleration, likewise
 
     The system is set to the step of the state and its terms are brought to
-    the state.
+    the state. A prestrain constraint is read at the corrections of the
+    state, where its record has them.
     """
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
     system.set_step(state.step)
+    hold_corrections(system, state)
     system.update(state)
     internal, R = zeros(), zeros()
     for term in system.terms:
@@ -99,7 +103,7 @@ def rest_measures(system: System, state: State) -> dict:
 def _restore_terms(system: System, state: State) -> None:
     if state.restart is not None:
         keys = system.restart_keys()
-        for term in system.all_terms:
+        for term in system.history_holders():
             term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
@@ -112,8 +116,9 @@ def _with_record(system: System, state: State, source: State) -> State:
         # and a run continued from the result gave the first joint the
         # second's multipliers and the second none.
         keys = system.restart_keys()
-        terms = {keys[id(t)]: d for t in system.terms if (d := t.restart_data()) is not None}
-        state.restart = dataclasses.replace(source.restart, terms=terms)
+        acting = [*system.terms, *getattr(system, "augmentations", ())]
+        terms = {keys[id(t)]: d for t in acting if (d := t.restart_data()) is not None}
+        state.restart = dataclasses.replace(source.restart, terms=terms, equilibrated=True)
     return state
 
 

@@ -65,7 +65,7 @@ import warp as wp
 
 from ..assembly.system import State, System
 from ..materials.template_prestrain import check_triangles, template_prestrain_kernel
-from .adjoint import parameter_gradient
+from .adjoint import hold_corrections, leaves_corrections, parameter_gradient
 
 vec2d = wp.vec2d
 vec3d = wp.vec3d
@@ -91,6 +91,7 @@ def _domain(system: System, part: str):
     raise KeyError(f"no solid or shell part {part!r} in this system; it has {names}")
 
 
+@leaves_corrections
 def stress_measure(system: System, state: State, part: str, weights) -> float:
     """J = sum_e mean_q A_e : sigma_eq over one part at `state`.
 
@@ -110,6 +111,7 @@ def stress_measure(system: System, state: State, part: str, weights) -> float:
     domain = _domain(system, part)
     A = wp.array(np.asarray(weights, dtype=np.float64), dtype=mat33d, device=system.device)
     total = wp.zeros(1, dtype=wp.float64, device=system.device)
+    hold_corrections(system, state)
     domain.update(state)
     wp.launch(
         _projected_stress,
@@ -121,6 +123,7 @@ def stress_measure(system: System, state: State, part: str, weights) -> float:
     return float(total.numpy()[0])
 
 
+@leaves_corrections
 def stress_measure_gradient(system: System, state: State, part: str, weights):
     """`stress_measure` and its two partial derivatives at `state`.
 
@@ -136,6 +139,7 @@ def stress_measure_gradient(system: System, state: State, part: str, weights):
     A = wp.array(np.asarray(weights, dtype=np.float64), dtype=mat33d, device=system.device)
     total = wp.zeros(1, dtype=wp.float64, device=system.device, requires_grad=True)
     u = wp.clone(state.u, requires_grad=True)
+    hold_corrections(system, state)
     tape = wp.Tape()
     with tape:
         domain.update(state.at(u))

@@ -220,8 +220,11 @@ def start_effect(system, start) -> tuple:
     it (`_steps_read`), and the names of the terms whose material history
     spans it, which the sweeps themselves refuse but at time zero
     (sensitivity/over_steps.py, `_check_history_passes`)."""
-    begins = start.step == 0 and start.time == 0.0 and not getattr(start.restart, "equilibrated", False)
-    history = [] if begins else [term.name for term in system.all_terms if getattr(term, "history", False)]
+    from .sensitivity.over_steps import begins_the_run
+
+    history = (
+        [] if begins_the_run(start) else [term.name for term in system.all_terms if getattr(term, "history", False)]
+    )
     return _steps_read(system, start)[1], history
 
 
