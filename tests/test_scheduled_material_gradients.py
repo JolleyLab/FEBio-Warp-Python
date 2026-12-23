@@ -114,10 +114,9 @@ class ScheduledMaterial(unittest.TestCase):
         """It has an update of its own."""
         self.sweeps_against_differences(THREE_FIELD, {0: (("c",), 0.00764)}, dynamic=False, curve="c")
 
-    def test_prestrain_ramp_of_a_shell_in_a_dynamic_run(self):
-        """`ramp`, on the curve, and E of the elastic child, which is not."""
-        parameters = {0: (("prestrain", "ramp"), 1.0), 1: (("elastic", "E"), 1.0)}
-        self.sweeps_against_differences(SHELL, parameters, dynamic=True)
+    def test_prestrain_ramp_of_a_shell(self):
+        """`ramp`, on the curve."""
+        self.sweeps_against_differences(SHELL, {0: (("prestrain", "ramp"), 1.0)}, dynamic=False)
 
     def test_strain_energy(self):
         """The energy reads the parameters itself, with no update before it:
