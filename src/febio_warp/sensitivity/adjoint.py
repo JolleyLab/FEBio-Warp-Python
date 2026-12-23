@@ -503,6 +503,9 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
     node alone, a part that only inertia holds). Mass and mass damping have
     no gradient at an equilibrium, and get none.
 
+    The anchors of a tied or sticky interface are held at those of `state`,
+    which must have its restart record (`hold_history`).
+
     Returns (gradients, lambda), as `parameter_gradient`.
     """
     time_integration = system.time_integration
@@ -510,8 +513,8 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
         system.time_integration = None
         # `v_material`: for the refusal of a static state that holds a mass
         # damping force from a dynamic step before. None at a dynamic one.
-        at_rest = State(state.time, state.u, step=state.step, v_material=state.v_material)
-        hold_corrections(system, state)  # `at_rest` has no record
+        # `restart`: the anchors and the corrections it was solved with.
+        at_rest = State(state.time, state.u, step=state.step, v_material=state.v_material, restart=state.restart)
         return parameter_gradient(system, at_rest, dJ_du, linear_solver)
     finally:
         system.time_integration = time_integration
