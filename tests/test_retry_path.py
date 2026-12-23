@@ -37,7 +37,10 @@ time step that takes at least four iterations in a run without a fault (or
 three, or the most there are; the first, in an input of one time step). In the quick tier each term has run A and
 run B late by a non-finite residual (the four slowest terms in the
 comprehensive tier); the comprehensive tier adds every kind, after two
-iterations and late (the slide line's in the all tier).
+iterations and late (the slide line's in the all tier). On a GPU the quick
+tier has only `QUICK_ON_GPU` and sticky contact retried at the same time:
+with the deterministic modes, and an analysis made again in every run, the
+rest takes minutes there.
 
 Where FEBio's dump, which it reads back after a failed time step, leaves a
 value out, this code follows FEBio, and A and B differ (`FebioRetry`): the
@@ -84,6 +87,11 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 CUDA = DEVICE.startswith("cuda")
 #: On a GPU, relative to the largest displacement (the GPU rule).
 SAME = 1e-12
+
+
+def comprehensive_on_gpu(reason):
+    """`comprehensive_tier` on a GPU; the quick tier on the CPU."""
+    return comprehensive_tier(reason) if CUDA else lambda test: test
 
 
 def with_time_stepper(model, same_time=False):
@@ -365,7 +373,9 @@ class RetryPath(Runs):
                     self.assertEqual(found, [], msg=f"{name}: {label}")
 
 
-@comprehensive_tier("every kind of failure, after two iterations and late: 50 s on the CPU, 81 s on a GPU")
+@comprehensive_tier(
+    "every kind of failure, after two iterations and late: 50 s on the CPU; on a busy GPU this module took 23 minutes"
+)
 class RetryPathEveryKind(RetryPath):
     kinds, iterations = FAULT_KINDS, ("two", "late")
     # A non-finite residual late is RetryPath's own run B, the same fault at the
@@ -389,6 +399,10 @@ SLOW = ("slide line, augmented", "sticky, augmented", "invariant beam with fiber
 HELD = ("rigid lock, augmented", "revolute joint", "two revolute joints")
 
 
+#: What stays in the quick tier on a GPU, beside `SameTimeRetry.test_sticky`.
+QUICK_ON_GPU = ("in-situ stretch constraint",)
+
+
 def _add_tests():
     """One test per term, in each of the two classes."""
     for name in TERMS:
@@ -397,6 +411,8 @@ def _add_tests():
         every = lambda self, name=name: self.check(name)
         if name in SLOW:
             quick = comprehensive_tier("5 to 30 s: the runs of this term")(quick)
+        elif name not in QUICK_ON_GPU:
+            quick = comprehensive_on_gpu("the runs of this term with the deterministic modes")(quick)
         if name == "slide line, augmented":
             every = all_tier("seven runs B of the slide line; about 22 s on a GPU, the CPU not timed")(every)
         setattr(RetryPath, f"test_{slug}", quick)
@@ -406,6 +422,7 @@ def _add_tests():
 _add_tests()
 
 
+@comprehensive_on_gpu("six runs of the sliding pair")
 class FailedRun(unittest.TestCase):
     """D1 of Handoff BG: a time step that fails for good leaves every term
     at the last converged state, whatever failed. Before, only a failure on
@@ -449,6 +466,7 @@ class SameTimeRetry(Runs):
         self.check(FAULT_KINDS)
 
 
+@comprehensive_on_gpu("two runs of an input")
 class RestartBetweenActiveSteps(unittest.TestCase):
     """D4 of Handoff BG: a term with history that acts in steps 1 and 3, a
     run continued from a State inside step 2. The record of a State held
@@ -477,6 +495,7 @@ class RestartBetweenActiveSteps(unittest.TestCase):
                 np.testing.assert_array_equal(a.displacement, b.displacement, err_msg=f"time {b.time:g}")
 
 
+@comprehensive_on_gpu("the runs with the deterministic modes")
 class FebioRetry(Runs):
     """Where FEBio's dump leaves a value out, a retry here starts from what
     the failed attempt left, as FEBio's does, and A and B differ."""
