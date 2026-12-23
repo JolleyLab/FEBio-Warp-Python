@@ -374,7 +374,13 @@ class Records(Folder):
         def start(step=0, time=1.0, end=1.0, rotation_total=None):
             restart = mock.Mock(step_end=end, equilibrated=False)
             return mock.Mock(
-                step=step, time=time, v=None, v_material=None, restart=restart, rotation_total=rotation_total
+                step=step,
+                time=time,
+                v=None,
+                v_material=None,
+                u=mock.Mock(numpy=lambda: np.zeros(3)),
+                restart=restart,
+                rotation_total=rotation_total,
             )
 
         def system(terms=(), dynamic=None):
@@ -486,7 +492,7 @@ class Records(Folder):
             )
             return [text] if bad else []
 
-        out, vtk = self.dir / "sub" / "a.xplt", "../a user/elsewhere.vtkhdf"
+        out, vtk = self.dir / "sub" / "a.xplt", "../elsewhere.vtkhdf"
         path = self.write("private", f'reference = "{RETRY}"\ndump = 1\nkeep = [1.0]\n[control]\nlast_step = 1\n')
         with (
             mock.patch("febio_warp.io.write_vtkhdf"),
