@@ -311,9 +311,9 @@ T3 is next.
 sweep through the fiber history for the superelastic one (`tests/test_ring_inverse.py`). Every
 parameter moves the ring by a change of radius, so its shape fixes one number, the vessel's modulus
 with the device known; it is sensitive where ring and vessel are of comparable stiffness. Not
-checked against FEBio. The forward sweep refuses this run: `run_sensitivity` stops at its first
-state, a suspected false positive of `_require_smooth`, whose floor scales with the residual's
-reactions; use `run_gradient`. The superelastic ring crimped by forces deploys to these radii:
+checked against FEBio. On this run `run_sensitivity` gives the columns of the vessel's modulus and
+the contact penalty, and refuses those of the ring's law and the crimp load, which cross switches of
+the law; use `run_gradient`. The superelastic ring crimped by forces deploys to these radii:
 
 | Vessel modulus | Deployed radius | d(radius)/d(log E), reverse sweep |
 | --- | --- | --- |

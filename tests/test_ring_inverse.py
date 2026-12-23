@@ -23,7 +23,7 @@ What is tested
     superelastic ring  (all tier) the mean radius of the deployed ring as
                        the measurement, the Jacobian from the reverse sweep
                        through the history (`run_gradient`; the forward
-                       sweep refuses this run, section 13.5): the modulus
+                       sweep refuses its law, section 13.5): the modulus
                        is recovered from a start half as large
 
 Tolerances. Measured on a Quadro RTX 8000, December 3, 2026: the elastic
