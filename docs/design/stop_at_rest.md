@@ -46,9 +46,10 @@ such. A force measure is small long before the state is near
 ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)). A system with dependent entries (a
 rigid body with unknowns, a linear constraint) is refused: their move is not computed.
 
-**After a run** of `python -m febio_warp run` whose last step is dynamic, one line says how far the
-end is from equilibrium, whether that is within `settle_tol`, and how to ask for a settled input; a
-run file's record has the same under `settled`. It comes when every file is written and changes no
+**After a run** of `python -m febio_warp run` whose last step is dynamic, one line says whether the
+end is settled, how far from equilibrium it is, and how to ask for a settled input. Above `MAX_JUMP`
+of the part's displacement the distance is too rough to print, and the line gives the movement
+instead; a run file's record keeps it under `settled`, with `distance_is_rough`. The line comes when every file is written and changes no
 result or exit code; a check that cannot be made is said in the line. The displacements of the last
 interval are kept on the host for it, so it sees a swing. The FEBio-style command (`febio-warp -i`)
 has no such line: its log and screen stay FEBio's. Tests: `tests/test_settled_line.py`.

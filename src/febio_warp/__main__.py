@@ -38,8 +38,8 @@ A run of a run file also writes its record, `<output stem>.run.json`: the files,
 the settings as written and as run, the counts, and whether a gradient may be
 taken with them (run_record.py). An input given by itself has none.
 
-Where the last step is dynamic, the last line of `run` says how far its end is
-from static equilibrium and how to get an input that ends settled
+Where the last step is dynamic, the last line of `run` says whether its end is
+settled (at static equilibrium) and how to get an input that ends so
 (analysis/settled_line.py; docs/design/stop_at_rest.md).
 
 With `--axial-force`, `run` also writes the axial force of each truss part

@@ -43,10 +43,12 @@ class OfARun(unittest.TestCase):
 
     def test_an_end_that_is_not_settled(self):
         ran, (line,), record = self.run_file(CASES / "block.feb")
-        self.assertRegex(line, r"time 5, is about 0\.00017 .*0\.32 % of the largest .* part 'Part1'\), over the limit")
+        self.assertRegex(
+            line, r"^settled: no\. .*time 5, .* about 0\.00017 .*0\.32 % of the largest .* part 'Part1' \(limit"
+        )
         self.assertIn(ASK, line)
         self.assertEqual(ran.text.splitlines()[-1], line)  # after every file
-        self.assertFalse(record["settled"]["within"])
+        self.assertEqual((record["settled"]["within"], record["settled"]["distance_is_rough"]), (False, False))
         # As the check with every State of the run, the movement included.
         system = build_system(read_feb(CASES / "block.feb"), device=DEVICE)
         _, states = run(system, keep_states=True)
@@ -60,8 +62,26 @@ class OfARun(unittest.TestCase):
 
     def test_a_settled_end(self):
         _, (line,), record = self.run_file(CASES / "block_dynamic.feb")
-        self.assertTrue(line.endswith("within the limit of 0.01 %"), line)
+        self.assertRegex(line, r"^settled: yes\. .*\(limit 0\.01 %\)\.$")
         self.assertTrue(record["settled"]["within"])
+
+    def test_an_end_far_from_equilibrium(self):
+        _, (line,), record = self.run_file(CASES / "fold.feb")
+        self.assertRegex(
+            line, r"^settled: no\. .* too far to say how far\. Part 'Chords' moved \S+ in the last \d+ % of"
+        )
+        self.assertNotIn("about", line)
+        self.assertTrue(record["settled"]["distance_is_rough"])
+        self.assertGreater(record["settled"]["distance"], 0.0)
+
+    def test_the_length_of_the_interval_is_the_real_one(self):
+        # 10 time steps: one is longer than INTERVAL, and the movement is over it.
+        text = (CASES / "block.feb").read_text()
+        source = self.folder / "ten" / "block.feb"
+        source.parent.mkdir()
+        source.write_text(text.replace("<time_steps>50</time_steps>", "<time_steps>10</time_steps>"))
+        _, (line,), _ = self.run_file(source)
+        self.assertRegex(line, r"moved \S+ in the last 10 % of the step")
 
     def test_a_static_last_step_has_no_line(self):
         _, lines, record = self.run_file(CASES / "block_static.feb")
@@ -89,26 +109,32 @@ class OfARun(unittest.TestCase):
 
 
 class Words(unittest.TestCase):
-    def line(self, distance, movement, displacement=1.0):
+    def line(self, distance, movement, displacement=1.0, span=0.05):
         still = settle.PartMoves("still", 0.0, 1.0, None if movement is None else 0.0)
         part = settle.PartMoves("leaflet", distance, displacement, movement)
-        return settled_line.line(
-            settle.SettledCheck(2.0, distance, 1.0, 1, False, movement, [still, part], nothing=1e-12)
-        )
+        check = settle.SettledCheck(2.0, distance, 1.0, 1, False, movement, [still, part], nothing=1e-12)
+        return settled_line.line(check, span)
 
     def test_a_swing_through_the_equilibrium_is_not_called_settled(self):
         line = self.line(1e-6, 0.03)
-        self.assertIn("within the limit of 0.01 %, but it moved 0.03 just before, so it is not at rest", line)
-        self.assertIn("leaflet", line)
+        self.assertTrue(line.startswith("settled: no."), line)
+        self.assertIn("(limit 0.01 %), but part 'leaflet' moved 0.03 in the last 5 % of the step. ", line)
         self.assertIn(ASK, line)
-        self.assertIn("whether it still moves is not known", self.line(1e-6, None))
 
-    def test_a_distance_from_far_away_is_called_rough(self):
-        self.assertIn("rough figure), over", self.line(0.26, 0.0))
-        self.assertNotIn("rough", self.line(0.01, 0.0))
+    def test_a_movement_that_is_not_known(self):
+        near, far = self.line(1e-6, None), self.line(0.3, None)
+        self.assertTrue(near.startswith("settled: not known."), near)
+        self.assertTrue(far.startswith("settled: no."), far)
+        for line in (near, far):
+            self.assertRegex(line, "[Ww]hether it still moves is not known")
 
-    def test_a_part_with_no_displacement(self):
-        self.assertIn("no displacement to compare with), over", self.line(1e-3, 0.0, displacement=0.0))
+    def test_no_figure_from_far_away(self):
+        self.assertIn("about 0.04 ", self.line(0.04, 0.0))
+        for line in (self.line(0.0612, 0.02), self.line(0.0612, 0.02, displacement=0.0)):
+            self.assertTrue(line.startswith("settled: no."), line)
+            self.assertNotIn("0.061", line)
+            self.assertIn("art 'leaflet' moved 0.02", line)
+        self.assertIn("no displacement of its own", line)
 
 
 if __name__ == "__main__":

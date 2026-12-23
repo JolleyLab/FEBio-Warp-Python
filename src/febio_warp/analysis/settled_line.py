@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
 """The line `run` of the command line ends with where the last step is
-dynamic: how far the end is from static equilibrium (settle.py, `settled`).
+dynamic: whether the end is settled, and how far from static equilibrium it is
+(settle.py, `settled`). Above MAX_JUMP of the part's displacement that distance
+is too rough to print; the record of the run has it, marked.
 
 Design note: docs/design/stop_at_rest.md, decision SR8. FEBio counterpart:
 none (docs/design/beyond_febio.md, A37).
@@ -35,8 +37,10 @@ class EndOfRun:
         self.system, self.then = system, then
         self.last = len(system.model.steps) - 1
         control = system.model.steps[self.last].control
+        time_steps, size = int(control.get("time_steps", 10)), float(control.get("step_size", 0.1))
+        self.duration = time_steps * size
         # As `_Parts.moved` reads the interval, so that it finds these States.
-        self.length = (_interval(int(control.get("time_steps", 10))) - 1e-6) * float(control.get("step_size", 0.1))
+        self.length = (_interval(time_steps) - 1e-6) * size
         self.end, self.before = None, []
 
     def __call__(self, state) -> None:
@@ -68,7 +72,10 @@ class EndOfRun:
             reason = (" ".join(str(err).split()) or type(err).__name__).removeprefix("settled: ")
             reason = reason if len(reason) <= 120 else reason[:117] + "..."
             return f"settled: not checked, the run itself is complete ({reason})", {"not_checked": reason}
-        return line(found), _values(found)
+        # From the first State the movement was taken over: longer than the
+        # interval where a time step was.
+        span = (self.end.time - self.before[0].time) / self.duration if self.before else None
+        return line(found, span), _values(found)
 
 
 def _displacement(state, u) -> State:
@@ -80,8 +87,9 @@ def _on_host(state) -> State:
 
 
 def _shown(check: SettledCheck):
-    """The part to speak of: the farthest from equilibrium for its size, or,
-    if all are within the limit, the one that moves most for its size."""
+    """(the part to speak of, whether its distance is within the limit): the
+    farthest from equilibrium for its size, or, if all are within the limit,
+    the one that moves most for its size."""
     limit = lambda p: max(SETTLE_TOL * p.displacement, check.nothing, 1e-300)
     part = max(check.parts, key=lambda p: p.distance / limit(p))
     if part.distance > limit(part) or check.movement is None:
@@ -89,26 +97,41 @@ def _shown(check: SettledCheck):
     return max(check.parts, key=lambda p: max(p.distance, p.movement) / limit(p)), True
 
 
-def line(check: SettledCheck) -> str:
+def _rough(check: SettledCheck, part) -> bool:
+    """Whether the distance is a rough figure: it is of first order, and on a
+    mitral closure 6.5 where the equilibrium was 1.1 away. Also where the part
+    has no displacement to say what is far."""
+    if part.displacement <= check.nothing:
+        return part.distance > check.nothing
+    return part.relative > MAX_JUMP
+
+
+def line(check: SettledCheck, span: float | None = None) -> str:
+    """The line; `span` is the share of the last step the movement is over."""
     part, near = _shown(check)
     of = f"part {part.name!r}" if part.name else "the nodes in no part"
-    share = (
-        f"{100.0 * part.relative:.2g} % of the largest displacement of {of}"
-        if part.displacement > check.nothing
-        else f"in {of}, which has no displacement to compare with"
-    )
-    # First order: on a mitral closure 6.6 where the equilibrium was 1.1 away.
-    if part.displacement > check.nothing and part.relative > MAX_JUMP:
-        share += "; from this far a rough figure"
-    limit = f"the limit of {100.0 * SETTLE_TOL:g} %"
-    said = f"settled: the end, time {check.time:.6g}, is about {part.distance:.2g} from static equilibrium ({share}), "
+    at = f"At the end, time {check.time:.6g}, "
+    if check.movement is None or span is None:
+        moved = "whether it still moves is not known"
+    else:
+        moved = f"{of} moved {part.movement:.2g} in the last {100.0 * span:.2g} % of the step"
+    if _rough(check, part):
+        if part.displacement <= check.nothing:
+            where = f"{of} is not in static equilibrium, and has no displacement of its own to say how far it is"
+        else:
+            where = "the model is still far from static equilibrium, too far to say how far"
+        return f"settled: no. {at}{where}. {moved[0].upper()}{moved[1:]}. {ASK}"
+    said = f"{at}the model is about {part.distance:.2g} from static equilibrium, "
+    if part.displacement > check.nothing:
+        said += f"{100.0 * part.relative:.2g} % of the largest displacement of {of} (limit {100.0 * SETTLE_TOL:g} %)"
+    else:
+        said += f"in {of}, which has no displacement of its own"
     if check.within():
-        return said + f"within {limit}"
+        return f"settled: yes. {said}."
     if not near:
-        return said + f"over {limit}. {ASK}"
-    if check.movement is None:
-        return said + f"within {limit}, but whether it still moves is not known. {ASK}"
-    return said + f"within {limit}, but it moved {part.movement:.2g} just before, so it is not at rest. {ASK}"
+        return f"settled: no. {said}. {ASK}"
+    verdict = "not known" if check.movement is None else "no"
+    return f"settled: {verdict}. {said}, but {moved}. {ASK}"
 
 
 def _values(check: SettledCheck) -> dict:
@@ -119,6 +142,7 @@ def _values(check: SettledCheck) -> dict:
         "limit": SETTLE_TOL,
         "part": part.name,
         "distance": part.distance,
+        "distance_is_rough": _rough(check, part),
         "displacement": part.displacement,
         "movement": part.movement,
     }

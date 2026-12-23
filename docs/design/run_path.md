@@ -156,7 +156,7 @@ failed States with their sha256; the device; the settings as written (tables, fl
 `run_arguments()`); `Results.counts` per step, so cut-backs are counted and not read from log
 lines; `completed`, and from the exception of section 3 the failed time, the last converged time
 and the error; `gradients`; the seconds of the solve, with the dumps written in it; cuDSS counts; versions (as
-`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller adds blocks under a name of its
+`provenance`, with Warp, nvmath-python, cuDSS, CuPy); `settled` ([stop_at_rest.md](stop_at_rest.md)). A caller adds blocks under a name of its
 own with `add_block`. The cuDSS counts are sums over the run, without the maxima, which are the
 process's. It warns of nothing: what count of cut-backs is too many is the reader's to say.
 
