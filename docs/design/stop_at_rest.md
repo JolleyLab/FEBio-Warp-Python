@@ -3,8 +3,9 @@
 A run ends at the input's end time, as in FEBio, and that state is the default. A settled state is
 asked for, and is the end of an ordinary FEBio input that this package writes and FEBio runs.
 
-**Built** (`analysis/settle.py`): the check, the search and both written inputs. **Not built**: the
-command, the check's line in the summary of a run (SR8), keys of a run file. SR1, SR3, SR4 and SR7
+**Built** (`analysis/settle.py`): the check, the search and both written inputs; the check's line
+after a run (SR8, `analysis/settled_line.py`). **Not built**: a command that writes a settled input,
+keys of a run file. SR1, SR3, SR4 and SR7
 to SR9 are decided as proposed.
 
 ## 1. Summary
@@ -44,6 +45,13 @@ and does not depend on the time step. A static stiffness that cannot be solved w
 such. A force measure is small long before the state is near
 ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)). A system with dependent entries (a
 rigid body with unknowns, a linear constraint) is refused: their move is not computed.
+
+**After a run** of `python -m febio_warp run` whose last step is dynamic, one line says how far the
+end is from equilibrium, whether that is within `settle_tol`, and how to ask for a settled input; a
+run file's record has the same under `settled`. It comes when every file is written and changes no
+result or exit code; a check that cannot be made is said in the line. The displacements of the last
+interval are kept on the host for it, so it sees a swing. The FEBio-style command (`febio-warp -i`)
+has no such line: its log and screen stay FEBio's. Tests: `tests/test_settled_line.py`.
 
 One State cannot show a swing: a model that passes through its equilibrium at speed is near it.
 Given the run's States, the check also reports the **movement**: the largest distance of any node,
@@ -191,7 +199,7 @@ difference is 11 % (pressure) to 31 % (a rest length) smaller.
 | SR5 | Dropped: there are no windows | | |
 | SR6 | The default state | (a) the end time; (b) settled | (a): results compare with FEBio from the input |
 | SR7 | Which settled states to build | (b), (c), or both | Both, (b) unless (c) is named. (b) is one changed number and serves history; (c) is a root with a one-solve gradient |
-| SR8 | When the check is reported | (a) on request; (b) by the command after every dynamic run | (b), in our log only; not built |
+| SR8 | When the check is reported | (a) on request; (b) by the command after every dynamic run | (b), in our log only |
 | SR9 | How the input is written | (a) the original's XML edited; (b) `write_feb` of the model | (a): nothing else can change |
 
 The row of [beyond_febio.md](beyond_febio.md) comes with the code.

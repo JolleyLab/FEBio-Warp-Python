@@ -38,6 +38,10 @@ A run of a run file also writes its record, `<output stem>.run.json`: the files,
 the settings as written and as run, the counts, and whether a gradient may be
 taken with them (run_record.py). An input given by itself has none.
 
+Where the last step is dynamic, the last line of `run` says how far its end is
+from static equilibrium and how to get an input that ends settled
+(analysis/settled_line.py; docs/design/stop_at_rest.md).
+
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
 beside the plot file, and to a cell array of the VTKHDF file if one is written
@@ -686,6 +690,14 @@ def main(argv=None, log=None):
             run_file.keep, out, lambda path, state: write_kept(path, state, system, source=source), then=on_state
         )
 
+    # The line on how settled the end is (stop_at_rest.md, SR8). Not in the
+    # FEBio-style command, whose log and screen are FEBio's.
+    from .analysis.settled_line import EndOfRun, ends_dynamic
+
+    ending = None
+    if log is None and ends_dynamic(model):
+        ending = on_state = EndOfRun(system, then=on_state)
+
     if "the record" in written:
         from .run_record import RunRecord
 
@@ -746,6 +758,17 @@ def main(argv=None, log=None):
 
         for line in compare_plot_files(out, run_file.reference):
             say(line)
+    if ending is not None:
+        # After every file: whatever it meets, the run is complete.
+        line, values = ending.check(settings.linear_solver)
+        say(line)
+        if record is not None and recorded:
+            from .run_record import add_block, shareable
+
+            try:
+                add_block(record.path, "settled", shareable(values, record.path.resolve().parent))
+            except (OSError, ValueError) as err:
+                say(f"settled: not in the record: {err}")
     if kept is not None and kept.missing():
         say("\n".join(kept.missing()))
         return FILE_MISSING
