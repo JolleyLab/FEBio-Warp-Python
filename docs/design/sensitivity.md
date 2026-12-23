@@ -410,7 +410,7 @@ the template.
 | The input's `dtol` 1e-3 against 1e-9 | End contact area, 248 steps: within 2e-4, pressure 1.3e-3. Not general: 408 steps give p dJ/dp 4.0, at 1e-8 7.4, steps halved 12.5 | Project 134 closure, 2026-11-29, 2026-12-22 | Quadro RTX 8000, shared | cuDSS 1.0.0.35 | `4f5dccc9` | |
 | `check_tangent` at size | 504 evaluations for 86,400; exact to 2.8e-9, tape to 6e-16 | Project 134 closure, 2026-11-30 | Quadro RTX 8000, shared | not recorded | not recorded | |
 | Forward sweep, 100 directions | 1.2 to 1.6 reverse sweeps | The same, 2026-11-30 | Quadro RTX 8000, shared | cuDSS 0.8.0.10 | not recorded | [record](../../findings/2026-11-30_forward-sweep-cost-closure.md) |
-| Device run gradient | `c`, `k1` within 0.8 % | Project 152, 2026-12-07 | GPU, shared | not recorded | not recorded | [record](../../findings/2026-12-07_gradients-project-152.md) |
+| Device run gradient | `c`, `k1` within 0.8 %; remeshed, 1.2 % (`application_matrix.json`) | Project 152, 2026-12-07, 2026-12-22 | GPU, shared | | | [record](../../findings/2026-12-07_gradients-project-152.md) |
 
 ## 18. Tests
 

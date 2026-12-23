@@ -301,6 +301,7 @@ DOMAINS = {
         "test_suites.py",
         "test_run_tests.py",
         "test_time_applications.py",
+        "test_application_matrix.py",
         "test_ab_sweep.py",
         "test_compare_with_reference.py",
         "test_run_record.py",
