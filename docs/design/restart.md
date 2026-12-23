@@ -124,8 +124,8 @@ flowchart LR
 3. **On a term**: `restart_data()` gives host arrays by key, or None; `set_restart_data(data, state)`
    puts them back; `has_history()` and `history_shapes()` say what a State read onto it must hold.
 4. **`equilibrate(system, state, method="auto")`** ([analysis/restart.py](../../src/febio_warp/analysis/restart.py))
-   solves at the time of `state` with the system as it now is, from `state`, and returns a State
-   with the same record.
+   solves from `state`, with its time, `relative` offsets and `rigid` nodes and the system as it
+   is, and returns a State with the same record.
    - `"static"`: Newton on the static equations with the step's settings; a dynamic state comes back
      at rest, a static one after a dynamic step with the velocities it holds.
    - `"dynamic"`: the step goes on past its end in time steps of the State's `dt`, loads following
