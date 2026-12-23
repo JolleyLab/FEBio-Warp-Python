@@ -145,8 +145,15 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
   rest. A static step after a dynamic one holds FEBio's predictor of v and a (its own beta and
   gamma), and what later states pass to them goes back through its transpose. Refused there: mass
   damping acting in the static step ([steps.md](steps.md), section 13).
-- **Initial accelerations.** With M a_0 = F(0, p) (`FESolidSolver2::InitAccelerations`) the sweep
-  ends with one solve with the mass matrix and a reverse pass of the external forces and the mass.
+- **Initial accelerations.** M a_0 = F(0, p) holds at time zero of the first step only
+  (`FESolidSolver2::Init`): a list that begins there (`begins_the_run`) ends with a mass solve and a
+  reverse pass of the external forces and the mass; also for a load of value 0 under a curve not 0
+  at time zero (under a ramp from 0, F does not move).
+- **From a saved State**, `[start, *states]`, the derivative leaves out what p did before. Where the
+  rest depends on the start (`start_matters`: not from inside a static step), both sweeps require
+  `start_fixed=True` and refuse a list without its start. FEBio has no adjoint; its fitting module
+  runs the whole model for each difference (`FEOptimizeData::FESolve`), so a start-fixed gradient is
+  asked for by name.
 - **alpha_f below 1.** The configuration alpha_f u_n + (1 - alpha_f) u_{n-1} and the damping
   velocity are formed on the step's tape, so they pass back ([dynamics.md](dynamics.md), section
   12). Refused: alpha_f = 1/2 with the midpoint correction; a State without `u_alpha`.
@@ -154,8 +161,8 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
   where step s starts. The sweep sums dJ/du_n at those components over step s and adds the sum to
   the start state. The adjoint of one state refuses such a run. Refused: States that start inside
   such a step; any `rigid` condition declared in a later step.
-- **Every state, in order.** A gap in time is a `ValueError`. With history, each State must start
-  from the array the State before it ended with (`_check_history_passes`). D9 of restart.md: States
+- **Every state, in order**, each computed from the one before (`check_order`), else `ValueError`. With
+  history, each State must start from the array the State before it ended with (`_check_history_passes`). D9 of restart.md: States
   that span a restart or came from a file are refused (`NotImplementedError`): a continued run restores
   history by value. The forward sweep shares the check ([restart.md](restart.md), R12).
 - A static run without history goes to `parameter_gradient`; `run_gradient` refuses it.
@@ -410,7 +417,7 @@ the template.
 | --- | --- |
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
-| `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
+| `test_gradient_from_a_start.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |

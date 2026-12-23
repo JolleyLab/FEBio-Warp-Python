@@ -68,7 +68,9 @@ def chord_tension(system: System, state: State, weights: dict) -> float:
     return sum(float(np.dot(w.numpy(), term.axial_force(state).numpy())) for term, w in _weights(system, weights))
 
 
-def chord_tension_gradient(system: System, states: list, weights: dict, linear_solver: str = "auto"):
+def chord_tension_gradient(
+    system: System, states: list, weights: dict, linear_solver: str = "auto", start_fixed: bool = False
+):
     """J = sum_i w_i N_i at the last state of a run, and dJ/dp for every
     parameter array of the system.
 
@@ -80,6 +82,11 @@ def chord_tension_gradient(system: System, states: list, weights: dict, linear_s
             enough for a static run.
         weights: {truss part name: one weight per truss, or one number}.
         linear_solver: As for the forward run.
+        start_fixed: As for `run_gradient`, for a run with a dynamic step
+            continued from a saved State: that State counts as not depending
+            on the parameters, so the result is not the gradient of the
+            whole run. With a single State only the direct part is left,
+            what the tension itself reads of the parameters.
 
     Returns:
         (J, gradients), the gradients keyed like `system.parameters()`.
@@ -104,7 +111,7 @@ def chord_tension_gradient(system: System, states: list, weights: dict, linear_s
     direct = {key: array.grad.numpy().copy() for key, array in params.items()}
     tape.zero()
     if any(s.v is not None for s in states):
-        gradients = run_gradient(system, states, {-1: dJ_du}, linear_solver)
+        gradients = run_gradient(system, states, {-1: dJ_du}, linear_solver, start_fixed=start_fixed)
     else:
         gradients, _ = parameter_gradient(system, last, dJ_du, linear_solver)
     return float(J.numpy()[0]), {key: gradients[key] + direct[key] for key in params}
