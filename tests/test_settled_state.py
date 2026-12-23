@@ -165,7 +165,7 @@ class Search(unittest.TestCase):
             if whole:
                 runs.append(time_steps)
                 if len(runs) == 1:
-                    found.distance = np.inf
+                    found.singular = True
             return found
 
         with mock.patch.object(settle, "_settled", side_effect=judged):
@@ -206,6 +206,64 @@ class Search(unittest.TestCase):
         with self.assertRaisesRegex(settle.NotSettled, "no static step"):
             self.write(text, settle="static")
 
+    def test_a_static_root_that_is_unstable(self):
+        # The truss with a rise of 3 at 0.97 of the load that snaps it, 1.4929
+        # by its closed form. The motion slows down near the top of its path,
+        # where Newton finds the unstable equilibrium, and ends at -6.504.
+        text = (CASES / "truss.feb").read_text()
+        for old, new in ((">0,0,1<", ">0,0,3<"), (">-0.2<", ">-1.4481<"), ("<C>0.3<", "<C>2<"), ("s>38<", "s>20<")):
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+
+        def end(judge):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(settle, "unstable_directions", judge):
+                source, out = pathlib.Path(folder) / "in.feb", pathlib.Path(folder) / "out.feb"
+                source.write_text(text)
+                written = settle.write(source, out, settle="static", device=DEVICE)
+                system, states, _ = final(out)
+            z = states[-1].u.numpy()[system.fields.entries_of("displacement", [2])[0], 2]
+            return float(z), written, system, states
+
+        counted = settle.unstable_directions
+        z, written, system, states = end(lambda *_: (None, "not looked at"))
+        self.assertAlmostEqual(z, -1.5668, places=3)
+        self.assertIsNone(written.unstable)  # taken, and said
+        self.assertEqual(written.unstable_why, "not looked at")
+        self.assertEqual(counted(system, states[-1]), (1, ""))
+        # The system is left as it was at the State.
+        self.assertLess(settle.settled(system, states[-1]).relative, 1e-9)
+        z, written, system, states = end(counted)
+        self.assertAlmostEqual(z, -6.5040, places=3)
+        self.assertEqual((written.unstable, written.unstable_why), (0, ""))
+
+    def test_a_part_that_comes_to_rest_where_it_started(self):
+        # The block with its load taken off at once: there is no displacement
+        # to take a share of, and the error names the length to give.
+        text = (CASES / "block.feb").read_text().replace("<pt>20,1</pt>", "<pt>1,0</pt>")
+        for kind, key in (("dynamic", "settle_length"), ("static", "jump_length")):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(settle.NotSettled, f"give {key}"):
+                    self.write(text, settle=kind, max_factor=1.5)
+                written = self.write(text, settle=kind, settle_length=1e-4, jump_length=1e-2)
+                self.assertTrue(written.check.within(length=1e-4))
+
+    def test_each_part_against_its_own_size(self):
+        # A part that moves a thousandth of another, and nodes that are carried.
+        part = lambda name, size, distance: settle.PartMoves(name, distance, size, 0.0)
+        check = lambda *parts: settle.SettledCheck(1.0, 1e-3, 1.0, 1, movement=0.0, parts=list(parts), nothing=1e-12)
+        self.assertTrue(check(part("a", 1.0, 5e-5), part("b", 1e-3, 5e-8)).within(1e-4))
+        self.assertFalse(check(part("a", 1.0, 5e-5), part("b", 1e-3, 5e-7)).within(1e-4))
+        self.assertTrue(check(part("a", 1.0, 5e-5), part("b", 0.0, 1e-13)).within(1e-4))  # round-off
+        self.assertFalse(check(part("b", 0.0, 1e-9)).within(1e-4))
+        self.assertTrue(check(part("b", 0.0, 1e-9)).within(1e-4, length=1e-8))
+        self.assertIn("'b'", str(check(part("a", 1.0, 5e-5), part("b", 1e-3, 5e-7))))
+        system = build_system(read_feb(CASES / "fold.feb"), device=DEVICE)
+        parts = settle._Parts(system)
+        self.assertEqual([name for name, _ in parts.parts], [b.name for b in system.model.mesh.blocks])
+        free = np.asarray(system.fields.free)
+        for _, entries in parts.parts:
+            self.assertTrue((free[entries] != 0.0).any(axis=1).all())
+
     def test_an_undamped_model_never_settles(self):
         text = re.sub(r'<body_load elem_set="Part1".*?</body_load>', "", (CASES / "block.feb").read_text(), flags=re.S)
         with self.assertRaises(settle.NotSettled) as caught:
@@ -221,7 +279,7 @@ class WrittenInput(unittest.TestCase):
         for kind in ("dynamic", "static"):
             with self.subTest(case=case, kind=kind), tempfile.TemporaryDirectory() as folder:
                 out = pathlib.Path(folder) / "out.feb"
-                settle.write(CASES / f"{case}.feb", out, settle=kind, device=DEVICE)
+                settle.write(CASES / f"{case}.feb", out, settle=kind, max_factor=8.0, device=DEVICE)
                 self.assertEqual(out.read_bytes(), (CASES / f"{case}_{kind}.feb").read_bytes())
 
     def test_the_block(self):

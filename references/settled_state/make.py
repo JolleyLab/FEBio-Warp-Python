@@ -37,6 +37,10 @@ from make_references import make_reference  # noqa: E402
 from febio_warp.analysis.settle import write  # noqa: E402
 
 
+#: Where the default of `write` is too short.
+MAX_FACTOR = {"fold": 8.0}
+
+
 def block() -> str:
     text = (SMALL / "inputs" / "bk_mass_damping.feb").read_text()
     text = text.replace("<time_steps>200</time_steps>", "<time_steps>50</time_steps>")
@@ -97,7 +101,7 @@ def main():
         source.write_text(make())
         for kind in ("static",) if case == "truss" else ("dynamic", "static"):
             deck = HERE / f"{case}_{kind}.feb"
-            write(source, deck, settle=kind, device=args.device)
+            write(source, deck, settle=kind, max_factor=MAX_FACTOR.get(case, 5.0), device=args.device)
             with tempfile.TemporaryDirectory() as work:
                 work = pathlib.Path(work)
                 ref = make_reference(args.febio, deck, work, "source build, Linux, MKL Pardiso, one thread", out=work)

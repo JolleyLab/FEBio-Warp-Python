@@ -53,6 +53,11 @@ velocity is largest, so the movement is too. The interval is 5 % of the step's d
 at least 0.3 of its amplitude in it for a period up to the duration of the step, and less for a
 slower one.
 
+**Part by part.** Every length is taken for each part (`Mesh.blocks`) and compared with that part's
+own largest displacement, so a small motion is not hidden by a large one elsewhere. Nodes whose every
+component is prescribed are left out. A part that comes to rest where it started has no displacement
+to take a share of: the error then names the length to give (`settle_length`, `jump_length`).
+
 The movement is not known, and the State does not count as settled, where the States of every time
 step of the interval are not given: one State alone, or those kept at must points. If the last time
 step is longer than the interval, the State before it is used.
@@ -64,7 +69,20 @@ again at a State it reaches by itself, so no time step is clipped.
 - (b): the first time at which the distance and the movement are both within `settle_tol`.
 - (c): the static step that will be written is run from each such time. Taken is the second time in a
   row from which it converges to one State, within `settle_tol`, with the movement before it and the
-  move of the static step both within `max_jump` (`MAX_JUMP`, 5 % of the largest displacement).
+  move of the static step both within `max_jump` (`MAX_JUMP`, 5 %; or `jump_length`), at an
+  equilibrium that is not unstable.
+
+**An unstable root is refused** (`unstable_directions`, `solvers/linear/inertia.py`): Newton finds an
+equilibrium the motion only passes as readily as one it ends at. Counted are the eigenvalues of the
+symmetric part of the exact static tangent, scaled to a largest entry of 1 in each row, below -1e-10:
+the negative pivots of one symmetric factorization with that shift. On a GPU from cuDSS (its inertia,
+which its documentation gives for the symmetric type, and its count of perturbed pivots); on the CPU
+from SciPy's sparse LU with its pivots on the diagonal. With a perturbed pivot, one off the diagonal
+or an inaccurate solve the count is "not known": the root is then taken, and `Written.unstable` is
+None with the reason, never 0. None negative means stable. The reverse holds for a symmetric
+tangent; a follower load that is not conservative can make a stable root be refused. At the root of
+the closure (tangent asymmetric by 1e-4) the count is known, 0 at every shift from 1e-6 to 1e-12, and
+the eigenvalue nearest zero is 2e-5.
 
 That is a proposal. **The input to be written is then run from its start** and written only if its own
 end meets the same conditions, so what `write` reports is what the file gives. If not, the search
@@ -72,10 +90,18 @@ goes on, twice as far each time. If none is found, `NotSettled` (SR4). `Written`
 run, and for (c) the largest move of the static step (`jump`). The cost is that of a second run: for
 (b) twice the time steps of the written input, on the closure 720 in place of 360.
 
-**Limits.** The conditions are lengths, and no proof that the motion ends there. A model with two
-equilibria closer than `max_jump`, or one that passes an equilibrium slowly, can be given the wrong
-one. A static root can be an unstable equilibrium: the sign of the stiffness is not looked at. A
-swing slower than the step is seen less well.
+**Limits.** What is checked is lengths, and for (c) the stiffness at one State; neither proves that
+the motion ends there. Not seen:
+
+- flutter: an equilibrium with a stable stiffness that a non-conservative load makes oscillate;
+- a wrong stable root, where two lie closer than `max_jump` or the model passes one slowly;
+- stiffness lost just ahead of the State: contact about to lift off, a chord about to go slack;
+- a material with history that still relaxes, under (b): slower than the interval shows;
+- a part carried by a prescribed motion: its displacement is large, and so is its share;
+- a swing slower than the step, less well.
+
+An input is judged for the parameters it was written with. An optimization that changes them judges
+again as they change: the line of SR8, with the jump and the stability for (c).
 
 **The written input** is the original's text with these elements changed and nothing else:
 
@@ -110,7 +136,7 @@ root under the appended step's pressure, whose gradient is under that name,
 `<load> #2.pressure` for an input of one step (`#3` for one of two, and so on), and the gradient of
 the dynamic steps' is zero. The
 gradient of the one pressure of the original input is the sum over the names; for a difference, all
-of them are changed.
+of them are changed. A helper that adds them up is not built.
 
 **The standing test of the valve gradient.** First (a): the sweep against central differences of
 whole runs, at a tight `dtol` and `etol` and on a fixed time grid, both stated. With (c): the
@@ -132,7 +158,8 @@ damping after it.
 2. A shell fold with chords and contact: the same; (c)'s gradient, one chord
    slack, against the sweep and differences of whole runs.
 3. Two shallow bars that snap through, from whose first intervals the static step goes to a root 1e5
-   away: (c) ends where the motion does, in FEBio too, or is refused.
+   away: (c) ends where the motion does, in FEBio too, or is refused; near the
+   snap load, the unstable root is refused. The count alone: `tests/test_inertia.py`.
 4. A time stepper: the end judged is that of the written input. What a written input changes, and
    each refusal.
 5. The project 134 closure, `all` tier: the search, both written inputs, the gradients.

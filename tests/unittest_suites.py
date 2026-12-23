@@ -191,6 +191,7 @@ DOMAINS = {
         "test_cudss_failure.py",
         "test_cudss_guard.py",
         "test_cudss_scaling.py",
+        "test_inertia.py",
         "test_cudss_settings.py",
         "test_cudss_precision.py",
         "test_cudss_refine_auto.py",
