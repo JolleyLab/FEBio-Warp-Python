@@ -56,7 +56,10 @@ Held fixed
     The difference of the residual is taken at fixed displacements, so the
     pairs are those of the state. A direction that moves a parameter across
     a corner of a law within h is differenced across it: use a smooth law,
-    or a smaller `rel_step`.
+    or a smaller `rel_step`. For the rest lengths of trusses and springs
+    and the anchors of trusses this is looked for at every state, and warned
+    of (`_Directions.warn_at_corner`). Not for the `slack_length` of a
+    tension-only spring, a constant of its material that places the corner.
 
 Materials with history (docs/design/nitinol.md, stage 3)
     A part whose material has history at its integration points adds the
@@ -92,7 +95,10 @@ Materials with history (docs/design/nitinol.md, stage 3)
 
 Limits of this template
     Those of the reverse sweep: no density as a
-    parameter, sticky contact refused. Outputs are displacements; an output
+    parameter, sticky contact refused. Refused here and followed there: a
+    condition with `relative` that a later step puts on components that were
+    free before. Refused by both: the same with `rigid`, and a three-field
+    solid with `laugon` 1. Outputs are displacements; an output
     that reads parameters directly has its direct part in `output_jacobian`,
     which differences the output along the direction and its column.
 """
@@ -100,8 +106,8 @@ Limits of this template
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import time
+import warnings
 
 import numpy as np
 import warp as wp
@@ -109,9 +115,19 @@ import warp as wp
 from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
+from ..discretization.fields import FREE
+from ..elements.discrete_domain import DiscreteDomain
+from ..elements.truss_domain import TrussDomain
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
-from .over_steps import _check_history_passes
+from .adjoint import (
+    at_step_of_state,
+    hold_corrections,
+    leaves_corrections,
+    refuse_current_weights,
+    step_of,
+)
+from .over_steps import _check_history_passes, check_beginning, check_order
 
 vec3d = wp.vec3d
 
@@ -143,6 +159,10 @@ def _timed(system: System, key: str, start: float) -> None:
 #: magnitudes (a modulus of 1e5 beside a smoothing strain of 1e-2), so the
 #: fraction is small.
 NEGLIGIBLE = 1e-9
+
+#: A slope of the force of a truss or spring that differs by more than this
+#: part between the two ends of a difference is a corner of its law.
+CORNER = 1e-2
 
 #: Weights of the difference (offset in units of h, weight): the derivative
 #: is sum(weight * R(p + offset h dp)) / h.
@@ -368,6 +388,7 @@ class _Directions:
                 moved = np.flatnonzero(dp.reshape(dp.shape[0], -1).any(axis=1))
                 self.reach[j] = np.unique(np.asarray(entries[key])[moved])
         self.mass_writers = {id(term) for term, _ in getattr(system, "_mass_writers", [])}
+        self.corner_warned = False
 
     def __len__(self) -> int:
         return len(self.directions)
@@ -379,6 +400,74 @@ class _Directions:
     def _restore(self, j: int) -> None:
         for key in self.directions[j]:
             self.arrays[key].assign(self.base[key])
+
+    def _length_changes(self, term) -> tuple:
+        """(the most a difference along one direction changes the length
+        minus the rest length of each element of `term`, {parameter key: the
+        elements it moves}), with the axes of the last update. The changes
+        of a direction add with their signs: an anchor moved along a chord
+        whose rest length follows changes nothing, and one moved across the
+        chord neither, to first order."""
+        most, keys = np.zeros(term.count), {}
+        widest, axis = max(offset for offset, _ in self.stencil), term.data["axis"].numpy()
+        for d, h in zip(self.directions, self.steps):
+            change = np.zeros(term.count)
+            for key, dp in d.items():
+                if self.owner.get(key) is not term or not key.endswith((".reference_position", ".rest_length")):
+                    continue
+                moved, part = np.asarray(dp, dtype=np.float64), np.zeros(term.count)
+                if key.endswith(".reference_position"):
+                    part += ((moved[:, 1] - moved[:, 0]) * axis).sum(axis=1)
+                else:
+                    of_a_set = isinstance(term, DiscreteDomain) and term.set_slices
+                    start = term.set_slices[key[: -len(".rest_length")]][1] if of_a_set else 0
+                    part[start : start + len(moved)] -= moved
+                change += part
+                keys[key] = keys.get(key, False) | (part != 0.0)
+            most = np.maximum(most, widest * h * abs(change))
+        return most, keys
+
+    def warn_at_corner(self, state: State) -> None:
+        """One warning per call if a difference at `state` takes a truss or
+        a spring across a corner of its law: the slope of its force differs
+        on the two sides, and the column would be a mean of both. Looked for
+        along the rest lengths and anchors; not along a constant of the
+        material that places the corner (the `slack_length` of a spring)."""
+        if self.corner_warned:
+            return
+        system, owners = self.system, {id(self.owner.get(key)) for d in self.directions for key in d}
+        for term in system.terms:
+            if id(term) not in owners or not isinstance(term, (TrussDomain, DiscreteDomain)):
+                continue
+            # A law with history is looked at by `_require_smooth`.
+            if getattr(term, "history", False) or term.law.febio_type.startswith("smooth"):
+                continue
+            term.update(state)
+            most, keys = self._length_changes(term)
+            if not most.any():
+                continue
+            base, slopes = term.rest_length.numpy().copy(), []
+            for sign in (1.0, -1.0):
+                term.rest_length.assign(base + sign * most)
+                term.update(state)
+                slopes.append(term.data["axial_tangent"].numpy().copy())
+            term.rest_length.assign(base)
+            term.update(state)
+            free = system.fields.free.any(axis=1)[term.emap.numpy()].any(axis=1)
+            across = free & (abs(slopes[0] - slopes[1]) > CORNER * np.maximum(abs(slopes[0]), abs(slopes[1])))
+            if across.any():
+                self.corner_warned = True
+                names = " and ".join(repr(key) for key, moved in keys.items() if moved[across].any())
+                warnings.warn(
+                    f"forward sensitivities with respect to {names}: at the state of time {state.time:g} the "
+                    f"difference takes {int(across.sum())} element(s) across a corner of their law (a tension-only "
+                    "chord near its rest length), and other states may do the same. The column is a mean of the two "
+                    "sides there, not the gradient of the run. Use a smaller rel_step (or `steps`), or the reverse "
+                    "sweep (run_gradient; parameter_gradient for a static state)",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
 
     def groups(self) -> tuple:
         """(alone, shared) for the current analysis step: the directions
@@ -445,34 +534,46 @@ class _Directions:
         for j in alone:
             call = self._local_call(self.directions[j], evaluate, local_evaluate, acting)
             h = self.steps[j]
-            for offset, weight in self.stencil:
-                self._set(j, offset)
-                STATS["residual_evaluations"] += 1
-                wp.launch(
-                    _add_to_row,
-                    dim=system.n,
-                    inputs=[call(), weight / h, system.free, j],
-                    outputs=[out],
-                    device=system.device,
-                )
-            self._restore(j)
+            try:
+                for offset, weight in self.stencil:
+                    self._set(j, offset)
+                    STATS["residual_evaluations"] += 1
+                    wp.launch(
+                        _add_to_row,
+                        dim=system.n,
+                        inputs=[call(), weight / h, system.free, j],
+                        outputs=[out],
+                        device=system.device,
+                    )
+            finally:
+                self._restore(j)
         for group in shared:
             # Directions that reach no free entry in common: moved together,
             # and each takes the entries it reaches from the one evaluation.
             call = self._local_call(group["delta"], evaluate, local_evaluate, acting)
-            for offset, weight in self.stencil:
-                for key, delta in group["delta"].items():
-                    self.arrays[key].assign(self.base[key] + offset * delta)
-                STATS["residual_evaluations"] += 1
-                wp.launch(
-                    _add_shared,
-                    dim=group["entry"].shape[0],
-                    inputs=[call(), weight, group["scale"], group["member"], group["entry"], system.free],
-                    outputs=[out],
-                    device=system.device,
-                )
-            for key in group["delta"]:
-                self.arrays[key].assign(self.base[key])
+            try:
+                for offset, weight in self.stencil:
+                    for key, delta in group["delta"].items():
+                        self.arrays[key].assign(self.base[key] + offset * delta)
+                    STATS["residual_evaluations"] += 1
+                    wp.launch(
+                        _add_shared,
+                        dim=group["entry"].shape[0],
+                        inputs=[call(), weight, group["scale"], group["member"], group["entry"], system.free],
+                        outputs=[out],
+                        device=system.device,
+                    )
+            finally:
+                for key in group["delta"]:
+                    self.arrays[key].assign(self.base[key])
+
+
+def _free_before(system: System, entries, component=slice(None)) -> bool:
+    """True if any of these components was an unknown in a step before the
+    current one, so that the place this step finds it in depends on the
+    parameters. One that was fixed or prescribed all along is where the
+    input put it."""
+    return any((s.bc[entries][:, component] == FREE).any() for s in system.fields.steps[: system.step])
 
 
 def _check_terms(system: System) -> None:
@@ -481,7 +582,33 @@ def _check_terms(system: System) -> None:
             "sensitivities through a system with dependent entries (a rigid body with unknowns, a linear "
             "constraint) are not built"
         )
+    # The conditions of the current step whose targets depend on the state the
+    # step starts from: the columns carried here do not include that path. A
+    # step without one is not refused, nor is one whose condition finds its
+    # components where the input put them.
+    if any(
+        p.relative and p.declared and _free_before(system, p.entries, p.component) for p in system.fields.prescribed
+    ):
+        raise NotImplementedError(
+            "sensitivities through a prescribed condition with relative = 1 that is declared in a later step are not "
+            "built (its offset is the state the step starts from): use sensitivity.over_steps.run_gradient, the "
+            "reverse sweep, with every state of the run"
+        )
+    if any(t.step and t.step == system.step and _free_before(system, t.entries) for t in system.fields.tied):
+        raise NotImplementedError(
+            'sensitivities through a "rigid" boundary condition that is declared in a later step are not built (its '
+            "nodes follow the body from where they are when the step starts), nor are gradients by the adjoint: "
+            "declare the condition in the first step, or difference whole runs"
+        )
     for term in system.terms:
+        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
+            # elements/three_field_domain.py: as in the adjoint, the
+            # multipliers depend on the solution of every augmentation before.
+            raise NotImplementedError(
+                f"{term.name!r}: sensitivities through the augmented Lagrangian of a three-field domain (laugon 1) are "
+                "not built, nor are gradients by the adjoint: the multipliers depend on the solution of every "
+                "augmentation before. Use laugon 0"
+            )
         # As in the adjoint: a term whose history is not kept per state.
         if not getattr(term, "adjoint_ready", True):
             raise NotImplementedError(
@@ -508,6 +635,7 @@ def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.a
         return R
 
     start = time.perf_counter()
+    dirs.warn_at_corner(state)
     dirs.derivative(everything, out, some)
     _timed(system, "seconds_columns", start)
 
@@ -693,6 +821,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     all the rows of B. Constrained components carry no sensitivity."""
     start = time.perf_counter()
     system.update(state)
+    refuse_current_weights(system)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     X = _gradient_factors(A, linear_solver, min(B.shape[0], batch), "the sensitivity solve").back_solve_many(B)
@@ -701,6 +830,8 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     return X
 
 
+@leaves_corrections
+@at_step_of_state
 def parameter_sensitivity(
     system: System,
     state: State,
@@ -721,8 +852,10 @@ def parameter_sensitivity(
     done together where the linear solver takes a matrix right-hand side.
 
     Args:
-        system: The system that was run.
-        state: A converged State of a static step.
+        system: The system that was run. It is set to the analysis step of
+            the State (`State.step`), and back to its own at the end.
+        state: A converged State of a static step. One made by hand carries
+            the index of its analysis step (`State.step`).
         directions: A list of dicts {key of `system.parameters()`: array of
             the parameter's shape}, each one direction dp; one dict for one
             direction. `unit_directions` makes one per scalar.
@@ -735,8 +868,8 @@ def parameter_sensitivity(
         local: Difference only the terms that hold the arrays of a direction
             (and the mass, where it follows them), not the whole residual.
             Far cheaper for a parameter of a small part, and right when no
-            other term reads the array: not for the area of a truss under a
-            body force, which reads it.
+            other term reads the array: not for the area of a truss or the
+            `section` of an invariant beam under a body force, which reads it.
         steps: The step h of each direction, p + h dp, in place of the one
             chosen from `rel_step`: for a parameter whose scale its value
             does not show.
@@ -751,7 +884,7 @@ def parameter_sensitivity(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("parameter_sensitivity")
-    if state.v is not None:
+    if state.v is not None or (system.time_integration is not None and state.dt > 0.0):
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
     for term in system.terms:
@@ -761,12 +894,14 @@ def parameter_sensitivity(
                 "run; use run_sensitivity with every state of the run"
             )
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
+    hold_corrections(system, state)
     B = wp.zeros((len(dirs), system.n), dtype=vec3d, device=system.device)
     _residual_columns(system, state, dirs, B)
     X = _solve_columns(system, state, B, linear_solver, exact, batch)
     return X.numpy()
 
 
+@leaves_corrections
 def run_sensitivity(
     system: System,
     states: list,
@@ -780,6 +915,7 @@ def run_sensitivity(
     steps=None,
     share: bool = True,
     say=None,
+    start_fixed: bool = False,
 ) -> dict:
     """du/dp dp for each parameter direction, through a dynamic run, or
     through any run of a model whose materials have history.
@@ -791,7 +927,8 @@ def run_sensitivity(
     Args:
         system: The system that was run.
         states: Every converged State of the run in order, the initial one
-            included (`run(system, keep_states=True)`).
+            included (`run(system, keep_states=True)`). For a run continued
+            from a saved State: [start, *states], with `start_fixed`.
         directions: As for `parameter_sensitivity`.
         linear_solver: As for the forward run.
         at: Indices of the states whose sensitivities are returned; negative
@@ -803,6 +940,11 @@ def run_sensitivity(
         steps: As for `parameter_sensitivity`.
         share: As for `parameter_sensitivity`.
         say: Optional callable for one line per step.
+        start_fixed: As for `run_gradient`: count the first State as not
+            depending on the parameters. The columns are then those of the
+            run from that State on, not of the whole run, and with a single
+            State they are zero. Required for a list that begins at a saved
+            State the rest depends on (`start_matters`).
 
     Returns:
         A dict from each index of `at`, as given, to a host array
@@ -814,7 +956,10 @@ def run_sensitivity(
             for `run_gradient`): sensitivities across a restart are not
             built.
         ValueError: For States that are not every converged State of the
-            run, in order.
+            run, in order, each computed from the one before; for the
+            States of a continued run without its
+            start; and for a list that begins at a saved State without
+            `start_fixed`.
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("run_sensitivity")
@@ -842,14 +987,18 @@ def run_sensitivity(
     step_in_use = system.step
     count = len(states)
     wanted = {index % count: index for index in at}
-    for a, b in itertools.pairwise(states):
-        if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
-            raise ValueError("run_sensitivity needs every converged state of the run, in order (a state was not kept)")
+    check_order(system, states, "run_sensitivity")
     # The history must pass from each State to the next, as in the reverse
     # sweep: a State that spans a restart or came from a file would start
     # the sweep, or its part after the restart, from virgin material (R12 of
     # docs/design/restart.md). Gradients across a restart are not built.
     _check_history_passes(system, states, with_history, "run_sensitivity")
+    # What is not built is said before `start_fixed` is asked for, which would
+    # not help there.
+    for state in {s.step: s for s in states}.values():
+        with step_of(system, state):
+            _check_terms(system)
+    from_rest = check_beginning(system, states, start_fixed, "run_sensitivity", 0 in wanted)
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)
@@ -866,15 +1015,18 @@ def run_sensitivity(
     zero_vector = lambda: wp.zeros(n, dtype=vec3d, device=device)
     out = {}
 
-    # The initial state. It is at rest; its acceleration is M a_0 = F(0, p)
-    # when a load acts at time zero (FESolidSolver2::InitAccelerations), so
+    # The state at time zero, if the list begins there (`begins_the_run`).
+    # It is at rest; its acceleration is M a_0 = F(0, p) when a load acts at
+    # time zero (FESolidSolver2::InitAccelerations), so
     # M da_0 = d(F - M a_0)/dp dp, the mass being differenced where it
-    # follows a parameter (a truss area).
+    # follows a parameter (a truss area). A saved State is held fixed: its
+    # columns are zero (`start_fixed`).
     first = states[0]
     system.set_step(first.step)
     _check_terms(system)
+    hold_corrections(system, first)
     dU, dV, dA = zeros(), zeros(), zeros()
-    if first.a is not None and np.abs(first.a.numpy()).max() > 0.0:
+    if from_rest and first.a is not None:
         system.update(first)
         system.tangent(first)  # the block positions the mass goes through
 
@@ -892,8 +1044,13 @@ def run_sensitivity(
         dirs.derivative(unbalanced, B)
         system.update(first)
         system.tangent(first)
-        dA = _gradient_factors(system.mass_matrix(), linear_solver, min(k, batch), "the mass solve").back_solve_many(B)
-        wp.launch(_mask_rows, dim=dA.shape, inputs=[dA, system.free], device=device)
+        wp.launch(_mask_rows, dim=B.shape, inputs=[B, system.free], device=device)
+        # Not where no direction moves F: a run with no load at time zero
+        # solves nothing with the mass either, which may then be singular.
+        if B.numpy().any():
+            M = system.mass_matrix()
+            dA = _gradient_factors(M, linear_solver, min(k, batch), "the mass solve").back_solve_many(B)
+            wp.launch(_mask_rows, dim=dA.shape, inputs=[dA, system.free], device=device)
     if 0 in wanted:
         out[wanted[0]] = dU.numpy()
 
@@ -903,6 +1060,8 @@ def run_sensitivity(
         # The analysis step of this state: its mask, terms, time integration.
         system.set_step(state.step)
         _check_terms(system)
+        # And its prestrain corrections, for all that is evaluated at it.
+        hold_corrections(system, state)
         ti = system.time_integration
         B = zeros()
         if state.v is None:
@@ -980,9 +1139,14 @@ def run_sensitivity(
 def _columns_at(system: System, states: list, directions, at: int, linear_solver: str, options: dict) -> np.ndarray:
     """du/dp dp at one state of a run, (directions, entries, 3): through the
     steps if the run has a dynamic one or a material with history, at the
-    state alone otherwise."""
+    state alone otherwise (`start_fixed` then says nothing: the state does
+    not read where the run began)."""
+    options = dict(options)
+    start_fixed = options.pop("start_fixed", False)
     if any(s.v is not None for s in states) or _history_terms(system):
-        return run_sensitivity(system, states, directions, linear_solver, at=(at,), **options)[at]
+        return run_sensitivity(system, states, directions, linear_solver, at=(at,), start_fixed=start_fixed, **options)[
+            at
+        ]
     return parameter_sensitivity(system, states[at], directions, linear_solver, **options)
 
 
@@ -1015,7 +1179,8 @@ def displacement_jacobian(
         at: Index of the state the outputs are read at.
         linear_solver: As for the forward run.
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
-            `parameter_sensitivity`.
+            `parameter_sensitivity`; `start_fixed` of `run_sensitivity`,
+            with which the result is not that of the whole run.
 
     Returns:
         A host array (3 * n_outputs, n_directions): row 3 e + c is component
@@ -1027,6 +1192,7 @@ def displacement_jacobian(
     return dU.reshape(dU.shape[0], -1).T.copy()
 
 
+@leaves_corrections
 def output_jacobian(
     system: System,
     states: list,
@@ -1068,7 +1234,9 @@ def output_jacobian(
         linear_solver: As for the forward run.
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
             `parameter_sensitivity`; `rel_step`, `stencil` and `steps` are
-            also those of the difference of the output.
+            also those of the difference of the output; `start_fixed` of
+            `run_sensitivity`, with which the result is not that of the
+            whole run, and with a single State the direct part alone.
 
     Returns:
         A host array (n_outputs, n_directions), the outputs flattened.
@@ -1078,19 +1246,23 @@ def output_jacobian(
         system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps"), False
     )
     base = states[at]
+    hold_corrections(system, base)  # an output of the stress reads them
     u = base.u.numpy()
     columns = []
     for j in range(len(dirs)):
         h = dirs.steps[j]
         column = 0.0
-        for offset, weight in dirs.stencil:
-            # The parameters and the displacements moved together along the
-            # direction and its forward column.
-            dirs._set(j, offset)
-            moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
-            value = output(dataclasses.replace(base, u=moved))
-            value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
-            column = column + (weight / h) * value.reshape(-1)
-        dirs._restore(j)
+        try:
+            for offset, weight in dirs.stencil:
+                # The parameters and the displacements moved together along the
+                # direction and its forward column.
+                dirs._set(j, offset)
+                moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
+                with step_of(system, base):
+                    value = output(dataclasses.replace(base, u=moved))
+                value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
+                column = column + (weight / h) * value.reshape(-1)
+        finally:
+            dirs._restore(j)
         columns.append(column)
     return np.array(columns).T.copy()

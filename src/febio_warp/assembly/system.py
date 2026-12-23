@@ -90,6 +90,13 @@ class RestartRecord:
     # (FieldTable.offsets; FEBio: m_rval of FEPrescribedNodeSet and
     # FEPrescribedSurface, which it serializes).
     offsets: dict = field(default_factory=dict)
+    # Solved again by `equilibrate` (analysis/restart.py) and not by a time
+    # step of a run: such a State at time zero is not the one a run begins
+    # with (sensitivity/over_steps.py, `begins_the_run`).
+    equilibrated: bool = False
+    # The rigid outputs that lean on the time step before, {name: host
+    # array} (output/rigid_data.py, `record`); empty where none is asked for.
+    rigid_outputs: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -110,7 +117,8 @@ class State:
     a_mass: wp.array | None = None  # alpha_m a + (1 - alpha_m) a_n, what the inertial force acts on
     dt: float = 0.0  # the step that led to this state
     # Index of the analysis step the state was solved in (System.set_step).
-    # The reverse sweep sets the system to it before it linearizes.
+    # Every gradient entry sets the system to it before it linearizes, so a
+    # State made by hand for a later step must carry it.
     step: int = 0
     # Set by `run` on the States it keeps: what `run(system, start=state)`
     # needs to continue from this one.
@@ -179,6 +187,11 @@ class State:
     # not reset by an augmentation). Set by the Newton loop; read by the
     # edge contact's `seg_up`.
     newton_iteration: int = 0
+    # The first State a continued run keeps (`run(system, start=...)`): the
+    # step and the time of the State it was started from, which is not in the
+    # run's list. The sweeps over a run refuse a list that begins here: its
+    # first time step is missing (sensitivity/over_steps.py). None elsewhere.
+    follows: tuple | None = None
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
@@ -335,7 +348,8 @@ class Term:
         with a kernel that reads the term's parameter arrays, and return
         True; or return False, for a term whose mass is fixed when the system
         is built. A term that returns True has a mass that follows its
-        parameters, in a run and on a tape (the truss domain: its area)."""
+        parameters, in a run and on a tape (the truss domain: its area; the
+        invariant beam: its section)."""
         return False
 
     def add_lumped_mass(self, out: wp.array) -> bool:
@@ -740,15 +754,23 @@ class System:
         self.reduction = None
         self._rows_all = self._cols_all = None  # the block list with the carried blocks
 
+    def history_holders(self) -> list:
+        """What can keep something from one converged state to the next: the
+        terms, and after them the prestrain constraints (`augmentations`,
+        which `build_system` sets), which are not terms but answer the same
+        calls (`restart_data`, `set_restart_data`, `has_history`,
+        `history_shapes`, `steps`)."""
+        return [*self.all_terms, *getattr(self, "augmentations", ())]
+
     def restart_keys(self) -> dict:
-        """The key of each term in a restart record, by the term's id: its
+        """The key of each history holder in a restart record, by its id: its
         name, and for the second and later terms of one name (two rigid
         revolute joints, whose name is that of their class) the name with
-        " #2", " #3" and so on, in the order of `all_terms`, which a system
+        " #2", " #3" and so on, in the order of `history_holders`, which a system
         built from the same input repeats. A record keyed by name alone gave
         both joints the last one's multipliers (Handoff BG, part BG4, R7)."""
         keys, count = {}, {}
-        for term in self.all_terms:
+        for term in self.history_holders():
             count[term.name] = count.get(term.name, 0) + 1
             key = term.name if count[term.name] == 1 else f"{term.name} #{count[term.name]}"
             if key in keys.values():
@@ -896,10 +918,11 @@ class System:
     def refresh_mass(self) -> None:
         """Bring the mass, and the mass each damping load acts on, up to the
         parameter arrays of the terms whose mass follows them (the area of a
-        truss). FEBio evaluates the mass from the material and the geometry
-        whenever it builds a matrix; here the other terms' mass is fixed when
-        the system is built ([deviations.md], row 23). Called by `update`, so
-        on a tape the mass passes its gradient to those parameters."""
+        truss, the section of an invariant beam). FEBio evaluates the mass
+        from the material and the geometry whenever it builds a matrix; here
+        the other terms' mass is fixed when the system is built
+        ([deviations.md], row 23). Called by `update`, so on a tape the mass
+        passes its gradient to those parameters."""
         if self.mass is None or not self._mass_writers:
             return
         for term, offset in self._mass_writers:

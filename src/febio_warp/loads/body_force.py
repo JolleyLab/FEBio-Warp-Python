@@ -35,10 +35,10 @@ Different, and why
     integration points FEBio's body force uses (`Term.mass_coefficients`).
     The row sums are taken once, on the host, when the system is built; a
     residual is one launch over the loaded entries. A part whose mass follows
-    a parameter array (a truss: its area, `Term.add_lumped_mass`) has its row
-    sums taken again at every update by a kernel, so the load follows that
-    parameter and passes a gradient to it, as the mass does
-    (docs/design/deviations.md, row 23). For the shell this covers
+    a parameter array (a truss: its area; an invariant beam: its section;
+    `Term.add_lumped_mass`) has its row sums taken again at every update by a
+    kernel, so the load follows that parameter and passes a gradient to it,
+    as the mass does (docs/design/deviations.md, row 23). For the shell this covers
     FEBio's split between the two faces, (1 + eta)/2 and (1 - eta)/2, because
     the shell is run as the brick whose shape functions those are.
     The vector is a device array, so it can carry a gradient; the load curve

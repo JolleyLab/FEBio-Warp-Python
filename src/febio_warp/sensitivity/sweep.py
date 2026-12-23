@@ -9,9 +9,9 @@
     python -m febio_warp.sensitivity.sweep grad RUN.toml OUT.json --output SET_A
 
 (`tools/gradient_sweep.py` runs the same.) IN may be a run file
-(febio_warp/runfile.py): its input, preset, choices, device and [control]
-are used, and the options given here come after them (`--tol` over its dtol
-and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
+(febio_warp/runfile.py): its input, preset, choices, device, [control] and
+[step.N] are used, and the options given here come after them (`--tol` over
+every dtol and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
 The linear solve is the run file's (`linear_preset`, the keys of
 runfile.LINEAR_FILE_KEYS, a [choices] `contact_pattern`), by the precedence of
@@ -59,30 +59,35 @@ from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESET_CHOICES, PRESETS
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
-from febio_warp.runfile import LINEAR_FILE_KEYS, RunFileError, apply_control, load, resolve_device
-from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.runfile import LINEAR_FILE_KEYS, STEP_KEYS, RunFile, RunFileError, apply, load, resolve_device
+from febio_warp.sensitivity.adjoint import hold_corrections, leaves_corrections, parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.linear.cudss import pivot_in_force
 
 
-def prepared_model(path, tol, fixed_grid, control=None):
-    """The input with `control` (a run file's [control]) applied, then
-    `dtol` and `etol` of every step set to `tol`, and with `fixed_grid` its
-    time steppers removed, or kept without it whatever `control` says
-    (febio_warp/runfile.py, apply_control). Returns the model, the control
-    applied and the lines that say what changed."""
+def prepared_model(path, tol, fixed_grid, control=None, steps=None):
+    """The input with `control` and `steps` (a run file's [control] and
+    [step.N]) applied, then `dtol` and `etol` of every step set to `tol`, and
+    with `fixed_grid` its time steppers removed, or kept without it whatever
+    `control` says (febio_warp/runfile.py, `apply`). Returns the model, the
+    control applied (`tol` in it) and the lines that say what changed."""
     model = read_feb(str(path))
     control = dict(control or {})
+    steps = {n: dict(table) for n, table in (steps or {}).items()}
     said = []
     if fixed_grid:
         control["fixed_grid"] = True
         if control.pop("dtmax", None) is not None:
             said.append("dtmax of the run file not used: the time steppers are removed (--keep-steppers keeps them)")
+        for n, table in steps.items():
+            for key in [key for key in table if STEP_KEYS[key] == "time_stepper"]:
+                del table[key]
+                said.append(f"[step.{n}] {key} of the run file not used: the time steppers are removed")
     else:
         control.pop("fixed_grid", None)
+    said += apply(model, RunFile(path, path, control=control, steps=steps), {"dtol": tol, "etol": tol})
     if tol is not None:
         control.update(dtol=tol, etol=tol)
-    said += apply_control(model, control)
     return model, control, said
 
 
@@ -104,6 +109,16 @@ def node_rows(model, names, node_sets_file):
         else:
             raise SystemExit(f"no node set {name!r} in the input or in --node-sets")
     return rows
+
+
+@leaves_corrections
+def residual_at(system, state, free):
+    """(largest component, norm) of the free residual at a State of the
+    analysis step the system is in."""
+    hold_corrections(system, state)
+    system.update(state)
+    r = system.residual(state).numpy()[free]
+    return float(np.abs(r).max()), float(np.linalg.norm(r))
 
 
 def main(argv=None):
@@ -151,6 +166,7 @@ def main(argv=None):
             args.tol,
             not args.keep_steppers,
             run_file.control if run_file is not None else None,
+            run_file.steps if run_file is not None else None,
         )
     except RunFileError as err:
         raise SystemExit(str(err)) from err
@@ -205,6 +221,8 @@ def main(argv=None):
         "model input": str(run_file.input if run_file is not None else args.input),
         "tol": args.tol,
         "control": control,
+        # [step.N] of the run file as written.
+        "steps": run_file.steps if run_file is not None else {},
         "linear_preset": settings.preset,
         "linear_solver": linear_solver,
         "factor_dtype": settings.factor_dtype or "float64",
@@ -260,9 +278,7 @@ def main(argv=None):
         last = [k for k, s in enumerate(states) if s.time > after + 1e-9] or [len(states) - 1]
         residuals = []
         for k in sorted(set(last[:: max(args.residual_every, 1)] + [last[-1]])):
-            system.update(states[k])
-            r = system.residual(states[k]).numpy()[free]
-            residuals.append((float(states[k].time), float(np.abs(r).max()), float(np.linalg.norm(r))))
+            residuals.append((float(states[k].time), *residual_at(system, states[k], free)))
         info["residual (t, max |R| free, |R| free)"] = residuals
         info["gradients"], info["sweep s"] = {}, {}
         for name, rows in sets.items():

@@ -36,6 +36,23 @@ defaults, `cudss-lazy` is exactly as before. A preset that does not list them le
 | `pattern_pad` (`--pattern-pad`) | `none`, `keep_last` | ours (the pattern cuDSS analyses) | With `cudss-lazy`: `keep_last` analyses the matrix's pattern united with its own pattern at the analysis before (zero blocks), so a contact pair that moves back finds its blocks there | `none` always; `keep_last` beside a gate, for screening | The padded blocks are zero: the same matrix, run and gradient; alone it only adds zero blocks | default `none`; supported: `keep_last`, exploration only beside a gate above 0 | Not one of the two; `keep_last` with a solver other than `cudss-lazy` | `tests/test_cudss_lazy_gate.py` |
 | `stagnation_fp64_after` (`--stagnation-fp64-after`) | unset (`2`), a whole number >= 1 | ours | With `refine="stagnation"`: the failed attempts of a time step after which its retries solve on FP64 factors; a step's last retry always does. `1`: after the first; a large value: on the last retry only | Leave unset; another value for studying where FP32 retries pay | As `refine="stagnation"` | default: unset; exploration only | Not a whole number >= 1; with a `refine` other than `stagnation` | `tests/test_cudss_lazy_gate.py`, `tests/test_cudss_refine_stagnation.py` |
 
+## Keys of a step
+
+Not of the linear solve: the tolerances and time steps of the input's analysis steps. A run file
+sets them in one step with a table `[step.N]`, N the step's `id` in the input; a flag sets them in
+every step the run solves. The order is the input, `[control]`, `[step.N]`, the flags; nothing has a
+value of its own ([run_path.md](design/run_path.md), section 2; `tests/test_runfile_steps.py`).
+
+| Key (flag) | What it sets in the step | Refused in `[step.N]` when |
+| --- | --- | --- |
+| `dtol` (`--dtol`), `etol` (`--etol`), `rtol` (`--rtol`) | The solver's tolerance; 0 switches the test off | Below 0 |
+| `dtmax` (`--dtmax`) | The time stepper's largest step | Not above 0; no time stepper, or `fixed_grid`; `dtmax` is on a load curve |
+| `dtmin`, `max_retries` | The time stepper's smallest step and its retries | Below 0; no time stepper, or `fixed_grid`; a `dtmin` above `dtmax` or with `dtforce`, which limits nothing |
+| `first_step` (`--first-step`) | `step_size`, with `time_steps` so that the step keeps its length | Not above 0; below `dtmin`; not the size the time stepper starts with (above `dtmax` or its load curve, `dtforce`, a must point before its end); the length is not a whole number of them; the run starts inside the step |
+
+A table is refused too for an `id` the run does not have, or a step that ends at or before the
+start. A flag passes such a step with a line, and is refused where it acts in none.
+
 ## Always on
 
 Not keys of a run: every cuDSS solve has them. The cuDSS settings are pinned before every analysis
@@ -50,6 +67,18 @@ on the cuDSS release installed.
 | Reordering | cuDSS (`REORDERING_ALG`), pinned by us | cuDSS's `DEFAULT`; `cudss_reuse.REORDERING` changes it |
 | Deterministic mode | cuDSS (`DETERMINISTIC_MODE`), pinned by us | Off, cuDSS's default: two runs can differ in the last digits. `cudss.DETERMINISTIC = True` for runs that must repeat exactly; it solves one right-hand side at a time |
 | Every other setting of `cudss.SETTINGS` | cuDSS (`PIVOT_THRESHOLD`, `PIVOT_EPSILON_ALG`, `USE_SUPERPANELS`, `HYBRID_MEMORY_MODE`, `HYBRID_EXECUTE_MODE`, `DOWNCAST_FACTORS`, `EMULATION_MANTISSA_BIT_COUNT`, `MEMORY_OPTIMIZATION_SETTING`, `FORCE_NONSYMMETRIC_MATCHING`, `FACTORIZATION_ALG`, `SOLVE_ALG`), pinned by us | cuDSS 1.0.0's defaults. `PIVOT_TYPE`, `PIVOT_EPSILON` and `IR_N_STEPS` are under the keys above |
+
+## Keys of the start and the States kept
+
+Not of the linear solve: where a run file starts and which States it leaves
+([run_path.md](design/run_path.md), section 2; `tests/test_runfile_start.py`).
+
+| Key (flag) | What it does | Refused when |
+| --- | --- | --- |
+| `restart` (`--restart`) | The State file the run continues from | It does not fit the model; the run would write over it or the plot file, log or a State of the run that wrote it |
+| `restart_sha256` | The sha256 of the `restart` file, checked when the run file is read; a file given by `--restart` is not checked | Another digest; no `restart`, or its file is missing |
+| `dump` (`--dump`) | The last State every so many time steps, one file replaced each time | Not `true`, `false` or a whole number from 1 |
+| `keep` | A list of times: the State at each, in a file of its own, `<output stem>_state_t<time>.npz`; a `restart` for another run | Not times from 0, or two that would have one file name; one at or before the start. After the output is written, with exit code 3: a time with no State |
 
 ## Presets
 

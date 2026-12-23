@@ -136,18 +136,6 @@ class RestartSlow(_Restart, unittest.TestCase):
     names = [name for name in TERMS if name in SLOW]
 
 
-#: Findings of the restart sweep (docs/design/restart.md, section 13), held
-#: here as expected failures until they are fixed: a fix makes the test an
-#: unexpected success, which fails the run. The prestrain constraints are
-#: not terms (System.augmentations) and have no restart data: a continued
-#: run starts from the corrections of the input, not those of the State
-#: (finding R6), and so takes other iterations to another end.
-KNOWN = {
-    "prestrain constraint": "R6",
-    "in-situ stretch constraint": "R6",
-}
-
-
 #: Terms whose input, on a GPU, takes other time steps from one run to the
 #: next (a count moves by one, and the automatic time stepper then steps
 #: elsewhere), so that two runs from the start differ by more than the
@@ -163,8 +151,6 @@ def _add_tests():
     for name in TERMS:
         cls = RestartSlow if name in SLOW else Restart
         test = lambda self, name=name: self.check(name)
-        if name in KNOWN:
-            test = unittest.expectedFailure(test)
         setattr(cls, f"test_{_slug(name)}", test)
 
 

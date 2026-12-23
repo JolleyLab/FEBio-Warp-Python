@@ -46,7 +46,8 @@ The norm is FEBio's `mat3d::norm`, the largest absolute column sum. After an aug
 The constraint is a fixed-point iteration between solves, which the adjoint of a run does not differentiate. What there is:
 
 - **At the converged prestrain.** After the run the corrected prestrain is the geometry of the part. With the update switched off (`constraint.active = False`) a rerun is an ordinary solve with that prestrain, and the adjoint agrees with central differences to 1e-6 (`tests/test_prestrain.py`, `test_gradient_at_the_converged_prestrain`). This is the derivative with respect to material parameters and loads of everything that happens after the prestrain is found: the forward simulation on a prestrained valve or vessel.
-- **Not included:** how the converged prestrain itself changes with a parameter.
+- **At each State of a run.** Every State has corrections of its own, and a gradient, reverse or forward, holds each State at its own, which its restart record carries; so do `stress_measure` and `rest_measures`; afterwards the constraint is as the run left it (`GradientsThroughAConstraint`). The record has them with the update off too, the identity included; a State file without them is refused, the update on or off, because it does not say at which prestrain it was solved.
+- **Not included:** how the converged prestrain itself changes with a parameter. With the update on, the gradient is therefore not the derivative of the run, and it can be far from it: `ps_gpa_block` under a nodal load, three static steps, Poisson's ratio: -0.0554 with the corrections held, +0.0003 for the whole run.
 - **What that would take.** For `prestrain`, the fixed point has a plain statement: the mesh as given is in equilibrium, R(u = 0; Fp, p) = 0. The prestrain is then an implicit function of the parameters, but it is not unique (many prestrain fields equilibrate one mesh), and FEBio's answer is the one its iteration reaches from F0. A derivative of that would differentiate the iteration, or replace it by a defined problem (for example the closest Fp to F0 that equilibrates the mesh). Either is a piece of work with a design decision in it and is not started.
 
 For the valve and patch work this split is the useful one: the prestrain is found once for a geometry, and the quantities of interest and their gradients come from the loading that follows.
@@ -56,7 +57,6 @@ For the valve and patch work this split is the useful one: the prestrain is foun
 - A prestrain material inside a mixture (FEBio looks at the properties of a part's material as well).
 - A ramp other than 1 with a constraint.
 - Parts on shell domains, and parts on the `warp.fem` route of hex8 and tet4 (`solids="warp.fem"`), whose geometry is by element: the build refuses the constraint there by name. tet4 on the dedicated kernels is built since December 2, 2026 (`ps_gpa_tet4_block`, `ps_in_situ_constraint_tet4_block`: FEBio's 13 and 27 iterations, stress to 4e-12 of the largest value; [elements.md](elements.md), section 6).
-- The correction in a restart record: a restarted run starts with the prestrain of the input.
 - The density of a prestrained part divided by det Fp per point.
 
 ## 6. Decision points

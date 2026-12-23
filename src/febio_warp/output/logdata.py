@@ -666,7 +666,8 @@ def log_file_targets(model, path) -> dict:
 
 def is_foreign_log(path) -> bool:
     """True if `path` exists and was not written by `write_logfile`: FEBio's
-    own log of the input, when a run writes beside the input."""
+    own log of the input, or that of the FEBio-style command
+    (febio_command.py), when a run writes beside the input."""
     path = Path(path)
     if not path.is_file():
         return False
@@ -674,13 +675,29 @@ def is_foreign_log(path) -> bool:
         return LOG_HEAD not in f.readline()
 
 
-def write_logfile(model, results, path, overwrite: bool = False) -> list:
+def record_entry(model, record: LogRecord, state) -> tuple:
+    """One record at one state, as DataRecord::Write writes it: the text for
+    the log file, and the text for the record's own file ("" without one)."""
+    step, time = int(getattr(state, "time_step", 0)), _number(float(state.time), 9)
+    rows = record_text(record, record_values(model, record, state))
+    log = f"\nData Record #{record.number}\n" + "=" * 75 + f"\nStep = {step}\nTime = {time}\nData = {record.title}\n"
+    if not record.file:
+        return log + rows, ""
+    comments = f"*Step  = {step}\n*Time  = {time}\n*Data  = {record.title}\n" if record.comments else ""
+    return log + f"File = {record.file}\n", comments + rows
+
+
+def write_logfile(model, results, path, overwrite: bool = False, data_files: dict | None = None) -> list:
     """Write the log data of a run: the log file `path`, and in its folder
     the files the records name (`log_file_targets`). Returns the paths
     written, the log file first. Folders that are missing are made.
 
     A record that cannot be written (`problem` set) is left out; the
     coverage report lists it.
+
+    data_files: {record number: path}, where a data file goes to another
+    place than `log_file_targets` gives (a restart, which keeps the files of
+    the run before).
 
     Raises:
         FileExistsError: `path` is a log this function did not write
@@ -693,26 +710,16 @@ def write_logfile(model, results, path, overwrite: bool = False) -> list:
             f"{path} was not written by FEBio-Warp (FEBio's log of this input?). "
             "Write to another folder, or pass overwrite=True."
         )
-    targets = log_file_targets(model, path)
+    targets = {**log_file_targets(model, path), **(data_files or {})}
     records = [r for r in log_records(model) if not r.problem]
     log = [f"{results.software}{LOG_HEAD}\n"]
     files = {r.number: [] for r in records if r.file}
     for state in getattr(results, "logged", results.states):
-        step, time = int(getattr(state, "time_step", 0)), _number(float(state.time), 9)
         for record in records:
-            text = record_text(record, record_values(model, record, state))
-            log.append(
-                f"\nData Record #{record.number}\n"
-                + "=" * 75
-                + f"\nStep = {step}\nTime = {time}\nData = {record.title}\n"
-            )
+            heading, rows = record_entry(model, record, state)
+            log.append(heading)
             if record.file:
-                log.append(f"File = {record.file}\n")
-                if record.comments:
-                    files[record.number].append(f"*Step  = {step}\n*Time  = {time}\n*Data  = {record.title}\n")
-                files[record.number].append(text)
-            else:
-                log.append(text)
+                files[record.number].append(rows)
     # Whole or not at all: a run with --dump rewrites them while it runs.
     replace_file(path, "".join(log))
     written = [path]

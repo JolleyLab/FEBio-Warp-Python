@@ -62,13 +62,15 @@ pairs. The last two lines are one reverse pass of a `wp.Tape` over the step's fo
 lambda_n and the sensitivities of v_n and a_n. `linearize` is never taped. An output may read any
 kept State. Each state's exact tangent is factored anew, since Newton's factors are of its last
 iterate; cuDSS's transpose mode gave no gain
-([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)).
+([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)). An entry that takes one State works
+in the analysis step of that State (`State.step`) and puts the caller's step back.
 
 `equilibrium_gradient` treats a dynamic state at rest as a static equilibrium: one solve with the
-static stiffness. `parameter_gradient` there would use the step's tangent, with the mass, and be
-wrong. `check_parameter_gradients` (`sensitivity/check.py`) compares the adjoint, or the sweep,
+static stiffness. `parameter_gradient` refuses it: the step's tangent has the mass, and its
+gradient would be wrong. `check_parameter_gradients` (`sensitivity/check.py`) compares the adjoint, or the sweep,
 with central differences of whole runs for every scalar parameter; `check_equilibrium_gradients`
-differences the equilibrium solved again from a kept State (`equilibrate`), anchors held.
+differences the equilibrium solved again from a kept State (`equilibrate`), anchors held, against
+`parameter_gradient`, or `equilibrium_gradient` at a settled State of a dynamic step.
 
 ## 3. What each piece has
 
@@ -77,16 +79,16 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 
 | Piece | Parameters with a gradient | Refused, or no gradient |
 | --- | --- | --- |
-| Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material`; `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
+| Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material` (the input's values, section 8); `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
 | Materials with history (`viscoelastic`; uniaxial laws of trusses; the invariant beam with a `law`) | As their domain, by the two sweeps only (section 7) | The adjoint or forward sensitivity of one state; States across a restart (D9 of restart.md) |
 | Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
 | Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
 | `linear-beam`, fiber beam | None | Refused: point rotations composed from the iterates ([beams.md](beams.md), section 6) |
-| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law` | With a `law`, the sweeps only |
+| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law`; mass and body force follow the `section` | With a `law`, the sweeps only. `reference_position` is the node's position at zero displacement: L0, the frame and the mass stay as built, so it is no shape gradient. `wire_radius`: static, no body force on the part |
 | Prestrain constraints | As the part, with the converged prestrain held fixed | Its fixed-point dependence on p is left out (`constraints/prestrain.py`) |
 | Loads | `pressure` (a map's `values`), traction `traction` and `scale`, body `force`, nodal load `scale`, mass damping `C` | Mass damping acting in a static step after a dynamic one (it reads the velocity left) |
 | Prescribed conditions | `normal displacement` `scale`, adjoint only ([constraints.md](constraints.md), section 4) | Other prescribed values are constants |
-| Contact potential, edge-to-surface, edge sliding | `kc`; edge sliding `penalty`, `radius` | With FEBio's form of the potential the gradient is off; use the smooth tier ([contact_in_run.md](contact_in_run.md), K7) |
+| Contact potential, edge-to-surface, edge sliding | `kc`; edge sliding `penalty`, `radius` | The potential of 4.13.0 (`febio-4.13`) with pairs in contact: refused, its current weights are not differentiated ([contact_in_run.md](contact_in_run.md), K7) |
 | Tied node on facet, `sticky` (`contact/anchored.py`) | `penalty`, adjoint only, anchors held (section 14) | Tied with `offset_shells`; a State without its restart record |
 | Edge-to-surface sliding contact | `penalty`, adjoint only, pairing held | Friction |
 | `sliding-elastic` against a rigid surface | `penalty` | Augmented ([shape_enforcement.md](shape_enforcement.md), section 8) |
@@ -96,12 +98,14 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | `node distance`, `linear constraint` set | `penalty`; `node distance` `target` | Augmented forms ([constraints.md](constraints.md), section 8.5); a later `relative` `node distance` |
 | Rigid bodies with unknowns, `rigid lock`, rigid revolute joint, a linear constraint table | None | Refused: dependent entries are not reduced ([rigid_bodies.md](rigid_bodies.md), section 8); a `rigid` condition of a later step. A rigid part kept as geometry (fixed or moved by the input) adds nothing and is not refused |
 
-The forward sweep refuses every term with `adjoint_ready` False (so all the held terms) and
-prescribed-condition parameters. It does not yet refuse three things the adjoint refuses: a
-three-field solid with `laugon` 1, a `relative` condition declared in a later step and a `rigid`
-condition declared in a later step; its results for them are not checked, a known gap that is
-open. A `sticky` interface with AUGLAG is not refused: its multipliers are restored with the
-anchors, and no test checks that gradient.
+The forward sweep refuses every term with `adjoint_ready` False (so all the held terms),
+prescribed-condition parameters, a three-field solid with `laugon` 1, and a `relative` or `rigid`
+condition of a later step on components that were free before it
+(`tests/test_gradient_refusals.py`).
+`solve_on_tape` refuses a run whose last step is dynamic, and `parameter_gradient` a State of a
+dynamic step. A `sticky` interface with AUGLAG is not
+refused by the adjoint: its multipliers are restored with the anchors and held, and no test checks
+that gradient.
 
 ## 4. Tangents that are not derivatives
 
@@ -116,7 +120,7 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | `pressure`, `symmetric_stiffness` 1 | Symmetrized | `loads/pressure.py` |
 | `isotropic Lee-Sacks`, `tangent_scale` | `c0` scaled in the tangent only | [deviations.md](deviations.md), row 3 |
 | `mass damping` | 4.13.0: C/dt; develop `95263fa`: the derivative in a dynamic step | [deviations.md](deviations.md), row 1 |
-| `contact potential`, FEBio's form | Current-configuration weights not differentiated | [contact_in_run.md](contact_in_run.md), K7 |
+| `contact potential`, 4.13.0's form | Current-configuration weights not differentiated | [contact_in_run.md](contact_in_run.md), K7 |
 | `slide-line` | 4.13.0: the derivative only inside a segment; develop `e71ed38`: the derivative | [deviations.md](deviations.md), row 8a |
 | `edge-to-surface sliding contact` | Weights held | [contact.md](contact.md), "Gradients (stage E-G)" |
 | Rigid wall | Leaves out the squared length of a normal not of unit length | `constraints/rigid_wall.py` |
@@ -141,8 +145,15 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
   rest. A static step after a dynamic one holds FEBio's predictor of v and a (its own beta and
   gamma), and what later states pass to them goes back through its transpose. Refused there: mass
   damping acting in the static step ([steps.md](steps.md), section 13).
-- **Initial accelerations.** With M a_0 = F(0, p) (`FESolidSolver2::InitAccelerations`) the sweep
-  ends with one solve with the mass matrix and a reverse pass of the external forces and the mass.
+- **Initial accelerations.** M a_0 = F(0, p) holds at time zero of the first step only
+  (`FESolidSolver2::Init`): a list that begins there (`begins_the_run`) ends with a mass solve and a
+  reverse pass of the external forces and the mass; also for a load of value 0 under a curve not 0
+  at time zero.
+- **From a saved State**, `[start, *states]`, the derivative leaves out what p did before. Where the
+  rest depends on the start (`start_matters`: not inside a static step), both sweeps require
+  `start_fixed=True`, since FEBio's fitting runs the whole model (`FEOptimizeData::FESolve`), and
+  refuse a list without its start. States read from files carry no `State.follows`: there such
+  a list passes, its first State held. The sweep command has no `start_fixed`.
 - **alpha_f below 1.** The configuration alpha_f u_n + (1 - alpha_f) u_{n-1} and the damping
   velocity are formed on the step's tape, so they pass back ([dynamics.md](dynamics.md), section
   12). Refused: alpha_f = 1/2 with the midpoint correction; a State without `u_alpha`.
@@ -150,8 +161,8 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
   where step s starts. The sweep sums dJ/du_n at those components over step s and adds the sum to
   the start state. The adjoint of one state refuses such a run. Refused: States that start inside
   such a step; any `rigid` condition declared in a later step.
-- **Every state, in order.** A gap in time is a `ValueError`. With history, each State must start
-  from the array the State before it ended with (`_check_history_passes`). D9 of restart.md: States
+- **Every state, in order**, each computed from the one before (`check_order`), else `ValueError`. With
+  history, each State must start from the array the State before it ended with (`_check_history_passes`). D9 of restart.md: States
   that span a restart or came from a file are refused (`NotImplementedError`): a continued run restores
   history by value. The forward sweep shares the check ([restart.md](restart.md), R12).
 - A static run without history goes to `parameter_gradient`; `run_gradient` refuses it.
@@ -163,8 +174,8 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | --- | --- | --- | --- |
 | S1 | How a run is differentiated | Adjoint per converged step; Newton iterations not recorded, so cost does not grow with them | Warp team |
 | S2 | Exact tangents | Every term returns its derivative on `linearize(exact=True)`, checked per term | Steve, Jeff |
-| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the converged prestrain of a prestrain constraint | Warp team, Steve |
-| S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids and shells, densities, other prescribed values | MJ, team |
+| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the prestrain of a prestrain constraint (each State's own) | Warp team, Steve |
+| S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids, shells and beams, densities of solids and shells, other prescribed values | MJ, team |
 | S5 | Parameter names | FEBio's, as its optimization module writes them. Not built | Steve |
 | S6 | Checking without FEBio | Differences of this code and closed forms, in tests. Not done: differences of FEBio runs; the suite's `op` problems, which need FEBio's Levenberg-Marquardt library | Steve, Warp team |
 | S7 | Storage | Every converged State; checkpoint when they no longer fit | Warp team |
@@ -221,14 +232,25 @@ A parameter is a device array in a term's `parameters()`; the tape gives its gra
 per parameter (`contact/enforcement.py` gives `residual_parameter_vjp` in closed form). A prescribed
 condition's parameter moves u_p: with R_f(u_f, u_p) = 0, dJ/du_p = (direct) + lambda . dR/du_p from
 the same reverse pass. An output that reads parameters directly needs its direct part:
-`chord_tension_gradient` (`sensitivity/chord_tension.py`) and `stress_measure_gradient` add it;
+`chord_tension_gradient` (`sensitivity/chord_tension.py`, also through the State before)
+and `stress_measure_gradient` add it;
 `output_jacobian` has it by its difference.
+
+The gradient to a parameter on a load curve is with respect to the value of the input: the array
+holds that value, and the curve value of each time is a factor beside it on the tape. So a dynamic
+run, or one with history, weighs the part of each time step with the curve value of that step, and
+a static gradient without history is zero where the curve ends at zero. A value written to the
+array is a value of the input: the next update multiplies it by the curve. The curve itself has no
+gradient. Where an input holds 1 and its curve the value, the parameter is the multiplier: its
+gradient, ranges and bounds are those of 1. The value in use is `live`; `param_values(time)` is not
+an argument for `set_parameters`.
 
 ## 9. Reserved
 
 - **Gradients through a change of contact pairs**, piecewise constant in u.
-- **Shape gradients**: node coordinates of solids and shells. Truss and invariant beam positions,
-  and a template through F0, are parameters.
+- **Shape gradients**: node coordinates of solids, shells and beams. The `reference_position` of a
+  truss or an invariant beam moves its zero of displacement only (a truss has `rest_length` beside
+  it); a template through F0 is a parameter.
 - **Gradients with respect to step sizes** the time stepper chose.
 - **Single-precision reverse passes.**
 
@@ -243,8 +265,8 @@ A7, A13, A14 and A26 of [beyond_febio.md](beyond_febio.md).
 
 ## 11. Forward sensitivities
 
-A fit of a shape needs thousands of outputs against tens to hundreds of parameters: the Jacobian
-of a Gauss-Newton or Levenberg-Marquardt step. At a static state, per direction dp,
+A shape fit needs the Jacobian of thousands of outputs against tens to hundreds of
+parameters. At a static state, per direction dp,
 
     K du = dR/dp dp,
 
@@ -266,18 +288,18 @@ M da_0 = d(F - M a_0)/dp dp.
 | `unit_directions(system, parameters, entries)` | One direction per scalar |
 
 The right-hand sides go to the solver together (`Factors.back_solve_many`). With `share`,
-directions over a per-element array whose stated entries share no free entry are moved in one
-evaluation (`disjoint_groups`; Curtis, Powell and Reid 1974): chords meeting at a fixed papillary
-tip share, chords meeting at a free junction do not.
+directions over a per-element array whose stated entries share no free entry share one
+evaluation (section 12): chords meeting at a fixed papillary tip share, those at a free junction
+do not. A rest length or anchor differenced across the corner of a chord law warns
+(`warn_at_corner`); a spring's `slack_length` does not.
 
 **Refused:** besides what section 3 says of it, alpha_f below 1, a static step after a dynamic one, dependent
 entries, States across a restart; `parameter_sensitivity` at a dynamic state or with history.
 
 **Cost.** Per state the reverse sweep costs a factorization, one substitution and one tape pass for
 one output against all parameters; the forward sweep a factorization, k substitutions and 2k
-residual evaluations (fewer with `share`) for all displacements against k directions. The forward
-sweep wins when k is well below the number of outputs; for one scalar the reverse one does. On the
-mitral closure 100 directions cost 1.2 to 1.6 reverse sweeps
+residual evaluations (fewer with `share`) for all displacements against k directions. It wins
+when k is well below the number of outputs. On the mitral closure 100 directions cost 1.2 to 1.6 reverse sweeps
 ([record](../../findings/2026-11-30_forward-sweep-cost-closure.md)).
 
 **Not built:** reuse of Newton's factors; sharing across arrays; outputs of v or a; second
@@ -397,10 +419,13 @@ the template.
 | --- | --- |
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
-| `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
+| `test_gradient_from_a_start.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
+| `test_gradient_at_its_step.py` | Section 2: a State of an earlier analysis step |
+| `test_gradient_refusals.py` | Section 3: what `solve_on_tape`, `parameter_gradient` and both sweeps refuse |
+| `test_scheduled_material_gradients.py` | Section 8, a material parameter on a load curve |
 | `test_tangent_coloring.py` | Sections 4 and 12 |
 | `test_fit_with_jacobian.py`, `test_gradient_sweep.py`, `test_template_gradient.py` | Sections 13, 15, 16 |
 | `test_truss_gradient_table.py`, `test_truss_design_gradients.py`, `test_spring_outputs_and_gradients.py`, `test_finesse_gradients.py` | Trusses, springs, shape enforcement ([trusses_and_springs.md](trusses_and_springs.md), section 13) |
