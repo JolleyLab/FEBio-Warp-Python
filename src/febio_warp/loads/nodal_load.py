@@ -93,6 +93,8 @@ class NodalLoad(Term):
     on the nodes of a node set."""
 
     internal = False
+    #: A force per node, whatever the place of the node.
+    node_positions = "not read"
 
     def __init__(self, record, model, fields, directors, device):
         self.name = record.name or record.type

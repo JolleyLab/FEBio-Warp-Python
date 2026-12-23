@@ -295,7 +295,7 @@ slip, so a steady slide keeps mu t_n. Non-symmetric tangent; gradients refused; 
 | --- | --- | --- |
 | T1 | The ring in a vessel, with gradients | Built (13.1) |
 | T2 | A crimp by prescribed displacement from the frame's geometry (axis, target radius), no contact | Not built ([nitinol.md](nitinol.md), section 10). The analytic `rigid cylinder` (13.6), a contact crimp, is built as a reference test |
-| T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius), so frame geometry is a set of numbers | Not built. It needs a shape gradient: `reference_position` keeps L0, the frame and the mass as built |
+| T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius), so frame geometry is a set of numbers | Not built. The shape gradient it needs is built for a static, elastic frame: `node_position` ([sensitivity.md](sensitivity.md), section 9) |
 | T4 | A curved and tapered vessel, generated | Not built |
 | T5 | Vessel material: neo-Hookean, HGO with fibers, prestretch | On `main` for solids |
 | T6 | A dynamic release with mass damping | The beam's dynamics are built |

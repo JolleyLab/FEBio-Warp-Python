@@ -41,6 +41,7 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
+from ..assembly.node_positions import refuse_moved
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness, shell_uncoupled_domain
 from ..constraints import (
@@ -2250,6 +2251,7 @@ def run(
     used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
     check_cudss_factors(used, factor_dtype, refine, pivot, symmetric, *lazy)
     say(linear_solve_line(system, asked, used, factor_dtype, refine, pivot, symmetric, *lazy))
+    refuse_moved(system, "run")
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.

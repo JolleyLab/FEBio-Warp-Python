@@ -111,6 +111,7 @@ import warp as wp
 
 from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
+from ..assembly.node_positions import KEY, refuse_followed
 from ..assembly.system import State, System
 from ..discretization.fields import FREE
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
@@ -308,7 +309,7 @@ class _Directions:
             unknown = [key for key in d if key not in params]
             if unknown:
                 raise KeyError(f"not parameters of this system: {unknown}; it has {sorted(params)}")
-            scale, size = 0.0, 0.0
+            scale, size, bound = 0.0, 0.0, np.inf
             for key, given in d.items():
                 if key in system.fields.parameters and np.any(np.asarray(given) != 0.0):
                     # It moves the prescribed components, which the
@@ -325,7 +326,13 @@ class _Directions:
                 if dp.shape != self.base[key].shape:
                     raise ValueError(f"direction for {key!r} has shape {dp.shape}, the array {self.base[key].shape}")
                 moved = dp != 0.0
-                if moved.any():
+                if key == KEY and moved.any():
+                    # A coordinate has no scale of its own: the step is
+                    # bounded by the length of the elements (below).
+                    if local:
+                        raise NotImplementedError(f"{KEY!r}: no one term holds it, so `local` would leave it out")
+                    bound = system.node_positions.step(dp, rel_step)
+                elif moved.any():
                     # The step is relative to the values the direction
                     # moves. A value that is zero, or nothing beside the
                     # largest of its array (a coordinate that happens to be
@@ -334,9 +341,10 @@ class _Directions:
                     here = abs(self.base[key][moved]).max()
                     scale = max(scale, here if here > NEGLIGIBLE * whole else whole)
                     size = max(size, abs(dp).max())
-            if size == 0.0:
+            if size == 0.0 and bound == np.inf:
                 raise ValueError("a parameter direction is zero")
-            self.steps.append(rel_step * (scale if scale > 0.0 else 1.0) / size)
+            step = rel_step * (scale if scale > 0.0 else 1.0) / size if size > 0.0 else np.inf
+            self.steps.append(min(step, bound))
         if steps is not None:
             # Given by the caller: h of each direction, in units of it.
             if len(steps) != len(self.directions):
@@ -768,11 +776,15 @@ def parameter_sensitivity(
             the index of its analysis step (`State.step`).
         directions: A list of dicts {key of `system.parameters()`: array of
             the parameter's shape}, each one direction dp; one dict for one
-            direction. `unit_directions` makes one per scalar.
+            direction. `unit_directions` makes one per scalar. With
+            `node_position` (`System.follow_node_positions`) the result is
+            still du alone: for an output that reads a current position
+            x = X + u, the caller adds its direct part, dJ/dX dX.
         linear_solver: As for the forward run.
         exact: False uses the tangent Newton uses; for a test only.
         rel_step: Step of the difference of the residual, relative to the
-            values the direction moves.
+            values the direction moves; for `node_position`, to the length
+            of the shortest element at a node.
         stencil: 2 for the central difference, 4 for the fourth-order one.
         batch: Right-hand sides per call of the direct solve, at most.
         local: Difference only the terms that hold the arrays of a direction
@@ -797,6 +809,8 @@ def parameter_sensitivity(
     if state.v is not None or (system.time_integration is not None and state.dt > 0.0):
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
+    if system.node_positions is not None:
+        system.node_positions.check()
     for term in system.terms:
         if getattr(term, "history", False):
             raise NotImplementedError(
@@ -861,6 +875,7 @@ def run_sensitivity(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("run_sensitivity")
+    refuse_followed(system, "run_sensitivity")
     with_history = _history_terms(system)
     if all(s.v is None for s in states) and not with_history:
         raise ValueError(
@@ -1116,6 +1131,7 @@ def output_jacobian(
     Returns:
         A host array (n_outputs, n_directions), the outputs flattened.
     """
+    refuse_followed(system, "output_jacobian")
     dU = _columns_at(system, states, directions, at, linear_solver, options)
     dirs = _Directions(
         system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps"), False

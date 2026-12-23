@@ -46,6 +46,7 @@ import warp.sparse
 
 from ..discretization.fields import FieldTable
 from ..materials.status import NEGATIVE_JACOBIAN, OK
+from .node_positions import KEY, NodePositions
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -287,6 +288,15 @@ class Term:
     #: steps. FEBio counterpart: FEStepComponent::IsActive, which the solver
     #: asks before it takes a load, an interface or a constraint.
     steps: tuple | None = None
+    #: What the term does with the undeformed node positions when they are a
+    #: parameter (assembly/node_positions.py): "follows" it, or the term says
+    #: "not read". None, the default, is refused: the term may read them.
+    node_positions: str | None = None
+
+    def node_positions_refusal(self) -> str | None:
+        """Why this term, as it is set now, has no gradient with respect to
+        the node positions, or None."""
+        return None
 
     def bind_blocks(self, rows: wp.array, cols: wp.array, vals: wp.array) -> None:
         """Receive the term's slice of the system's block buffer. `linearize`
@@ -741,6 +751,18 @@ class System:
         # without any. Set by `set_reduction` before the first assembly.
         self.reduction = None
         self._rows_all = self._cols_all = None  # the block list with the carried blocks
+        # The undeformed node positions as a parameter (`follow_node_positions`).
+        self.node_positions = None
+
+    def follow_node_positions(self) -> NodePositions:
+        """Make the undeformed positions of the nodes a parameter,
+        `node_position`, of `parameter_gradient` and `parameter_sensitivity`:
+        a shape gradient. For a static model of `invariant-beam` parts with
+        nodal loads; anything else is refused (assembly/node_positions.py).
+        Returns the NodePositions: the array, and the node of each row."""
+        if self.node_positions is None:
+            self.node_positions = NodePositions(self)
+        return self.node_positions
 
     def restart_keys(self) -> dict:
         """The key of each term in a restart record, by the term's id: its
@@ -1287,6 +1309,10 @@ class System:
             if name in out:
                 raise ValueError(f"two parameter arrays are named {name!r}; give the mass damping loads names")
             out[name] = load.C
+        if self.node_positions is not None:
+            if KEY in out:
+                raise ValueError(f"two parameter arrays are named {KEY!r}")
+            out[KEY] = self.node_positions.array
         # The parameters of the prescribed conditions, held by the field table.
         for name, array in self.fields.parameters.items():
             if name in out:

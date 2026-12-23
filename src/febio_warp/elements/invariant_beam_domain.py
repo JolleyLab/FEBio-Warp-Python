@@ -140,7 +140,19 @@ The reference positions
     at zero displacement and nothing else: L0, the frame Q and the mass stay
     as built. Its gradient is that of a support displacement at a held node
     and of a shift of the zero of displacement at a free one. It is not a
-    shape gradient: for a node moved in the input, build the system anew.
+    shape gradient.
+
+The undeformed nodes as a parameter
+    `System.follow_node_positions` (assembly/node_positions.py) makes the
+    place of a node in the input a parameter, `node_position`. A kernel then
+    writes X, L0 and Q from it at every update, by the rule of
+    `element_frames`, and `reference_position` is no longer listed. The rule
+    changes the axes of the section where E3 is 60 degrees from global x;
+    each element keeps the side it has in the input, so no step of a
+    difference changes it. The stiffness of a section with A1 = A2 and I1 =
+    I2 is the same about any axes, so nothing jumps there; an element of
+    another section within AXES_MARGIN of that angle is refused. Not built: with a `law`, and with
+    the mass and the body force, which read L0.
 
 Not built
     alpha_f below 1 (the generalized-alpha rules of FEBio with rhoi above
@@ -177,6 +189,9 @@ WHOLE_TURN = 2.0 * np.pi - 0.1
 #: 0.5 stalled the bend; below the faults of the project 152
 #: baseline's crimp (1.2 to 17).
 ROTATION_CAP = 1.0
+#: How near |E3 . x| may be to 0.5, where the rule of `element_frames` takes
+#: another global axis, for a section whose axes matter.
+AXES_MARGIN = 1.0e-3
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.
 SLOTS = 4
@@ -236,6 +251,30 @@ def left_jacobian_inverse(v: vec3d) -> mat33d:
     )
     K = wp.skew(v)
     return wp.identity(n=3, dtype=f64) - f64(0.5) * K + c * (K * K)
+
+
+@wp.kernel
+def _reference(
+    position: wp.array(dtype=vec3d),  # the undeformed nodes (assembly/node_positions.py)
+    rows: wp.array2d(dtype=wp.int32),  # (E, 2) the row of each end
+    from_y: wp.array(dtype=wp.int32),  # (E,) 1: E2 from global y, 0: from x, as in the input
+    X: wp.array2d(dtype=vec3d),
+    L0: wp.array(dtype=f64),
+    Q: wp.array(dtype=mat33d),
+):
+    """`beam_domain.element_frames` (FEElasticBeamDomain::Init), from the
+    node positions, so that a tape passes them a gradient."""
+    e = wp.tid()
+    a = position[rows[e, 0]]
+    b = position[rows[e, 1]]
+    L = wp.length(b - a)
+    E3 = (b - a) / L
+    other = wp.where(from_y[e] == 1, vec3d(f64(0.0), f64(1.0), f64(0.0)), vec3d(f64(1.0), f64(0.0), f64(0.0)))
+    E2 = wp.normalize(wp.cross(E3, other))
+    X[e, 0] = a
+    X[e, 1] = b
+    L0[e] = L
+    Q[e] = wp.matrix_from_cols(wp.cross(E2, E3), E2, E3)
 
 
 @wp.kernel
@@ -524,6 +563,8 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     additive_rotations = True
     #: Newton's limit on the rotation of a node in one iterate (ROTATION_CAP).
     rotation_cap = ROTATION_CAP
+    node_positions = "follows"
+    _positions = None  # the array followed, once asked for
 
     def __init__(
         self,
@@ -610,6 +651,37 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
                 seed = np.zeros((E, SLOTS, 3))
                 seed[:, slot, component] = 1.0
                 self._seeds.append((slot, component, wp.array(seed, dtype=vec3d, **dev)))
+
+    def node_entries(self) -> np.ndarray:
+        """(E, 2) the displacement entries of the two ends."""
+        return self.emap.numpy()[:, [0, 2]]
+
+    def follow_node_positions(self, array: wp.array, rows: np.ndarray) -> None:
+        """Take X, L0 and Q from `array`, (E, 2) `rows` of it, at every update."""
+        self._positions = array
+        self._position_rows = wp.array(np.asarray(rows, dtype=np.int32), dtype=wp.int32, device=self.device)
+        from_y = np.abs(self.Q.numpy()[:, 0, 2]) > 0.5  # the rule of `element_frames`
+        self._from_y = wp.array(from_y.astype(np.int32), dtype=wp.int32, device=self.device)
+        # Work arrays from here on: X was a parameter, whose gradient an
+        # earlier pass may have left, and the next pass would add to it.
+        self.X.grad.zero_()
+        self.L0 = wp.clone(self.L0, requires_grad=True)
+        self.Q = wp.clone(self.Q, requires_grad=True)
+
+    def node_positions_refusal(self) -> str | None:
+        if self.law is not None:
+            return "a section of fibers with a law"
+        section = self.params.numpy()
+        equal = section[4] == section[5] and section[6] == section[7]
+        if equal and not any(i in self.curves for i in (4, 5, 6, 7)):  # A1, A2, I1, I2
+            return None
+        near = np.abs(np.abs(self.Q.numpy()[:, 0, 2]) - 0.5) < AXES_MARGIN
+        if near.any():
+            return (
+                f"element {int(np.flatnonzero(near)[0]) + 1} of the part: its axis is 60 degrees from global x, where "
+                "FEBio's rule turns the axes of the section, and A1, A2 or I1, I2 differ"
+            )
+        return None
 
     def _new_data(self) -> dict:
         opts = dict(device=self.device, requires_grad=True)
@@ -698,6 +770,14 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     def update(self, state: State) -> int:
         self._last_u = state.u
         self.section_at(state.time)
+        if self._positions is not None:
+            wp.launch(
+                _reference,
+                dim=self.count,
+                inputs=[self._positions, self._position_rows, self._from_y],
+                outputs=[self.X, self.L0, self.Q],
+                device=self.device,
+            )
         if self.history:
             # From the history the State holds, or the committed one.
             start = self._history_start(state)
@@ -842,7 +922,9 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
         return True
 
     def parameters(self) -> dict:
-        own = {"section": self.params, "reference_position": self.X}
+        own = {"section": self.params}
+        if self._positions is None:
+            own["reference_position"] = self.X
         if self.release is not None:
             own["release_factor"] = self.release
         if self.radius is not None:

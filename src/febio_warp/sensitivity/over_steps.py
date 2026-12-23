@@ -108,6 +108,7 @@ import numpy as np
 import warp as wp
 
 from ..analysis.dynamics import _kinematics, interpolate
+from ..assembly.node_positions import refuse_followed
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
@@ -253,6 +254,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("run_gradient")
+    refuse_followed(system, "run_gradient")
     with_history = _history_terms(system)
     relative = system.fields.relative_in_a_step()
     if all(s.v is None for s in states) and not with_history and not relative:

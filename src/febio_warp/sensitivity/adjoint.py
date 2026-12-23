@@ -68,6 +68,7 @@ import numpy as np
 import warp as wp
 import warp.sparse
 
+from ..assembly.node_positions import KEY, refuse_followed
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
 from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
@@ -358,6 +359,7 @@ def parameter_gradient(
     dJ_du: np.ndarray,
     linear_solver: str = "auto",
     exact: bool = True,
+    dJ_dX=None,
 ):
     """dJ/dp for every parameter array of the system, at a converged state.
 
@@ -374,6 +376,13 @@ def parameter_gradient(
     tangent there is that of the time step, with the mass, which serves one
     step of the reverse sweep (`over_steps.run_gradient`). For a dynamic end
     state that is at rest, see `equilibrium_gradient`.
+
+    dJ_dX: with the undeformed node positions as a parameter
+    (`System.follow_node_positions`), and required then: the derivative of
+    the output with respect to `node_position` at fixed displacements, (rows,
+    3) or 0. An output that reads a current position x = X + u has the one
+    dJ/dx in both dJ_du and dJ_dX; one of the displacements alone has 0. It
+    is added to the gradient, which without it would be wrong and not say so.
     """
     if system.time_integration is not None and (state.v is not None or state.dt > 0.0):
         raise NotImplementedError(
@@ -381,12 +390,24 @@ def parameter_gradient(
             "with the mass. Use sensitivity.over_steps.run_gradient with every state of the run, or, for an end state "
             "at rest, sensitivity.adjoint.equilibrium_gradient"
         )
+    positions = system.node_positions
+    if (positions is None) != (dJ_dX is None):
+        raise ValueError(
+            "parameter_gradient: dJ_dX, the derivative of the output with respect to the undeformed node positions at "
+            "fixed displacements (0 for an output of the displacements alone), "
+            + ("is for a system with follow_node_positions" if positions is None else "must be given")
+        )
+    if positions is not None:
+        positions.check()
+        direct = positions.direct(dJ_dX)
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
     lam = adjoint_solve(system, state, dJ_du, linear_solver, exact)
     accumulate_parameter_gradients(system, state, lam, dJ_du)
     gradients = {key: array.grad.numpy().copy() for key, array in params.items()}
+    if positions is not None:
+        gradients[KEY] += direct
     for array in params.values():
         array.grad.zero_()
     return gradients, lam.numpy()
@@ -415,6 +436,7 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
 
     Returns (gradients, lambda), as `parameter_gradient`.
     """
+    refuse_followed(system, "equilibrium_gradient")
     time_integration = system.time_integration
     try:
         system.time_integration = None
@@ -455,6 +477,7 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("solve_on_tape")
+    refuse_followed(system, "solve_on_tape")
     from ..analysis.steps import run
 
     if _active_tape() is not None:
