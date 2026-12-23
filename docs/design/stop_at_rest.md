@@ -141,6 +141,10 @@ On the closure (b) ends at 0.036 s and (c) after a dynamic step to 0.024 s, for 
 of 0.02 s. The States are 0.0014 mm apart, as the check at (b) says; the gradients of the two agree
 to 1 % (leaflet constants, `A1` rest lengths), and (c)'s with differences of whole runs to 1e-4.
 
+The gradient of the soft contact area at the settled state holds for small changes only: it equals
+differences of static solves at a relative step of 1e-4, and at 1 % the contact set changes and the
+difference is 11 % (pressure) to 31 % (a rest length) smaller.
+
 ## 6. Not taken
 
 | Option | Why not |
