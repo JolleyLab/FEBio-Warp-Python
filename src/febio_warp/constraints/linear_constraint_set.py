@@ -40,7 +40,9 @@ Same as FEBio
     augmentation. `rhs` enters the augmentation and not the residual, as in
     FEBio: LoadVector uses c_m where Augment uses c_m - rhs, so with a
     nonzero rhs the penalty form (laugon 0) enforces c = 0 and the
-    augmented form converges to c = rhs. The displacement of a constraint
+    augmented form converges to c = rhs. A load curve on `rhs` is followed:
+    the value at the time of the step enters each augmentation. A curve on
+    any other setting is refused. The displacement of a constraint
     is that of the end of the time step, also when alpha_f is below 1
     (`constraint` reads m_rt - m_r0).
 
@@ -117,6 +119,13 @@ def equations(record, model) -> list:
     return out
 
 
+def _rhs_curve(record, model):
+    """The load controller of `rhs`, or None. Raises KeyError if it is not in the model."""
+    rhs = record.child("rhs")
+    lc = rhs.attrs.get("lc") if rhs is not None else None
+    return model.load_controller(int(lc)) if lc else None
+
+
 def inspect_constraint(record, model):
     """Coverage of one constraint record: (status, note), or None if it is not a linear constraint set."""
     if record.type != TYPE:
@@ -124,6 +133,15 @@ def inspect_constraint(record, model):
     unknown = [c.tag for c in record.children if c.tag not in _SETTINGS]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
+    curved = [c.tag for c in record.children if c.attrs.get("lc") and c.tag != "rhs"]
+    curved += ["node" for c in record.all("linear_constraint") for node in c.children if node.attrs.get("lc")]
+    if curved:
+        names = ", ".join(sorted(set(curved)))
+        return NOT_SUPPORTED, f"a load curve on {names} is not followed (that of rhs is): give a constant"
+    try:
+        _rhs_curve(record, model)
+    except (KeyError, ValueError):
+        return NOT_SUPPORTED, "the load curve of rhs is not in the input"
     try:
         how = enforcement(record)
         rows = equations(record, model)
@@ -238,7 +256,9 @@ class LinearConstraintSet(Term):
         if self.laugon not in (PENALTY, AUGLAG):
             raise NotImplementedError(f"{self.name!r}: laugon {record.get('laugon')} is not built")
         self.tol = float(record.get("tol", 0.1))
+        # The input's value; `augment` takes it times the load curve.
         self.rhs = float(record.get("rhs", 0.0))
+        self._rhs_curve = _rhs_curve(record, model)
         self.minaug = int(record.get("minaug", 0))
         self.maxaug = int(record.get("maxaug", 50))
         rows = equations(record, model)
@@ -333,7 +353,10 @@ class LinearConstraintSet(Term):
             return True
         eps = float(self.penalty.numpy()[0])
         lam = self.multiplier.numpy()
-        c = self.c.numpy() - self.rhs
+        rhs = self.rhs
+        if self._rhs_curve is not None:
+            rhs *= float(self._rhs_curve.value(state.time))
+        c = self.c.numpy() - rhs
         L0 = float(np.sqrt(np.sum(lam * lam)))
         L1 = float(np.sqrt(np.sum((lam + eps * c) ** 2)))
         p = abs((L1 - L0) / L1) if L1 != 0.0 else abs(L1 - L0)
@@ -346,7 +369,7 @@ class LinearConstraintSet(Term):
             wp.launch(
                 _augment,
                 dim=self.count,
-                inputs=[self.c, self.penalty, self.rhs],
+                inputs=[self.c, self.penalty, rhs],
                 outputs=[self.multiplier],
                 device=self.device,
             )

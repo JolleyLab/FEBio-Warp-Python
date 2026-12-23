@@ -181,6 +181,17 @@ class RefusalTests(unittest.TestCase):
             self.assertIn(f"rigid revolute joint hinge: {text}", problems["lid"], tag)
             self.assertEqual(rigid_parts.rigid_locks(model), [], tag)
             self.assertFalse(inspect_model(model).runnable, tag)
+        # A load curve is followed on the rotation only (the input has one),
+        # and on no setting of a lock.
+        for kind, tag in ((rigid_parts.REVOLUTE, "moment_penalty"), (rigid_parts.LOCK, "force_penalty")):
+            model = copy.deepcopy(base)
+            joint = entry(model, "hinge")
+            joint.attrs["type"] = kind
+            joint.children = [c for c in joint.children if c.tag != "rotation" or kind == rigid_parts.REVOLUTE]
+            joint.set(tag, 1.0, lc="1")
+            _, problems = rigid_parts.rigid_motions(model)
+            self.assertIn(f"{kind} hinge: a load curve on {tag} is not followed", problems["lid"])
+            self.assertFalse(inspect_model(model).runnable)
         # Zero damping, moment and torsion stiffness, as FEBio's defaults: read.
         model = copy.deepcopy(base)
         for tag in ("moment", "force_damping", "moment_damping", "torsion_stiffness"):
