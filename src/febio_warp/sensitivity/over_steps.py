@@ -117,7 +117,13 @@ from ..analysis.dynamics import _kinematics, interpolate
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
-from .adjoint import add_prescribed_parameter_gradients, adjoint_solve, hold_history, update_holding
+from .adjoint import (
+    add_prescribed_parameter_gradients,
+    adjoint_solve,
+    hold_history,
+    leaves_corrections,
+    update_holding,
+)
 
 vec3d = wp.vec3d
 
@@ -194,7 +200,8 @@ def start_matters(system: System, start: State, steps=None) -> bool:
     Not here: the history of a material, which the sweeps refuse across any
     start (`_check_history_passes`), and what an interface or a beam carries
     in `start.restart.terms` and `rotation_total`, which the sweeps hold or
-    refuse by the term.
+    refuse by the term. Nor the corrections of a prestrain constraint, which
+    the sweeps hold at every State, whole run or continued.
 
     Args:
         system: The system.
@@ -389,6 +396,7 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
             last = k
 
 
+@leaves_corrections
 def run_gradient(
     system: System,
     states: list,
@@ -692,9 +700,9 @@ def run_gradient(
     system.set_step(first.step)
     free = system.fields.free
     if from_rest and first.a is not None and a_bar.any():
-        # With the history of the state at time zero: the sweep left that of
-        # the State after it in the terms, and a node held to an anchor it
-        # took later would pull here.
+        # With the history and the prestrain corrections of the state at time
+        # zero: the sweep left those of the State after it in the terms, and
+        # a node held to an anchor it took later would pull here.
         update_holding(system, first)
         system.tangent(first)
         loads = [term for term in system.terms if not term.internal]

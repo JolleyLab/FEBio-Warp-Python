@@ -48,24 +48,40 @@ tangent are consistent; gradients with respect to the ramp, the child's
 parameters and F0; what the binding reads and what it refuses.
 """
 
+import copy
+import dataclasses
 import hashlib
 import json
 import pathlib
+import tempfile
 import unittest
+import unittest.mock
 
 import numpy as np
 import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
+from febio_warp.analysis.restart import rest_measures
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.io import read_feb
+from febio_warp.io import read_feb, read_feb_string
+from febio_warp.io.state_file import read_state, write_state
 from febio_warp.materials import model as api
 from febio_warp.materials.conformance import check_model, sample_states
 from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
 from febio_warp.materials.prestrain import prestrain_elastic
 from febio_warp.model import Record
+from febio_warp.sensitivity.adjoint import (
+    accumulate_parameter_gradients,
+    adjoint_solve,
+    equilibrium_gradient,
+    parameter_gradient,
+)
 from febio_warp.sensitivity.check import check_parameter_gradients
+from febio_warp.sensitivity.forward import output_jacobian, parameter_sensitivity, run_sensitivity
+from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.sweep import residual_at
+from febio_warp.sensitivity.template import stress_measure, stress_measure_gradient
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -613,6 +629,364 @@ class ConstraintTests(unittest.TestCase):
         scale = max(abs(r.adjoint) for r in rows)
         for r in rows:
             self.assertLess(abs(r.adjoint - r.finite_difference), 1e-6 * scale, msg=f"{r.parameter} {r.index}")
+
+
+class ConstraintAcrossARestart(unittest.TestCase):
+    """The corrections of a prestrain constraint in the State and in its
+    file (finding R6 of docs/design/restart.md). That a continued run ends
+    where the uninterrupted one does is in tests/test_restart_standing.py;
+    here what reads the record otherwise: the gradient, a file without the
+    corrections, and a second run of one system."""
+
+    @staticmethod
+    def system(time_steps=4):
+        """`ps_in_situ_constraint_block` in time steps of 0.25."""
+        text = (CASES / "inputs" / "ps_in_situ_constraint_block.feb").read_text()
+        changed = text.replace("<time_steps>1</time_steps>", f"<time_steps>{time_steps}</time_steps>", 1).replace(
+            "<step_size>1</step_size>", "<step_size>0.25</step_size>", 1
+        )
+        assert "<step_size>0.25</step_size>" in changed
+        return build_system(read_feb_string(changed), device=DEVICE)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.full = cls.system()
+        _, cls.states = run(cls.full, keep_states=True)
+        cls.key = cls.full.restart_keys()[id(cls.full.augmentations[0])]
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.where = pathlib.Path(folder.name)
+        cls.path = write_state(cls.where / "middle.npz", cls.states[2], cls.full)
+
+    def gradient(self, system, state):
+        """dJ/dp of the largest displacement at the end of the run."""
+        u = self.states[-1].u.numpy()
+        dJ = np.zeros_like(u)
+        dJ[np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)] = 1.0
+        return parameter_gradient(system, state, dJ)[0]
+
+    def same(self, a, b):
+        self.assertEqual(sorted(a), sorted(b))
+        scale = max(abs(g).max() for g in b.values())
+        self.assertGreater(scale, 0.0)
+        for name in b:
+            np.testing.assert_allclose(a[name], b[name], rtol=0, atol=1e-8 * scale, err_msg=name)
+
+    def test_the_gradient_at_a_state_from_a_file(self):
+        """At a State a file gave, on a system that has not run, and at the
+        same State on the system that ran past it: the gradient of a run
+        that ends there, whose adjoint
+        `test_gradient_at_the_converged_prestrain` holds to differences.
+        Without the corrections the first is at the prestrain of the input."""
+        ended = self.system(time_steps=2)
+        _, states = run(ended, keep_states=True)
+        expected = self.gradient(ended, states[-1])
+        fresh = self.system()
+        self.same(self.gradient(fresh, read_state(self.path, fresh)), expected)
+        self.same(self.gradient(self.full, self.states[2]), expected)
+
+    def test_the_gradient_at_the_end_of_a_continued_run(self):
+        fresh = self.system()
+        _, states = run(fresh, start=read_state(self.path, fresh), keep_states=True)
+        self.same(self.gradient(fresh, states[-1]), self.gradient(self.full, self.states[-1]))
+
+    def test_a_file_without_the_corrections_is_refused(self):
+        """A file written before the constraint had restart data."""
+        state = self.states[2]
+        older = dataclasses.replace(state.restart, terms={})
+        path = write_state(self.where / "older.npz", dataclasses.replace(state, restart=older), self.full)
+        # Refused with the update off too: the file may be of a rerun at a
+        # prestrain that an earlier run found.
+        off = self.system()
+        off.augmentations[0].active = False
+        for system in (self.full, off):
+            with self.subTest(update=system.augmentations[0].active):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    f"'{self.key}' keeps history .* has none of it .*also where the update was off, .*did not have this constraint",
+                ):
+                    read_state(path, system)
+
+    def test_a_second_dynamic_run_starts_from_the_prestrain_of_the_input(self):
+        """As the runs of tests/test_second_run_dynamic.py, for a constraint,
+        which is not a term. The initial accelerations do not depend on the
+        prestrain (they balance the applied loads alone); the time steps do."""
+        system = GradientsThroughAConstraint.system(2, dynamic=True)
+        first, second = (run(system, keep_states=True)[1] for _ in range(2))
+        self.assertEqual([s.time for s in first], [s.time for s in second])
+        for name in ("a", "u"):
+            one, two = (np.array([getattr(s, name).numpy() for s in states]) for states in (first, second))
+            self.assertGreater(abs(one[0 if name == "a" else -1]).max(), 0.0)
+            scale = abs(one).max()
+            np.testing.assert_allclose(two[0], one[0], rtol=0, atol=1e-9 * scale, err_msg=f"{name} at time zero")
+            np.testing.assert_allclose(two, one, rtol=0, atol=1e-9 * scale, err_msg=name)
+
+    def test_a_second_run_starts_from_the_prestrain_of_the_input(self):
+        system = self.system(time_steps=1)
+        first = run(system)
+        correction = system.augmentations[0].correction()
+        again = run(system)
+        self.assertEqual(again.iterations, first.iterations)
+        np.testing.assert_allclose(system.augmentations[0].correction(), correction, rtol=0, atol=1e-9)
+
+
+class GradientsThroughAConstraint(unittest.TestCase):
+    """Gradients where the States of a run have different corrections, each
+    held as its State has it (constraints/prestrain.py, "Gradients"):
+    `ps_gpa_block` in time steps of 0.25 under a nodal load that acts at
+    time zero and rises, so that every time step corrects the prestrain anew.
+
+    The reference is central differences of runs of fresh systems, which
+    solve each time step at the recorded corrections of the State it led to
+    and update nothing (`rerun`). Poisson's ratio is the parameter: with the
+    corrections of the last State in place of each State's own it had the
+    wrong sign through the dynamic run."""
+
+    KEY, INDEX = "Part1.material", (0, 2)
+    OUT = (33, 2)  # z of node 34, which the load acts on
+
+    @staticmethod
+    def model(time_steps, dynamic=False):
+        text = (CASES / "inputs" / "ps_gpa_block.feb").read_text()
+        load = """<Loads><nodal_load name="push" node_set="push" type="nodal_load">
+            <relative>0</relative><dof>z</dof><scale lc="1">0.5</scale></nodal_load></Loads>"""
+        curve = """<LoadData><load_controller id="1" type="loadcurve"><interpolate>LINEAR</interpolate>
+            <extend>CONSTANT</extend><points><pt>0,0.2</pt><pt>1,1</pt></points></load_controller></LoadData>"""
+        for old, new in (
+            ("<time_steps>1<", f"<time_steps>{time_steps}<"),
+            ("<step_size>1<", "<step_size>0.25<"),
+            ("<analysis>STATIC<", f"<analysis>{'DYNAMIC' if dynamic else 'STATIC'}<"),
+            ("</Mesh>", '<NodeSet name="push">34,35</NodeSet></Mesh>'),
+            ("<Constraints>", load + "<Constraints>"),
+            ("<Output>", curve + "<Output>"),
+        ):
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        return read_feb_string(text)
+
+    @classmethod
+    def system(cls, time_steps, dynamic=False):
+        return build_system(cls.model(time_steps, dynamic), device=DEVICE)
+
+    def rerun(self, states, at, change, dynamic, cut=None):
+        """(system, State `at`) of a run of a fresh system to that State at
+        the corrections of `states`, with the parameter changed: the whole
+        run, or continued from State `cut`, which is held fixed."""
+        system = self.system(at, dynamic)
+        (constraint,) = system.augmentations
+        constraint.active = False
+        key = system.restart_keys()[id(constraint)]
+        array = system.parameters()[self.KEY]
+        values = array.numpy().copy()
+        values[self.INDEX] *= 1.0 + change
+        array.assign(values)
+        start, solved = None, 0  # the States there are
+        if cut is not None:
+            # The first time step takes the corrections in the start's record.
+            terms = {**states[cut].restart.terms, key: states[cut + 1].restart.terms[key]}
+            start = dataclasses.replace(states[cut], restart=dataclasses.replace(states[cut].restart, terms=terms))
+            solved = cut + 1
+
+        def on_state(_):
+            # At each State, the corrections the next one was solved with.
+            nonlocal solved
+            solved += 1
+            if solved <= at:
+                constraint.set_restart_data(states[solved].restart.terms[key])
+
+        _, again = run(system, start=start, keep_states=True, on_state=on_state)
+        return system, again[-1]
+
+    def difference(self, states, at, dynamic, output, cut=None):
+        """d output / d parameter; output(system, State)."""
+        ends = [output(*self.rerun(states, at, change, dynamic, cut)) for change in (1e-5, -1e-5)]
+        value = self.system(1).parameters()[self.KEY].numpy()[self.INDEX]
+        return (ends[0] - ends[1]) / (2e-5 * value)
+
+    def ran(self, time_steps, dynamic=False):
+        system = self.system(time_steps, dynamic)
+        _, states = run(system, keep_states=True)
+        seed = np.zeros((system.n, 3))
+        seed[self.OUT] = 1.0
+        direction = np.zeros(system.parameters()[self.KEY].numpy().shape)
+        direction[self.INDEX] = 1.0
+        return system, states, seed, [{self.KEY: direction}]
+
+    def moved(self, system, state):
+        return state.u.numpy()[self.OUT]
+
+    def close(self, found, expected):
+        np.testing.assert_allclose(found, expected, rtol=1e-5, atol=1e-8)
+
+    def test_at_an_earlier_state(self):
+        """Reverse and forward, and an output that reads the stress."""
+        system, states, seed, direction = self.ran(3)
+        expected = self.difference(states, 1, False, self.moved)
+        # Forward first: the system then comes to it from the end of the run.
+        self.close(parameter_sensitivity(system, states[1], direction)[0][self.OUT], expected)
+        self.close(parameter_gradient(system, states[1], seed)[0][self.KEY][self.INDEX], expected)
+
+        # A stress of the part, and then the force at a held node: the first
+        # leaves the corrections the sweep holds for the second.
+        def output(system, state):
+            stress = stress_measure(system, state, "Part1", self.weights(system))
+            return np.array([stress, system.terms[0].nodal_force(state)[0, 0]])
+
+        found = output_jacobian(system, states, direction, lambda s: output(system, s), at=1)
+        self.close(found[:, 0], self.difference(states, 1, False, output))
+
+    @staticmethod
+    def weights(system):
+        A = np.zeros((system.terms[0].count, 3, 3))
+        A[:, 2, 2] = 1.0
+        return A
+
+    def test_what_is_read_at_an_earlier_state(self):
+        """The stress measure, its derivatives, the imbalance and the
+        residual at a State are those of a run that ends there."""
+        system, states, _, _ = self.ran(3)
+        ended, last, _, _ = self.ran(1)
+        A = self.weights(system)
+        self.close(stress_measure(system, states[1], "Part1", A), stress_measure(ended, last[-1], "Part1", A))
+        J, dJ_du, direct = stress_measure_gradient(system, states[1], "Part1", A)
+        expected = stress_measure_gradient(ended, last[-1], "Part1", A)
+        self.close(J, expected[0])
+        self.close(dJ_du, expected[1])
+        self.close(direct[self.KEY], expected[2][self.KEY])
+        self.assertLess(rest_measures(system, states[1])["imbalance"], 1e-6)
+        free = np.asarray(system.fields.free, dtype=bool)
+        force = abs(ended.terms[0].nodal_force(last[-1])).max()
+        self.assertLess(residual_at(system, states[1], free)[0], 1e-6 * force)
+
+    def test_through_a_dynamic_run(self):
+        system, states, seed, direction = self.ran(3, dynamic=True)
+        self.assertGreater(abs(states[0].a.numpy()).max(), 0.0)  # the load at time zero
+        expected = self.difference(states, 3, True, self.moved)
+        self.close(run_gradient(system, states, {-1: seed})[self.KEY][self.INDEX], expected)
+        self.close(run_sensitivity(system, states, direction)[-1][0][self.OUT], expected)
+
+    def test_through_a_dynamic_run_continued_from_a_state(self):
+        """The run continued from its second State: over that State and the
+        continued run, held fixed, and over the whole run with the continued
+        part in it. Both ways, every State is evaluated at its own
+        corrections, that of time zero, with the initial accelerations, too."""
+        _, states, seed, direction = self.ran(3, dynamic=True)
+        system = self.system(3, dynamic=True)
+        _, rest = run(system, start=states[1], keep_states=True)
+        joined = [*states[:2], *rest]
+        self.assertEqual(len(joined), 4)
+        (constraint,) = system.augmentations
+        key = system.restart_keys()[id(constraint)]
+        own = {s.time: s.restart.terms[key]["correction0"].reshape(-1, 3, 3) for s in joined}
+        self.assertGreater(abs(own[joined[1].time] - own[0.0]).max(), 1e-3)
+        found = constraint.correction().copy()
+        update, evaluated = system.update, {}
+
+        def watched(state):
+            # The largest distance of the corrections in place from its own.
+            gap = abs(constraint.correction().reshape(-1, 3, 3) - own[state.time]).max()
+            evaluated[state.time] = max(gap, evaluated.get(state.time, 0.0))
+            return update(state)
+
+        for cut, listed, options in ((None, joined, {}), (1, joined[1:], {"start_fixed": True})):
+            expected = self.difference(joined, 3, True, self.moved, cut)
+            for sweep in (run_gradient, run_sensitivity):
+                with self.subTest(start=cut, sweep=sweep.__name__):
+                    evaluated.clear()
+                    given = {-1: seed} if sweep is run_gradient else direction
+                    with unittest.mock.patch.object(system, "update", watched):
+                        out = sweep(system, listed, given, **options)
+                    self.close(out[self.KEY][self.INDEX] if sweep is run_gradient else out[-1][0][self.OUT], expected)
+                    # The start held fixed is not evaluated.
+                    self.assertEqual(set(evaluated) | {s.time for s in listed[:1] if cut}, {s.time for s in listed})
+                    self.assertLess(max(evaluated.values()), 1e-14)
+                    np.testing.assert_allclose(constraint.correction(), found, rtol=0, atol=1e-14)
+        with self.assertRaisesRegex(ValueError, "start_fixed=True"):
+            run_gradient(system, joined[1:], {-1: seed})
+
+    def test_at_a_state_of_an_earlier_analysis_step(self):
+        """A static step and then a dynamic one: at a State of the first,
+        the system takes that State's step and its corrections, both ways;
+        at one of the second `parameter_gradient` is refused. Either way the
+        system is left in its last step with the corrections of its end."""
+        model = GradientsThroughAConstraint.model(2)
+        later = copy.deepcopy(model.steps[0])
+        later.control.set("analysis", "DYNAMIC")
+        model.steps.append(later)
+        system = build_system(model, device=DEVICE)
+        _, states = run(system, keep_states=True)
+        self.assertEqual([s.step for s in states], [0, 0, 0, 1, 1])
+        found = system.augmentations[0].correction().copy()
+        ended, last, seed, direction = self.ran(1)
+        expected = parameter_gradient(ended, last[-1], seed)[0][self.KEY][self.INDEX]
+        self.close(parameter_gradient(system, states[1], seed)[0][self.KEY][self.INDEX], expected)
+        self.close(parameter_sensitivity(system, states[1], direction)[0][self.OUT], expected)
+        for entry, given in ((parameter_gradient, seed), (parameter_sensitivity, direction)):
+            with self.assertRaises((NotImplementedError, ValueError)):
+                entry(system, states[3], given)
+        self.assertEqual(system.step, 1)
+        np.testing.assert_allclose(system.augmentations[0].correction(), found, rtol=0, atol=1e-14)
+
+    def test_a_state_of_a_run_with_the_update_off(self):
+        """A run with the update off, at the identity, and then one with it
+        on, on one system: the State of the first keeps the prestrain it was
+        solved with, for a gradient at it and for a run from it."""
+        system = self.system(2)
+        (constraint,) = system.augmentations
+        constraint.active = False
+        _, states = run(system, keep_states=True)
+        seed = np.zeros((system.n, 3))
+        seed[self.OUT] = 1.0
+        direction = np.zeros(system.parameters()[self.KEY].numpy().shape)
+        direction[self.INDEX] = 1.0
+        reverse = lambda: parameter_gradient(system, states[-1], seed)[0][self.KEY][self.INDEX]
+        expected = reverse()
+        constraint.active = True
+        run(system)
+        self.close(reverse(), expected)
+        self.close(parameter_sensitivity(system, states[-1], [{self.KEY: direction}])[0][self.OUT], expected)
+        constraint.active = False
+        _, again = run(system, start=states[1], keep_states=True)
+        u = states[-1].u.numpy()
+        np.testing.assert_allclose(again[-1].u.numpy(), u, rtol=0, atol=1e-6 * abs(u).max())
+
+    def test_a_gradient_leaves_the_corrections_of_the_run(self):
+        """After a gradient at an earlier State, and after a sweep that
+        failed on its way, the constraint is as the run left it, and a rerun
+        with the update off ends where the run did."""
+        system, states, seed, direction = self.ran(3)
+        (constraint,) = system.augmentations
+        found = constraint.correction().copy()  # on the CPU numpy() is a view
+        (at_the_state,) = states[1].restart.terms[system.restart_keys()[id(constraint)]].values()
+        self.assertGreater(abs(found - at_the_state.reshape(found.shape)).max(), 0.01)
+
+        def fails(state):
+            raise KeyboardInterrupt
+
+        calls = {
+            "reverse": lambda: parameter_gradient(system, states[1], seed),
+            "adjoint only": lambda: adjoint_solve(system, states[1], seed),
+            "accumulate": lambda: accumulate_parameter_gradients(system, states[1], wp.zeros_like(states[1].u)),
+            "stress": lambda: stress_measure(system, states[1], "Part1", self.weights(system)),
+            "its derivatives": lambda: stress_measure_gradient(system, states[1], "Part1", self.weights(system)),
+            "imbalance": lambda: rest_measures(system, states[1]),
+            "at rest": lambda: equilibrium_gradient(system, states[1], seed),
+            "forward": lambda: parameter_sensitivity(system, states[1], direction),
+            "stopped": lambda: self.assertRaises(
+                KeyboardInterrupt, output_jacobian, system, states, direction, fails, 1
+            ),
+        }
+        for name, call in calls.items():
+            with self.subTest(name):
+                call()
+                np.testing.assert_allclose(constraint.correction(), found, rtol=0, atol=1e-14)
+        constraint.active = False
+        _, again = run(system, keep_states=True)
+        np.testing.assert_allclose(constraint.correction(), found, rtol=0, atol=1e-14)
+        # Also the parameters are back: a stopped `output_jacobian` left them
+        # moved by a difference step, 3e-3 of the largest displacement here.
+        u = states[-1].u.numpy()
+        np.testing.assert_allclose(again[-1].u.numpy(), u, rtol=0, atol=1e-6 * abs(u).max())
 
 
 class GradientTests(unittest.TestCase):

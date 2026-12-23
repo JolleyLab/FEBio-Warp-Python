@@ -174,7 +174,7 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | --- | --- | --- | --- |
 | S1 | How a run is differentiated | Adjoint per converged step; Newton iterations not recorded, so cost does not grow with them | Warp team |
 | S2 | Exact tangents | Every term returns its derivative on `linearize(exact=True)`, checked per term | Steve, Jeff |
-| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the converged prestrain of a prestrain constraint | Warp team, Steve |
+| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the prestrain of a prestrain constraint (each State's own) | Warp team, Steve |
 | S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids, shells and beams, densities of solids and shells, other prescribed values | MJ, team |
 | S5 | Parameter names | FEBio's, as its optimization module writes them. Not built | Steve |
 | S6 | Checking without FEBio | Differences of this code and closed forms, in tests. Not done: differences of FEBio runs; the suite's `op` problems, which need FEBio's Levenberg-Marquardt library | Steve, Warp team |

@@ -2053,6 +2053,11 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
             data = term.restart_data()
             if data is not None:
                 keep(term, data)
+    # And the prestrain constraints, which are not terms and act in every step.
+    for constraint in getattr(system, "augmentations", ()):
+        data = constraint.restart_data()
+        if data is not None:
+            keep(constraint, data)
     return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
 
 
@@ -2359,7 +2364,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             say(f"continuing step {step.id} from time {time:.6g}")
             # The history of the terms, as it was at the start state.
             keys = system.restart_keys()
-            for term in system.all_terms:
+            for term in system.history_holders():
                 term.set_restart_data(resumed.terms.get(keys[id(term)]), state)
             # And the offsets of the step's `relative` conditions, which
             # were taken where the step started.
@@ -2379,7 +2384,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 # what the terms hold (the spin of a rigid body, multipliers,
                 # attachments), so every term returns to how it was built first.
                 rest = system.state()
-                for term in system.all_terms:
+                for term in system.history_holders():
                     term.set_restart_data(None, rest)
                 # At rest, with FEBio's initial accelerations if a load acts at time 0.
                 state = initial_state(system, linear_solver)
@@ -2393,7 +2398,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             # this is the second time: the rigid system takes its velocities
             # to the State and its angular acceleration from it, and the
             # update above has activated the interfaces with history.
-            for term in system.all_terms:
+            for term in system.history_holders():
                 term.set_restart_data(None, state)
             # A "rigid" boundary condition of the first step takes its nodes
             # in the reference state (FERigidNodeSet::Activate).
