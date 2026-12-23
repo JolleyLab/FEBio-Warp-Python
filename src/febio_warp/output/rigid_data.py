@@ -43,7 +43,7 @@ Same as FEBio (read at develop a2a2bdac)
                 acted yet logs zeros (FERigidLock::Reset); one whose step has
                 ended keeps its last values
 Different, and why
-    The Euler angles are unwrapped once per output state; FEBio unwraps at
+    The Euler angles are unwrapped once per time step; FEBio unwraps at
     every update of the rotation, iterations included. The two differ only
     where a body turns by more than pi in a time step.
 Gradients
@@ -51,6 +51,9 @@ Gradients
 """
 
 from __future__ import annotations
+
+import warnings
+import weakref
 
 import numpy as np
 
@@ -104,12 +107,13 @@ def euler_angles(q: np.ndarray, previous: np.ndarray) -> np.ndarray:
 
 
 class RigidOutputs:
-    """What FEBio's rigid bodies and connectors hold, kept from one output
-    state to the next on the host: the Newmark update of the velocities of
-    a body where the run does not carry them, and the Euler angles, which
-    FEBio unwraps against the last ones.
+    """What FEBio's rigid bodies and connectors hold, kept from one converged
+    time step to the next on the host, output or not: the Newmark update of
+    the velocities of a body where the run does not carry them, the Euler
+    angles, which FEBio unwraps against the last ones, and the last force of
+    a connector.
 
-    One per System, made by `collect` on its first call.
+    One per System and run (`keeper_of`, `clear`). `advance` moves it on.
     """
 
     def __init__(self, system):
@@ -147,18 +151,24 @@ class RigidOutputs:
         for name in self.motions:
             nodes = [np.unique(b.connectivity) for b in model.mesh.blocks if _block_material(model, b) == name]
             self.nodes[name] = np.unique(np.concatenate(nodes)) if nodes else np.zeros(0, np.int64)
-        self.last = None  # {material: values} of the last output state
+        self.last = None  # {material: values} of the last converged state
         self.connector_last = None
+        self._advanced = None  # a weak reference to that State
 
     # -- bodies --------------------------------------------------------------
 
     def _pose(self, name: str, state, step: int) -> tuple:
         """(position, quaternion) of a body at `state`."""
-        from ..constraints.rigid_system import quat_of_vector
+        from ..constraints.rigid_system import IDENTITY, quat_of_vector
 
         if name in self.unknown:
             k = self.unknown[name]
             return self.rigid.positions(state.u)[k], self.rigid.Q[k].copy()
+        if state.time == 0.0:
+            # FEBio places no body before the first time step: at time zero
+            # it is at its center (FERigidBody::Reset, m_rt = m_r0), whatever
+            # its load curves start at, as its nodes are here.
+            return self.center[name].copy(), IDENTITY.copy()
         motion = self.motions[name]
         model = self.system.model
         q = motion.components(model, self.motions, step, state.time)
@@ -185,17 +195,33 @@ class RigidOutputs:
         alt = turn @ (vq * b - wp_ * a + alp * c)
         return {"velocity": vt, "acceleration": at, "angular velocity": wt, "angular acceleration": alt}
 
-    def bodies(self, state, internal: np.ndarray | None) -> dict:
-        """{material: {key of BODY_KEYS: value}} at a converged state.
+    def advance(self, state) -> None:
+        """Move on to a State that has just converged, once."""
+        if self._advanced is not None and self._advanced() is state:
+            return
+        self._advance_bodies(state)
+        if self.rigid is not None:
+            self._advance_connectors(state)
+        self._advanced = weakref.ref(state)
 
-        Args:
-            state: The converged State.
-            internal: (entries, 3) minus what the terms assemble on every
-                entry at this state (the array `collect` forms for the
-                nodal reactions, with the contact terms FEBio assembles
-                through FEResidualVector), for the reaction of a body the
-                input moves; None to leave it zero.
-        """
+    def place(self, state, at_rest: bool) -> None:
+        """Move the pose to a State solved again at the same time, which is
+        no time step: the velocities stay, or are zero where the State was
+        brought to rest."""
+        from ..constraints.rigid_system import rotation_vector
+
+        for name, values in self.last.items():
+            r, Q = self._pose(name, state, self.system.fields.step)
+            values.update({"position": r, "quaternion": Q, "rotation vector": rotation_vector(Q)})
+            values["Euler angle"] = euler_angles(Q, values["Euler angle"])
+            if at_rest:
+                values.update({key: np.zeros(3) for key in BODY_KEYS[4:8]})
+        if self.rigid is not None:
+            self._advance_connectors(state)
+        self._advanced = weakref.ref(state)
+
+    def _advance_bodies(self, state) -> None:
+        """The pose, and the values that lean on the time step before."""
         from ..constraints.rigid_system import IDENTITY, rotation_vector
 
         system = self.system
@@ -227,6 +253,25 @@ class RigidOutputs:
                 values.update({key: np.zeros(3) for key in BODY_KEYS[4:8]})
             else:
                 values.update(self._newmark(r, Q, before, float(state.dt), state.v is not None))
+            out[name] = values
+        self.last = out
+
+    def bodies(self, state, internal: np.ndarray | None) -> dict:
+        """{material: {key of BODY_KEYS: value}} at a converged state.
+
+        Args:
+            state: The converged State.
+            internal: (entries, 3) minus what the terms assemble on every
+                entry at this state (the array `collect` forms for the
+                nodal reactions, with the contact terms FEBio assembles
+                through FEResidualVector), for the reaction of a body the
+                input moves; None to leave it zero.
+        """
+        system = self.system
+        out = {}
+        for name in self.materials:
+            values = dict(self.last[name])
+            r, k = values["position"], self.unknown.get(name)
             if k is not None:
                 values["force"] = self.rigid.reaction[2 * k].copy()
                 values["torque"] = self.rigid.reaction[2 * k + 1].copy()
@@ -241,45 +286,42 @@ class RigidOutputs:
             else:
                 values["force"], values["torque"] = np.zeros(3), np.zeros(3)
             out[name] = values
-        self.last = out
         return out
 
     # -- connectors ----------------------------------------------------------
+
+    def _locks(self) -> list:
+        """All connectors, those of other steps too (System.all_terms)."""
+        from ..constraints.rigid_lock import RigidLockTerm
+
+        return [t for t in self.system.all_terms if isinstance(t, RigidLockTerm)]
+
+    def _advance_connectors(self, state) -> None:
+        """m_F, m_M: updated only while the connector acts, zero before
+        (Reset), the last values after."""
+        terms, step = self._locks(), self.system.fields.step
+        if self.connector_last is None:
+            self.connector_last = [{"force": np.zeros(3), "moment": np.zeros(3)} for _ in terms]
+        for k, term in enumerate(terms):
+            if term.steps is None or step in term.steps:
+                c, ksi = term._gap(term._kinematics(state), state)
+                self.connector_last[k] = {"force": term.L + c * term.eps, "moment": term.U + ksi * term.ups}
 
     def connectors(self, state) -> list:
         """[{"force", "moment", "translation", "rotation"}] for every rigid
         connector, in FEBio's order of nonlinear constraints (those of the
         model, then those of each step)."""
-        from ..constraints.rigid_lock import RigidLockTerm
         from ..constraints.rigid_system import quat_multiply, rotation_vector
 
-        # All connectors, those of other steps too (System.all_terms).
-        terms = [t for t in self.system.all_terms if isinstance(t, RigidLockTerm)]
-        step = self.system.fields.step
-        if self.connector_last is None:
-            self.connector_last = [{"force": np.zeros(3), "moment": np.zeros(3)} for _ in terms]
         out = []
-        for term, last in zip(terms, self.connector_last):
-            kin = term._kinematics(state)
-            ra, za, ea, rb, zb, eb = kin
+        for term, last in zip(self._locks(), self.connector_last, strict=True):
+            ra, za, ea, rb, zb, _ = term._kinematics(state)
             q = quat_multiply(self.rigid.Q[term.b], self.rigid.Q[term.a] * _CONJUGATE)
-            values = {
-                # RelativeTranslation and RelativeRotation are evaluated from
-                # the bodies whenever they are logged, whether or not the
-                # connector acts (seen in FEBio develop: a lock of step 4
-                # logs them from step 1 on).
-                "translation": ea @ (rb + zb - ra - za),
-                "rotation": ea @ rotation_vector(q),
-            }
-            if term.steps is not None and step not in term.steps:
-                # m_F, m_M are updated only while the connector acts: zero
-                # before (Reset), the last values after.
-                values["force"], values["moment"] = last["force"], last["moment"]
-            else:
-                c, ksi = term._gap(kin, state)
-                values["force"], values["moment"] = term.L + c * term.eps, term.U + ksi * term.ups
-            out.append(values)
-        self.connector_last = out
+            # RelativeTranslation and RelativeRotation are evaluated from
+            # the bodies whenever they are logged, whether or not the
+            # connector acts (seen in FEBio develop: a lock of step 4
+            # logs them from step 1 on).
+            out.append({**last, "translation": ea @ (rb + zb - ra - za), "rotation": ea @ rotation_vector(q)})
         return out
 
 
@@ -334,14 +376,116 @@ def needs_reaction(model) -> bool:
     return False
 
 
+def keeper_of(system) -> RigidOutputs | None:
+    """The RigidOutputs of the system, or None where the model has no rigid
+    body or its output asks for nothing of one: nothing is computed then."""
+    from ..constraints.rigid_parts import rigid_materials
+
+    asked = getattr(system, "_wants_rigid_outputs", None)
+    if asked is None:
+        asked = system._wants_rigid_outputs = bool(rigid_materials(system.model)) and wanted(system.model)
+    if not asked:
+        return None
+    if getattr(system, "_rigid_outputs", None) is None:
+        system._rigid_outputs = RigidOutputs(system)
+    return system._rigid_outputs
+
+
+def clear(system) -> None:
+    """Forget what an earlier run of the system left (FERigidBody::Reset),
+    and whether the output asked for any of it: the output may be edited
+    between two runs."""
+    system._rigid_outputs = system._wants_rigid_outputs = None
+    rigid = getattr(system, "rigid", None)
+    if rigid is not None and needs_reaction(system.model):
+        rigid._uses_reaction = True
+
+
+def advance(system, state) -> None:
+    """Move the rigid outputs on to a State that has just converged. A run
+    calls it at every converged time step, output or not, before it takes
+    the restart record; a failed attempt never gets here."""
+    keeper = keeper_of(system)
+    if keeper is not None:
+        keeper.advance(state)
+
+
+#: What a restart record holds of a body, in this order, end to end, with the
+#: length of each. The pose is in it: that of a body the input moves is not in
+#: the State, and its load curves may be edited between two runs (FEBio: m_rt,
+#: m_qt).
+RECORD_KEYS = {
+    "position": 3,
+    "quaternion": 4,
+    "velocity": 3,
+    "acceleration": 3,
+    "angular velocity": 3,
+    "angular acceleration": 3,
+    "Euler angle": 3,
+}
+
+
+def record(system) -> dict:
+    """The rigid outputs for a restart record, host arrays by name (FEBio:
+    FERigidBody::Serialize, FERigidConnector::Serialize): "body <material>",
+    (22,), by RECORD_KEYS, and "connectors", (count, 2, 3), force and moment.
+    Empty where the output asks for nothing of a rigid body."""
+    keeper = keeper_of(system)
+    if keeper is None or keeper.last is None:
+        return {}
+    out = {f"body {name}": np.concatenate([v[key] for key in RECORD_KEYS]) for name, v in keeper.last.items()}
+    if keeper.connector_last:
+        out["connectors"] = np.array([[c["force"], c["moment"]] for c in keeper.connector_last])
+    return out
+
+
+def restore(system, state, saved: dict) -> None:
+    """Continue the rigid outputs from a State with the `record` it holds.
+    A body the record lacks (an older file, a run whose output did not ask
+    for it) goes on from rest at the State, with a warning; a connector it
+    lacks (of a step added since) from zero force."""
+    keeper = keeper_of(system)
+    if keeper is None:
+        return
+    lacking = [name for name in keeper.materials if f"body {name}" not in saved]
+    if lacking:
+        warnings.warn(
+            f"the State has no rigid outputs of {', '.join(map(repr, lacking))}: their velocities and accelerations "
+            "go on from zero (but in a dynamic step those of a body with unknowns, which the State has), their Euler "
+            "angles without full turns, and the force of a connector whose step has ended is zero. The solution is "
+            "not affected",
+            stacklevel=2,
+        )
+    keeper.last = {}
+    for name in keeper.materials:
+        values = saved.get(f"body {name}")
+        if values is None:
+            values = np.concatenate([*keeper._pose(name, state, system.fields.step), np.zeros(15)])
+        parts = np.split(values, np.cumsum(list(RECORD_KEYS.values()))[:-1])
+        keeper.last[name] = dict(zip(RECORD_KEYS, parts, strict=True))
+    if keeper.rigid is not None:
+        kept = saved.get("connectors", ())
+        zero = np.zeros((2, 3))
+        pairs = [kept[k] if k < len(kept) else zero for k in range(len(keeper._locks()))]
+        keeper.connector_last = [{"force": force, "moment": moment} for force, moment in pairs]
+
+
+def place(system, state, at_rest: bool) -> None:
+    """Move the rigid outputs to a State solved again at the time of the one
+    before (analysis/restart.py, `equilibrate`)."""
+    keeper = keeper_of(system)
+    if keeper is not None and keeper.last is not None:
+        keeper.place(state, at_rest)
+
+
 def collect(system, state, out, internal: np.ndarray | None) -> None:
     """Fill `out.rigid` and `out.connectors` (a StateResult) at a converged
-    state, where the model has rigid bodies."""
-    keeper = getattr(system, "_rigid_outputs", None)
-    if keeper is None:
-        keeper = system._rigid_outputs = RigidOutputs(system)
-    if not keeper.materials:
+    state, where the model has rigid bodies. A State the run has not
+    advanced to (a call outside a run) is taken as the next time step."""
+    keeper = keeper_of(system)
+    if keeper is None or not keeper.materials:
         return
+    keeper.advance(state)
     out.rigid = keeper.bodies(state, internal)
     if keeper.rigid is not None:
         out.connectors = keeper.connectors(state)

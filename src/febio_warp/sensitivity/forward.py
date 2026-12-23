@@ -56,7 +56,10 @@ Held fixed
     The difference of the residual is taken at fixed displacements, so the
     pairs are those of the state. A direction that moves a parameter across
     a corner of a law within h is differenced across it: use a smooth law,
-    or a smaller `rel_step`.
+    or a smaller `rel_step`. For the rest lengths of trusses and springs
+    and the anchors of trusses this is looked for at every state, and warned
+    of (`_Directions.warn_at_corner`). Not for the `slack_length` of a
+    tension-only spring, a constant of its material that places the corner.
 
 Materials with history (docs/design/nitinol.md, stage 3)
     A part whose material has history at its integration points adds the
@@ -104,6 +107,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
+import warnings
 
 import numpy as np
 import warp as wp
@@ -112,6 +116,8 @@ from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..discretization.fields import FREE
+from ..elements.discrete_domain import DiscreteDomain
+from ..elements.truss_domain import TrussDomain
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
 from .adjoint import (
@@ -153,6 +159,10 @@ def _timed(system: System, key: str, start: float) -> None:
 #: magnitudes (a modulus of 1e5 beside a smoothing strain of 1e-2), so the
 #: fraction is small.
 NEGLIGIBLE = 1e-9
+
+#: A slope of the force of a truss or spring that differs by more than this
+#: part between the two ends of a difference is a corner of its law.
+CORNER = 1e-2
 
 #: Weights of the difference (offset in units of h, weight): the derivative
 #: is sum(weight * R(p + offset h dp)) / h.
@@ -378,6 +388,7 @@ class _Directions:
                 moved = np.flatnonzero(dp.reshape(dp.shape[0], -1).any(axis=1))
                 self.reach[j] = np.unique(np.asarray(entries[key])[moved])
         self.mass_writers = {id(term) for term, _ in getattr(system, "_mass_writers", [])}
+        self.corner_warned = False
 
     def __len__(self) -> int:
         return len(self.directions)
@@ -389,6 +400,74 @@ class _Directions:
     def _restore(self, j: int) -> None:
         for key in self.directions[j]:
             self.arrays[key].assign(self.base[key])
+
+    def _length_changes(self, term) -> tuple:
+        """(the most a difference along one direction changes the length
+        minus the rest length of each element of `term`, {parameter key: the
+        elements it moves}), with the axes of the last update. The changes
+        of a direction add with their signs: an anchor moved along a chord
+        whose rest length follows changes nothing, and one moved across the
+        chord neither, to first order."""
+        most, keys = np.zeros(term.count), {}
+        widest, axis = max(offset for offset, _ in self.stencil), term.data["axis"].numpy()
+        for d, h in zip(self.directions, self.steps):
+            change = np.zeros(term.count)
+            for key, dp in d.items():
+                if self.owner.get(key) is not term or not key.endswith((".reference_position", ".rest_length")):
+                    continue
+                moved, part = np.asarray(dp, dtype=np.float64), np.zeros(term.count)
+                if key.endswith(".reference_position"):
+                    part += ((moved[:, 1] - moved[:, 0]) * axis).sum(axis=1)
+                else:
+                    of_a_set = isinstance(term, DiscreteDomain) and term.set_slices
+                    start = term.set_slices[key[: -len(".rest_length")]][1] if of_a_set else 0
+                    part[start : start + len(moved)] -= moved
+                change += part
+                keys[key] = keys.get(key, False) | (part != 0.0)
+            most = np.maximum(most, widest * h * abs(change))
+        return most, keys
+
+    def warn_at_corner(self, state: State) -> None:
+        """One warning per call if a difference at `state` takes a truss or
+        a spring across a corner of its law: the slope of its force differs
+        on the two sides, and the column would be a mean of both. Looked for
+        along the rest lengths and anchors; not along a constant of the
+        material that places the corner (the `slack_length` of a spring)."""
+        if self.corner_warned:
+            return
+        system, owners = self.system, {id(self.owner.get(key)) for d in self.directions for key in d}
+        for term in system.terms:
+            if id(term) not in owners or not isinstance(term, (TrussDomain, DiscreteDomain)):
+                continue
+            # A law with history is looked at by `_require_smooth`.
+            if getattr(term, "history", False) or term.law.febio_type.startswith("smooth"):
+                continue
+            term.update(state)
+            most, keys = self._length_changes(term)
+            if not most.any():
+                continue
+            base, slopes = term.rest_length.numpy().copy(), []
+            for sign in (1.0, -1.0):
+                term.rest_length.assign(base + sign * most)
+                term.update(state)
+                slopes.append(term.data["axial_tangent"].numpy().copy())
+            term.rest_length.assign(base)
+            term.update(state)
+            free = system.fields.free.any(axis=1)[term.emap.numpy()].any(axis=1)
+            across = free & (abs(slopes[0] - slopes[1]) > CORNER * np.maximum(abs(slopes[0]), abs(slopes[1])))
+            if across.any():
+                self.corner_warned = True
+                names = " and ".join(repr(key) for key, moved in keys.items() if moved[across].any())
+                warnings.warn(
+                    f"forward sensitivities with respect to {names}: at the state of time {state.time:g} the "
+                    f"difference takes {int(across.sum())} element(s) across a corner of their law (a tension-only "
+                    "chord near its rest length), and other states may do the same. The column is a mean of the two "
+                    "sides there, not the gradient of the run. Use a smaller rel_step (or `steps`), or the reverse "
+                    "sweep (run_gradient; parameter_gradient for a static state)",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
 
     def groups(self) -> tuple:
         """(alone, shared) for the current analysis step: the directions
@@ -556,6 +635,7 @@ def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.a
         return R
 
     start = time.perf_counter()
+    dirs.warn_at_corner(state)
     dirs.derivative(everything, out, some)
     _timed(system, "seconds_columns", start)
 

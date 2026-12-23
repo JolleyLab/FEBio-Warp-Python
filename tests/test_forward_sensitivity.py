@@ -49,6 +49,7 @@ import importlib.util
 import json
 import pathlib
 import unittest
+import warnings
 
 import numpy as np
 import warp as wp
@@ -266,6 +267,72 @@ class StaticTests(Checks):
             parameter_sensitivity(dynamic, kept[-1], directions)
         with self.assertRaises(ValueError):  # a state of the run is missing
             run_sensitivity(dynamic, [kept[0], kept[2], kept[3]], directions)
+
+    def test_a_difference_across_a_slack_corner_is_said(self):
+        """Heavy tension-only chords that start at their rest lengths and
+        hardly move: a relative step of 1e-5 takes them across the corner of
+        their law. One warning a call names the parameter; with a smaller
+        step the column is that of the reverse sweep, and nothing is said."""
+        key = "Chords.rest_length"
+        for law, step, said in (("tension-only", 1e-5, 1), ("tension-only", 1e-9, 0), ("febio", 1e-5, 0)):
+            with self.subTest(law=law, rel_step=step):
+                system = system_of("ch_truss_rest_length", steps=4, dynamic=True, density=300.0, trusses=law)
+                states = states_of(system)
+                directions, _ = unit_directions(system, [key])
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    dU = run_sensitivity(system, states, directions, rel_step=step)[-1]
+                self.assertEqual(len(caught), said)
+                for warning in caught:
+                    self.assertRegex(str(warning.message), f"{key}.*smaller rel_step.*run_gradient")
+                w = np.random.default_rng(0).normal(size=(system.n, 3))
+                want = run_gradient(system, states, {-1: w})[key]
+                off = abs((dU * w).sum(axis=(1, 2)) - want).max() / abs(want).max()
+                self.assertTrue(off > 1e-3 if said else off < 1e-5, off)
+
+    def test_the_slack_corner_along_an_anchor_and_its_rest_length(self):
+        """The changes of length and rest length in one direction add with
+        their signs. At the corner, an anchor moved with the rest length
+        following, or across the chord, takes nothing over it; an anchor and
+        a rest length that both open a chord 1.5 steps slack do together,
+        and neither does alone."""
+        system = system_of("ch_truss_rest_length", trusses="tension-only")
+        for key, value in (("pull_x.scale", 1.0), ("pull_y.scale", -0.5), ("pull_z.scale", 8.0)):
+            system.parameters()[key].fill_(value)
+        chords = next(term for term in system.terms if term.name == "Chords")
+        taut = 0.98 * chords.rest_length.numpy()
+        chords.rest_length.assign(taut)
+        state = states_of(system)[-1]
+        chords.update(state)
+        length, axis = chords.data["length"].numpy()[0], chords.data["axis"].numpy()[0]
+        across = np.cross(axis, [0.0, 1.0, 0.0])
+
+        def moved(anchor=None, rest_length=0.0):
+            direction = {"Chords.rest_length": np.array([rest_length, 0.0, 0.0])}
+            if anchor is not None:
+                direction["Chords.reference_position"] = np.zeros((3, 2, 3))
+                direction["Chords.reference_position"][0, 0] = anchor
+            return direction
+
+        at_corner, slack, w = 1.0 - 1e-9, 1.0 + 1.5e-5, np.random.default_rng(0).normal(size=(system.n, 3))
+        for name, rest, direction, said in (
+            ("along the chord", at_corner, moved(axis), 1),
+            ("the rest length follows", at_corner, moved(axis, -1.0), 0),
+            ("across the chord", at_corner, moved(across / np.linalg.norm(across)), 0),
+            ("both open it", slack, moved(-axis, -1.0), 1),
+            ("only the anchor opens it", slack, moved(-axis), 0),
+            ("only the rest length opens it", slack, moved(None, -1.0), 0),
+        ):
+            with self.subTest(name):
+                chords.rest_length.assign(np.r_[length * rest, taut[1:]])
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    dU = parameter_sensitivity(system, state, [direction], rel_step=1e-5)[0]
+                self.assertEqual(len(caught), said)
+                gradients, _ = parameter_gradient(system, state, w)
+                want = sum(float((gradients[key] * dp).sum()) for key, dp in direction.items())
+                off = abs(float((dU * w).sum()) - want)
+                self.assertTrue(off > 0.1 if said else off < 1e-6, off)
 
     @needs_cudss
     def test_cudss_takes_the_columns_as_one_right_hand_side(self):

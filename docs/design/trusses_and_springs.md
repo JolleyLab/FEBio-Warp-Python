@@ -195,8 +195,8 @@ FEBio has no adjoint, so every reference is a central difference of this code.
 | Point | Statement |
 | --- | --- |
 | Tangent, parameters | The stiffness blocks are the derivative of the force, so Newton and the adjoint share them; every array of section 5 is in `parameters()` |
-| Chord tension and force | `axial_force(state)` or `force_on(state, weight)` on a tape after `solve_on_tape`; through a run, `chord_tension_gradient` (`sensitivity/chord_tension.py`) adds the direct dependence on the truss parameters to the part through the displacements |
-| Smoothness | E ln(lambda) is smooth; the tension-only laws have a corner where the adjoint gives the taut side; the smooth laws have none (C9) |
+| Chord tension and force | `axial_force(state)` or `force_on(state, weight)` on a tape after `solve_on_tape`; through a run, `chord_tension_gradient` (`sensitivity/chord_tension.py`) adds the direct dependence on the truss parameters to the part through the displacements, and what the tension reads of the State before: the history of a superelastic truss, and u_{n-1} at alpha_f below 1, where the tension is that of the results, at alpha_f u_n + (1 - alpha_f) u_{n-1} |
+| Smoothness | E ln(lambda) is smooth; the tension-only laws have a corner where the adjoint gives the taut side; the forward sweep's difference may cross it, and then warns for a rest length or anchor, not for a spring's `slack_length`; the smooth laws have none (C9) |
 | Anchors | `reference_position` for a node only trusses use; `anchor_gradient` with the rest lengths kept or following (A12) |
 | Mass | Follows the area, in the run, the adjoint and the initial accelerations |
 | Load curves | With respect to the input's value, the curve value a factor; zero while a chord is cut (`test_chord_switches.py`) |

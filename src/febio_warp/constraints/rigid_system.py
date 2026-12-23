@@ -618,6 +618,17 @@ class RigidSystem(Term):
         # The nodes a condition of the step ties, from the state of the start.
         self.tie_nodes(state)
 
+    def equilibrated(self, state: State, at_rest: bool) -> None:
+        """The bodies at the static equilibrium `state` that `equilibrate`
+        found, which is no time step: the centers are where it put them,
+        and with `at_rest` (it was found from a State of a dynamic step)
+        nothing moves: no velocity, spin, momentum or rate of any."""
+        self._rt = self._entries(state.u)[0::2].copy()
+        self.rp = self._rt.copy()
+        if at_rest:
+            for name in ("vp", "ap", "wp_", "alp", "hp", "dhp"):
+                setattr(self, name, np.zeros((len(self.bodies), 3)))
+
     def _symmetric_storage(self) -> bool:
         """True if the solver of the current step keeps a symmetric matrix:
         `symmetric_stiffness` of the input, symmetric unless it says

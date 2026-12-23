@@ -508,7 +508,9 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
     time_integration = system.time_integration
     try:
         system.time_integration = None
-        at_rest = State(state.time, state.u, step=state.step)
+        # `v_material`: for the refusal of a static state that holds a mass
+        # damping force from a dynamic step before. None at a dynamic one.
+        at_rest = State(state.time, state.u, step=state.step, v_material=state.v_material)
         hold_corrections(system, state)  # `at_rest` has no record
         return parameter_gradient(system, at_rest, dJ_du, linear_solver)
     finally:

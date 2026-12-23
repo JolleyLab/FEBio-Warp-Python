@@ -242,8 +242,8 @@ Read in FEBio develop at `a2a2bda` (`FEBioMechPlot.cpp`, `FERigidBody.cpp`, `FEB
 
 - **Plot, one vector per rigid part** (that of its body): `rigid position` (center of mass), `rigid velocity`, `rigid
   acceleration`, `rigid angular position` and `rigid rotation vector` (both the rotation vector),
-  `rigid angular velocity`, `rigid angular acceleration`, `Euler angle` (unwrapped once per output
-  state, where FEBio unwraps at every update), `rigid force` and `rigid torque` (the reaction).
+  `rigid angular velocity`, `rigid angular acceleration`, `Euler angle` (unwrapped once per time
+  step, where FEBio unwraps at every update), `rigid force` and `rigid torque` (the reaction).
 - **Log**: `rigid_body_data`, 40 names `x` ... `R33`, items the material IDs;
   `rigid_connector_data`, 12 names `RCFx` ... `RCthz`, items the places among the nonlinear
   constraints, refused for a model with a Constraints section.
@@ -251,11 +251,13 @@ Read in FEBio develop at `a2a2bda` (`FEBioMechPlot.cpp`, `FERigidBody.cpp`, `FEB
   `sliding-elastic`; `tied-elastic` written, not compared; `sliding-elastic` with friction not
   written.
 
-Followed from FEBio: rigid velocity and acceleration by Newmark's update in every step (beta 1/4,
-gamma 1/2 in a static one); a connector logs zero force before it acts and its last force after
-its step; the contact potential's force is not in the reaction of a moved body; a surface name
-finds the first surface of that name in reading order (`FEMesh::FindSurface`), so a surface a load
-named first has no contact values; the state at time zero has no values for a step's interfaces.
+Followed from FEBio: rigid velocity and acceleration by Newmark's update in every time step, output
+or not, and over a restart (beta 1/4, gamma 1/2 in a static one), from the body at its center at time
+zero, whatever its load curves start at (`tests/test_rigid_output_every_step.py`); a connector logs
+zero force before it acts and its last force after its step; the contact potential's force is not in
+the reaction of a moved body; a surface name finds the first surface of that name in reading order
+(`FEMesh::FindSurface`), so a surface a load named first has no contact values; the state at time
+zero has no values for a step's interfaces.
 Not compared: the reaction of a moved body under sticky or sliding contact. The count of grasped
 nodes is in `results.contact[interface]["attached nodes"]` and not written. **Gradient**: none; the
 adjoint refuses the rigid system.
