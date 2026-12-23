@@ -18,7 +18,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import JUMP, command, edit_by_hand, three_steps
 
 from febio_warp.analysis.choices import linear_settings
-from febio_warp.exit_codes import FILE_MISSING
+from febio_warp.exit_codes import FILE_MISSING, NOT_RUN
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
@@ -629,6 +629,26 @@ class Records(Folder):
         for name in ("mine", "counts"):
             with self.assertRaisesRegex(ValueError, "another name"):
                 add_block(path, name, 1)
+
+    def test_two_steps_of_one_id(self):
+        """Each has its values, so that a tolerance loosened in the first of them is seen."""
+        model = read_feb(str(self.feb))
+        model.steps[1].id = 3
+        before = step_values(model)
+        self.assertEqual(list(before), [1, 3, "3 (place 3)"])
+        model.steps[1].control.child("solver").set("dtol", 0.05)
+        self.assertRegex("".join(gradient_refusals(before=before, as_run=step_values(model))), "^step 3: dtol")
+        del model.steps[2]  # `last_step`
+        self.assertEqual(list(step_values(model)), [1, 3])
+
+    def test_the_record_of_the_run_before_is_kept(self):
+        """Also where that run left no plot file."""
+        self.run_file("solo", "dump = 5\n")
+        (self.dir / "solo.xplt").unlink()
+        (self.dir / "solo.log").unlink()
+        ran = command(["run", self.write("solo2", 'restart = "solo.dump.npz"\noutput = "solo.xplt"\n')])
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("the record would be written over the record of the run before", ran.text)
 
     def test_step_values_of_a_load_curve(self):
         model = read_feb(str(self.feb))

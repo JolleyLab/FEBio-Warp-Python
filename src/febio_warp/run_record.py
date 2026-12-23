@@ -58,9 +58,17 @@ from .runfile import RunFile, sha256
 DIRECT = ("auto", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
 
 
+def step_keys(model) -> list:
+    """The name of each step in a record: its id, and its place too where
+    a step before it has that id (so that `last_step`, which cuts the steps
+    after one, changes no name)."""
+    ids = [step.id for step in model.steps]
+    return [n if n not in ids[: i - 1] else f"{n} (place {i})" for i, n in enumerate(ids, start=1)]
+
+
 def step_values(model, start=None) -> dict:
-    """The seven values of each step that a run file can set, by the step's
-    id, as a run reads them (FEBio's defaults where the input gives none):
+    """The seven values of each step that a run file can set, by `step_keys`,
+    as a run reads them (FEBio's defaults where the input gives none):
     `dtol`, `etol`, `rtol` of the solver; `dtmax`, `dtmin`, `max_retries` of
     the time stepper, None without one, a `dtmax` on a load curve by its
     name; and `first_step`, the size of the first time step the step takes
@@ -71,7 +79,7 @@ def step_values(model, start=None) -> dict:
     values = {}
     place = -1 if start is None else start.step
     after = None if start is None else (place, start.restart.step_end)
-    for i, step in enumerate(model.steps):
+    for i, (key, step) in enumerate(zip(step_keys(model), model.steps, strict=True)):
         solver = NewtonSettings.from_record(step.control.child("solver"))
         size = float(step.control.get("step_size", 0.1))
         stepper = step.control.child("time_stepper")
@@ -84,7 +92,7 @@ def step_values(model, start=None) -> dict:
             row.update(dtmax=read.dtmax, dtmin=read.dtmin, max_retries=read.max_retries)
             if read.must_curve is not None:
                 row["dtmax"] = f"load curve {stepper.child('dtmax').attrs['lc']}"
-        values[step.id] = row
+        values[key] = row
     return values
 
 
@@ -327,7 +335,7 @@ class RunRecord:
         from .sensitivity.over_steps import first_step_left, run_refusals
 
         # A step the start has passed was not solved, whatever its tolerances say.
-        solved = [step.id for step in self.system.model.steps[first_step_left(self.start) :]]
+        solved = step_keys(self.system.model)[first_step_left(self.start) :]
         why = gradient_refusals(
             self.settings,
             self.nonlinear,
