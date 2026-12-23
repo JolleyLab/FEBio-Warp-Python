@@ -49,6 +49,10 @@ Here
     called by Newton when a time step converges) and returns to them after
     a failed attempt (`rollback`, called by `roll_back` in
     analysis/steps.py), as FEBio's retry reads them back from its dump.
+    A State carries them in its restart record under the constraint's name
+    (`restart_data`, `set_restart_data`; System.history_holders), as FEBio's
+    dump carries Fc, so a continued run starts from the corrections of its
+    State. F0 is not in it: it is the input's, read again with the model.
 
     The corrected prestrain is written where the material reads it: the
     geometry field "prestrain" of the part, which this constraint makes one
@@ -64,13 +68,23 @@ Gradients
     the fixed point of the update) is not included; for "prestrain" that
     would be the implicit derivative of "the mesh as given is in
     equilibrium", which is a possible later step (docs/design/prestrain_constraints.md).
+    Every State was solved with corrections of its own, so a gradient,
+    reverse or forward, at one State or through a run, linearizes each State
+    at those its restart record has (sensitivity/adjoint.py,
+    `hold_corrections`): also a State a file gave, or one a later time step
+    has gone past. It holds them (`hold`) and does not commit them, and gives
+    the constraint back as it found it (`leaves_corrections`), so a rerun
+    with the update off after a gradient is at the prestrain the last run
+    found. `stress_measure` and `rest_measures` read a State the same way. A
+    State without a record is taken at the corrections in place, and so is
+    any State by the calls below these (`System.update`, `residual` and
+    `tangent`, a term's `nodal_force` and `strain_energy`).
 
 Not carried over
     A prestrain material inside a mixture (FEBio looks at the properties of
     a part's material too); a ramp other than 1 on the prestrain gradient;
     parts on shell domains, or on the `warp.fem` route of hex8 and tet4
-    (solids="warp.fem": its geometry is by element, so `build` raises); the
-    correction in a restart record.
+    (solids="warp.fem": its geometry is by element, so `build` raises).
 """
 
 import numpy as np
@@ -143,7 +157,8 @@ _KERNELS = {}
 def _make_kernel(model, nodes: int, points: int):
     """The update of one part: the deformation gradient at every point, the
     new correction, its error, and (when `apply` is 1) the write of the
-    correction and of Fp = Fc F0 into the geometry row of the point."""
+    correction and of Fp = Fc F0 into the geometry row of the point. And the
+    write alone, of a correction that is given."""
     key = (model.name, nodes, points)
     if key in _KERNELS:
         return _KERNELS[key]
@@ -221,8 +236,20 @@ def _make_kernel(model, nodes: int, points: int):
                     g[P + 3 * i + j] = Fp[i, j]
             geom[row] = g
 
-    kernel = wp.kernel(update, module="unique")
-    _KERNELS[key] = (kernel, P)
+    def write(
+        F0: wp.array(dtype=mat33d),
+        Fc: wp.array(dtype=mat33d),
+        geom: wp.array(dtype=gvec),
+    ):
+        row = wp.tid()
+        g = geom[row]
+        Fp = Fc[row] * F0[row]
+        for i in range(3):
+            for j in range(3):
+                g[P + 3 * i + j] = Fp[i, j]
+        geom[row] = g
+
+    _KERNELS[key] = (wp.kernel(update, module="unique"), wp.kernel(write, module="unique"), P)
     return _KERNELS[key]
 
 
@@ -236,6 +263,17 @@ class PrestrainConstraint:
             parts with a prestrain material.
         device: The Warp device.
     """
+
+    #: The analysis steps it acts in, as `Term.steps`: all of them.
+    steps = None
+
+    #: What a reader is told of a State file without the corrections
+    #: (io/state_file.py).
+    restart_lacking = (
+        "the file does not say at which prestrain the state was solved: it was written before the corrections of a "
+        "prestrain constraint were kept, also where the update was off, or the model it was written for did not have "
+        "this constraint; make the state again with this version and this model"
+    )
 
     def __init__(self, record, domains, device):
         self.name = record.attrs.get("name", record.type)
@@ -255,13 +293,14 @@ class PrestrainConstraint:
         self.parts = []
         for domain in domains:
             domain.use_point_geometry()
-            kernel, offset = _make_kernel(domain.material.model, domain.nodes, domain.points)
+            kernel, write, offset = _make_kernel(domain.material.model, domain.nodes, domain.points)
             rows = domain.count * domain.points
             host = domain.geom.numpy()[:, offset : offset + 9].reshape(rows, 3, 3)
             self.parts.append(
                 {
                     "domain": domain,
                     "kernel": kernel,
+                    "write": write,
                     "F0": wp.array(host, dtype=mat33d, device=device),
                     "Fc": wp.array(np.tile(np.eye(3), (rows, 1, 1)), dtype=mat33d, device=device),
                 }
@@ -285,6 +324,68 @@ class PrestrainConstraint:
             Fc, geom = part["kept"]
             wp.copy(part["Fc"], Fc)
             wp.copy(part["domain"].geom, geom)
+
+    # The restart record, as a term's (assembly/system.py, `Term`).
+
+    def restart_data(self) -> dict:
+        """The corrections of the last converged state, one array per part.
+        Given with the update off and the identity too: a State without them
+        would be read as "leave what is in place", which is another prestrain
+        once a later run of the system has corrected it."""
+        return {f"correction{k}": part["kept"][0].numpy().copy() for k, part in enumerate(self.parts)}
+
+    def has_history(self) -> bool:
+        return True
+
+    def history_shapes(self) -> dict:
+        return {key: tuple(np.shape(v)) for key, v in self.restart_data().items()}
+
+    def set_restart_data(self, data: dict | None, state=None) -> None:
+        """Put back the corrections `restart_data` gave, in Fc and in the
+        geometry of the parts. None, for a run from the start: the identity,
+        as built. A constraint switched off after a run keeps what that run
+        found, for a rerun at the converged prestrain (`active`; "Gradients")."""
+        if data is None and not self.active:
+            self.release()
+            return
+        self.hold(data)
+        self.commit()
+
+    def hold(self, data: dict | None) -> None:
+        """`set_restart_data` without the commit, for a gradient at a State:
+        the corrections of the last converged state stay kept."""
+        for k, part in enumerate(self.parts):
+            Fc = part["Fc"]
+            values = np.tile(np.eye(3), (len(Fc), 1, 1)) if data is None else data[f"correction{k}"]
+            Fc.assign(np.asarray(values, dtype=np.float64))
+            self._write(part)
+
+    def release(self) -> None:
+        """Back to the kept corrections. Only the prestrain of
+        the geometry rows is written, not the rows `rollback` copies: a
+        gradient does not undo what a caller set in the rest of them."""
+        self.put_back([part["kept"][0] for part in self.parts])
+
+    def in_place(self) -> list:
+        """A copy of the corrections the parts have now, for `put_back`."""
+        return [wp.clone(part["Fc"]) for part in self.parts]
+
+    def put_back(self, corrections: list) -> None:
+        """The corrections `in_place` gave, in Fc and in the geometry."""
+        for part, Fc in zip(self.parts, corrections, strict=True):
+            wp.copy(part["Fc"], Fc)
+            self._write(part)
+
+    def _write(self, part) -> None:
+        """Fp = Fc F0 into the geometry rows of the part."""
+        wp.launch(
+            part["write"],
+            dim=len(part["Fc"]),
+            inputs=[part["F0"], part["Fc"]],
+            outputs=[part["domain"].geom],
+            device=self.device,
+            record_tape=False,
+        )
 
     def correction(self, part: int = 0) -> np.ndarray:
         """The correction Fc of one part, (E, Q, 3, 3) on the host."""
