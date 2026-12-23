@@ -130,6 +130,17 @@ class OneLog(InAFolder):
         self.assertEqual(len(read_xplt(plot_path).states), 7)
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [feb.name, "out", "plots"])
 
+    def test_a_step_flag_is_in_the_log(self):
+        """`--dtol` of `run`: what it set, and why it could not, go to the
+        log and not to the screen of a silent run."""
+        feb = self.input("bk_levels_mixed")
+        call = ("-i", feb, "-silent", "--device", DEVICE)
+        self.assertEqual(self.call(*call, "--dtol", "1e-9"), (0, ""))
+        self.assertRegex(feb.with_suffix(".log").read_text(), r"step 1.*dtol.*1e-09")
+        code, printed = self.call(*call, "--first-step", "7")
+        self.assertEqual(code, 1)
+        self.assertIn("--first-step 7 acts in no step of the run", printed)
+
 
 class Endings(InAFolder):
     def test_a_run_that_fails(self):

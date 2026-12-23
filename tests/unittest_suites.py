@@ -283,6 +283,7 @@ DOMAINS = {
         "test_cli.py",
         "test_febio_command.py",
         "test_runfile.py",
+        "test_runfile_steps.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
         "test_gradient_sweep.py",
