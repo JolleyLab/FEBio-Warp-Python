@@ -17,8 +17,8 @@ The three states of the note
     (c) `settle="static"`: the same, with a static step after the last one,
         whose state is a root of the static equations under the end loads.
 
-The state to read is that of a run of the written input from its start, not
-one of the search: a run that is continued clips a time step where it stops.
+The state to read is that of a run of the written input from its start. `write`
+makes that run too, and judges its end, before it writes anything.
 """
 
 from __future__ import annotations
@@ -51,9 +51,19 @@ SETTLE_TOL = 1e-4
 #: period as long as the step, all of it from a period of a fifth of the step
 #: down. A slower swing is seen less well.
 INTERVAL = 0.05
+#: For (c): the farthest the static step may move a node from the end of the
+#: dynamic one, and the most the model may move in the interval before, as a
+#: share of the largest nodal displacement there. From farther away Newton can
+#: land on another equilibrium than the one the motion goes to, and a model
+#: that passes one at speed goes on to another.
+MAX_JUMP = 0.05
 #: Settings of the appended static step. The state is to be a root, so its
 #: tolerances are its own and not those of the dynamic step.
 STATIC_SOLVER = {"dtol": "1e-6", "etol": "1e-10", "max_refs": "50"}
+
+
+class _Reached(Exception):
+    """The search has the State it runs to."""
 
 
 class NotSettled(SolveError):
@@ -77,8 +87,9 @@ class SettledCheck:
     node          the id of the node that moves most, or None
     singular      whether the static stiffness could not be solved with
     movement      the largest distance of any node, over the States of the
-                  interval that ends here, from where it is now; None where
-                  the check was given one State, and at a State of a static step
+                  interval that ends here, from where it is now; 0 at a State
+                  of a static step. None where it is not known: the check was
+                  not given the States of every time step of the interval
     """
 
     time: float
@@ -94,12 +105,12 @@ class SettledCheck:
         return self.distance / self.displacement if self.displacement > 0.0 else math.inf
 
     def within(self, tol: float = SETTLE_TOL, length: float | None = None) -> bool:
-        """Whether the State is settled: its distance, and its movement where
-        that is known, within `length` if given, else within `tol` of the
-        largest displacement (decision SR1). Without the movement a swing
-        through the equilibrium counts as settled."""
+        """Whether the State is settled: its distance and its movement within
+        `length` if given, else within `tol` of the largest displacement
+        (decision SR1). Not where the movement is not known: that State can
+        be one of a swing through the equilibrium."""
         limit = length if length is not None else tol * self.displacement
-        return self.distance <= limit and (self.movement is None or self.movement <= limit)
+        return self.movement is not None and self.distance <= limit and self.movement <= limit
 
     def __str__(self) -> str:
         if self.singular:
@@ -107,7 +118,7 @@ class SettledCheck:
                 f"time {self.time:.6g}: the static stiffness is singular, so the distance from equilibrium is unknown"
             )
         moved = (
-            "whether it moves was not looked at"
+            "whether it moves is not known"
             if self.movement is None
             else f"moved {self.movement:.3g} in the interval before"
         )
@@ -117,10 +128,22 @@ class SettledCheck:
         )
 
 
-def _movement(nodes: np.ndarray, state: State, states: list) -> float:
-    """The largest distance of a node, over `states`, from where it is at `state`."""
-    u = state.u.numpy()[nodes]
-    return max((float(np.linalg.norm(s.u.numpy()[nodes] - u, axis=1).max()) for s in states), default=0.0)
+def _interval_before(state: State, states: list, length: float) -> list | None:
+    """Those of `states` in the interval of `length` that ends at `state`, or
+    the one before it if its time step was longer than that. None if a time
+    step of the interval is missing, as for the States kept at must points."""
+    own = sorted((s for s in states if s.step == state.step and s.time < state.time), key=lambda s: s.time)
+    found, number = [], state.restart.completed if state.restart is not None else None
+    for s in reversed(own):
+        if number is None or s.restart is None or s.restart.completed != number - 1:
+            return None
+        found.append(s)
+        number -= 1
+        if s.time <= state.time - length:
+            return found
+    # The list ends inside the interval: all of the step, or not enough. The
+    # State a later step starts from belongs to the step before it.
+    return found if found and number <= 1 else None
 
 
 def settled(system: System, state: State, linear_solver: str = "auto", states: list | None = None) -> SettledCheck:
@@ -137,7 +160,8 @@ def settled(system: System, state: State, linear_solver: str = "auto", states: l
     One State cannot show a swing: a model that passes through its
     equilibrium at speed is near it. Give `states`, those of the run that led
     here (`keep_states=True`), and the movement over the last INTERVAL of the
-    analysis step is reported beside the distance.
+    analysis step is reported beside the distance. Without them the State does
+    not count as settled (`SettledCheck.within`).
     """
     time_steps = int(system.model.steps[state.step].control.get("time_steps", 10))
     return _settled(system, state, linear_solver, states, time_steps)
@@ -148,24 +172,14 @@ def _settled(system: System, state: State, linear_solver: str, states, time_step
     asks what a run of the input it would write is going to report."""
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver)
-    if system.reduction is not None:
-        raise NotImplementedError(
-            "settled: a system with dependent entries (a rigid body with unknowns, a linear constraint) is not built: "
-            "the move of the dependent entries is not computed"
-        )
+    _check_dependent(system)
     system.set_step(state.step)
     _restore_terms(system, state)
     nodes = system.fields.entries_of("displacement", np.arange(len(system.model.mesh.nodes)))
     has = np.flatnonzero(nodes >= 0)
     nodes = nodes[has]
     largest = lambda x: np.linalg.norm(x[nodes], axis=1)
-    movement = None
-    if states is not None and system.time_integration is not None:
-        size = float(system.model.steps[state.step].control.get("step_size", 0.1))
-        since = state.time - (_interval(time_steps) + 1e-6) * size
-        movement = _movement(
-            nodes, state, [s for s in states if s.step == state.step and since <= s.time <= state.time]
-        )
+    movement = _movement(system, state, states, time_steps)
     displacement = float(largest(state.u.numpy()).max())
     # Without time integration the system is that of a static step, as in
     # `equilibrate`; without v_material the damping load has no velocity.
@@ -192,6 +206,30 @@ def _settled(system: System, state: State, linear_solver: str, states, time_step
     k = int(moves.argmax())
     node = int(system.model.mesh.node_ids[has[k]])
     return SettledCheck(state.time, float(moves[k]), displacement, node, movement=movement)
+
+
+def _movement(system: System, state: State, states, time_steps: int) -> float | None:
+    """`SettledCheck.movement` at `state`, for a step of `time_steps`."""
+    control = system.model.steps[state.step].control
+    if str(control.get("analysis", "STATIC")).upper() != "DYNAMIC":
+        return 0.0
+    size = float(control.get("step_size", 0.1))
+    before = _interval_before(state, states or [], (_interval(time_steps) - 1e-6) * size)
+    return None if before is None else max(_apart(system, s, state) for s in before)
+
+
+def _apart(system: System, a: State, b: State) -> float:
+    """The largest distance of a node between two States."""
+    nodes = system.fields.entries_of("displacement", np.arange(len(system.model.mesh.nodes)))
+    return float(np.linalg.norm((a.u.numpy() - b.u.numpy())[nodes[nodes >= 0]], axis=1).max())
+
+
+def _check_dependent(system: System) -> None:
+    if system.reduction is not None:
+        raise NotImplementedError(
+            "settled: a system with dependent entries (a rigid body with unknowns, a linear constraint) is not built: "
+            "the move of the dependent entries is not computed"
+        )
 
 
 def _interval(time_steps: int) -> int:
@@ -504,8 +542,12 @@ class Written:
     end_time    the end time of the original input
     time        the end time of the last dynamic step of the written input
     time_steps  its `time_steps`; `original_time_steps`, that of the original
-    checks      the check at the original end time and at each interval after
-                it, up to where the search stopped
+    check       the check at the end of the run of the written input, made
+                from its start: what `path` gives
+    jump        for "static", the farthest a node is, in that run, from where
+                the dynamic step left it; None for "dynamic"
+    checks      the checks of the search: at the original end time and at each
+                interval after it (with a time stepper, at the first State there)
     """
 
     path: Path
@@ -514,6 +556,8 @@ class Written:
     time: float
     time_steps: int
     original_time_steps: int
+    check: SettledCheck
+    jump: float | None
     checks: list
 
 
@@ -524,6 +568,7 @@ def write(
     settle_tol: float = SETTLE_TOL,
     settle_length: float | None = None,
     max_factor: float = 5.0,
+    max_jump: float = MAX_JUMP,
     device=None,
     choices: dict | None = None,
     log=None,
@@ -532,13 +577,18 @@ def write(
 ) -> Written:
     """Write an input whose end state is settled, from one that ends moving.
 
-    The input is run on past its end time in intervals. For "dynamic" the
-    written input ends at the first checked time at which both the distance
-    from equilibrium and the movement over the interval before are within the
-    tolerance (`SettledCheck.within`); for
-    "static" its static step starts one interval after the first time from
-    which that step converges. Made once per model, not per evaluation: the
-    written input is then run as any input, and its end is the State to read.
+    The search runs the input on past its end time and looks at it at
+    intervals. For "dynamic" it looks for the first time at which both the
+    distance from equilibrium and the movement over the interval before are
+    within the tolerance (`SettledCheck.within`). For "static" it runs the
+    static step from there, and looks for the second time in a row that this
+    step converges to one State, within the tolerance, with the movement
+    before it and the move of the static step both within `max_jump`.
+
+    What is found is a proposal. The input to be written is then run from its
+    start, as its user will run it, and written if the end of that run meets
+    the same conditions; if not, the search goes on. Made once per model, not
+    per evaluation.
 
     Args:
         source: A FEBio input (.feb) whose last step is dynamic.
@@ -548,6 +598,9 @@ def write(
         settle_tol: Settled within this share of the largest nodal displacement.
         settle_length: Settled within this length, in place of `settle_tol`.
         max_factor: The longest last step tried, over its original duration.
+        max_jump: For "static": how far a node may move in the static step,
+            and in the interval before it, as a share of the largest nodal
+            displacement at the end of the dynamic one.
         device: As for `build_system`.
         choices: The run choices of `build_system` (analysis/choices.py), as
             the written input will be run with.
@@ -571,64 +624,133 @@ def write(
     index = len(steps) - 1
     end_time = sum(n * dt for n, dt in steps)
     _check_loads(model, end_time, end_time + (max_factor - 1.0) * count * size)
+    build = lambda data: build_system(read_feb_string(data), device=device, **(choices or {}))
     system = build_system(model, device=device, **(choices or {}))
     system.set_step(index)
     if system.time_integration is None:
         raise ValueError("settle: the last step of the input is static, so its end is an equilibrium already")
+    _check_dependent(system)
     if settle == "static":
-        # The search runs the static step that will be written, not a
-        # stand-in for it: what converges here converges in a run.
         _check_static(system)
-        system = build_system(read_feb_string(_edited(data, settle, count)), device=device, **(choices or {}))
     options = {"linear_solver": linear_solver, **run_options}
-    interval = _interval(count)
+    interval, limit = _interval(count), math.floor(max_factor * count)
+    step_start = end_time - count * size
+    # The search runs the longest input it can write, and leaves its last
+    # dynamic step by an exception: nothing clips a time step on the way.
+    system = build(_edited(data, settle, limit))
     recent = deque()
 
-    def advance(start):
-        """Runs to the end of the last dynamic step, and through the static
-        one. Returns the State there and whether the static step converged."""
-        last = {}
+    def keep(s, until=math.inf):
+        if s.step != index:
+            return
+        recent.append(s)
+        # Those of the last interval and the one before: a State holds device arrays.
+        while len(recent) > 2 and recent[1].time < s.time - (_interval(limit) + 1) * size:
+            recent.popleft()
+        if s.time >= until - 1e-9 * size:
+            raise _Reached
 
-        def keep(s):
-            last[s.step] = s
-            if s.step == index:
-                recent.append(s)
-                # Those of the last interval only: a State holds device arrays.
-                while recent[0].time < s.time - (_interval(limit) + 1) * size:
-                    recent.popleft()
+    def advance(start, until):
+        """The first State of the last dynamic step at or after `until`."""
+        try:
+            run(system, log=log, start=start, on_state=lambda s: keep(s, until), **options)
+        except _Reached:
+            return recent[-1]
+        raise SolveError(f"settle: the run ended before time {until:.6g}")
+
+    def static_end(state):
+        """The end of the static step from `state`, as if the dynamic one ended there; None if it fails."""
+        last = []
+        record = dataclasses.replace(state.restart, step_end=state.time)
+        try:
+            run(
+                system,
+                log=log,
+                start=dataclasses.replace(state, restart=record),
+                on_state=lambda s: last.append(s) if s.step > index else None,
+                **options,
+            )
+        except SolveError as err:
+            say(f"settle: the static step does not converge from time {state.time:.6g}: {err}")
+            return None
+        return last[-1]
+
+    def limit_at(state, share):
+        nodes = system.fields.entries_of("displacement", np.arange(len(system.model.mesh.nodes)))
+        return share * float(np.linalg.norm(state.u.numpy()[nodes[nodes >= 0]], axis=1).max())
+
+    def near(root, state, n):
+        """Whether the static step stayed at the equilibrium the motion goes to, as far as lengths tell."""
+        jump, moved = _apart(system, root, state), _movement(system, state, recent, n)
+        if moved is not None and max(jump, moved) <= limit_at(state, max_jump):
+            return True
+        say(
+            f"settle: at time {state.time:.6g} the static step moves a node by {jump:.3g}, the interval before by "
+            f"{moved if moved is None else format(moved, '.3g')}: over max_jump, not accepted"
+        )
+        return False
+
+    def same(a, b):
+        return _apart(system, a, b) <= (settle_length if settle_length is not None else limit_at(b, settle_tol))
+
+    def whole(n, root):
+        """The input with `n` time steps, run from its start: its text, check
+        and jump; None if its end does not meet the conditions."""
+        text = _edited(data, settle, n)
+        written = build(text)
+        last = []
+        recent.clear()
+
+        def on_state(s):
+            keep(s)
+            last[:] = [s]
 
         try:
-            run(system, log=log, start=start, on_state=keep, **options)
+            run(written, log=log, on_state=on_state, **options)
         except SolveError as err:
-            here = last.get(index, start)
-            if settle == "static" and err.state is here and not here.restart.step_end - here.time > 1e-9 * here.time:
-                say(f"the static step does not converge from time {here.time:.6g}: {err}")
-                return here, False
-            raise
-        return last[index], True
+            say(f"settle: the input with {n} time steps does not run to its end: {err}")
+            return None
+        check = _settled(written, last[0], linear_solver, recent, n)
+        say(f"settle: the input with {n} time steps, run from its start: {check}")
+        if settle == "dynamic":
+            return (text, check, None) if check.within(settle_tol, settle_length) else None
+        if not (near(last[0], recent[-1], n) and same(last[0], root)):
+            return None
+        return text, check, _apart(written, last[0], recent[-1])
 
-    limit = math.floor(max_factor * count)
-    state, converged = advance(None)
-    step_end = state.restart.step_end
-    n, checks = count, []
+    n, step, checks, state, root = count, interval, [], None, None
     while True:
+        state = advance(state, step_start + n * size)
+        # With a time stepper the State can lie beyond: so many steps end there.
+        n = min(limit, max(n, math.ceil((state.time - step_start) / size - 1e-6)))
         checks.append(_settled(system, state, linear_solver, recent, n))
         say(f"settle: {checks[-1]}")
-        if settle == "static" and converged:
-            n += interval
-            break
-        if settle == "dynamic" and checks[-1].within(settle_tol, settle_length):
-            break
-        if n + interval > limit:
+        if settle == "dynamic":
+            proposed = checks[-1].within(settle_tol, settle_length)
+        else:
+            before, root = root, static_end(state)
+            if root is not None and not near(root, state, n):
+                root = None
+            proposed = root is not None and before is not None and same(root, before)
+        if proposed:
+            held = list(recent)
+            found = whole(n, root)
+            if found is not None:
+                break
+            # Each whole run that fails doubles the way to the next.
+            recent.clear()
+            recent.extend(held)
+            step *= 2
+        if n + step > limit:
             err = NotSettled(
                 f"settle: not settled within {max_factor:g} times the duration of the last step; at the last check, "
                 f"{checks[-1]}"
+                + ("" if settle == "dynamic" else "; no static step from there or before was accepted (see the log)")
             )
             err.state, err.checks = state, checks
             raise err
-        n += interval
-        record = dataclasses.replace(state.restart, step_end=step_end + (n - count) * size)
-        state, converged = advance(dataclasses.replace(state, restart=record))
-    replace_file(output, _edited(data, settle, n))
+        n += step
+    text, check, jump = found
+    replace_file(output, text)
     say(f"settle: wrote {output}: {n} time steps in the last dynamic step, {count} before")
-    return Written(output, settle, end_time, step_end + (n - count) * size, n, count, checks)
+    return Written(output, settle, end_time, step_start + n * size, n, count, check, jump, checks)

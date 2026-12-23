@@ -78,10 +78,26 @@ class Check(unittest.TestCase):
             self.assertLess(abs(found.distance - true), tolerance * true, msg=str(found))
             self.assertEqual(found.node, 8)
             self.assertIsNone(found.movement)
-        self.assertIn("not looked at", str(found))
+        self.assertIn("not known", str(found))
         # The system is left as it was: the same run again.
         again = run(system)
         np.testing.assert_allclose(again.states[-1].displacement, results.states[-1].displacement, atol=1e-12)
+
+    def test_a_movement_that_is_not_known_does_not_settle(self):
+        # States with one missing before the end, as those kept at must
+        # points: the check cannot say that the model did not pass at speed.
+        system, states, _ = final(CASES / "block.feb")
+        known = settle.settled(system, states[-1], states=states)
+        self.assertGreater(known.movement, 0.0)
+        self.assertTrue(known.within(1.0))
+        for given in (None, [], states[-1:], states[:-2] + states[-1:], states[-3:]):
+            found = settle.settled(system, states[-1], states=given)
+            self.assertIsNone(found.movement)
+            self.assertFalse(found.within(1.0))
+        # A time step longer than the interval: the State before it is used.
+        with mock.patch.object(settle, "INTERVAL", 1e-9):
+            found = settle.settled(system, states[-1], states=states)
+        self.assertAlmostEqual(found.movement, far(system, states[-1], states[-2]), places=15)
 
     def test_a_static_stiffness_that_cannot_be_solved_with(self):
         system, states, _ = final(CASES / "block.feb")
@@ -114,6 +130,81 @@ class Search(unittest.TestCase):
         self.assertAlmostEqual(written.time, 8.9, places=9)
         self.assertTrue(written.checks[-1].within(tol))
         self.assertAlmostEqual(written.checks[-1].time, written.time, places=9)
+
+    def test_the_end_judged_is_that_of_the_written_input(self):
+        # With a time stepper the end time clips the last time step, so a run
+        # that ends there is not the one that went on. The search used to
+        # clip it at each interval: no convergence at time 7.4 for the first,
+        # and an end at 1.8e-4 reported as 9.9e-5 for the second.
+        for longest in (0.15, 0.5):
+            stepper = (
+                '<time_stepper type="default"><max_retries>5</max_retries><opt_iter>30</opt_iter>'
+                f"<dtmin>1e-3</dtmin><dtmax>{longest}</dtmax></time_stepper>"
+            )
+            text = (CASES / "block.feb").read_text().replace("<solver type", stepper + "<solver type")
+            with self.subTest(longest=longest), tempfile.TemporaryDirectory() as folder:
+                source, out = pathlib.Path(folder) / "in.feb", pathlib.Path(folder) / "out.feb"
+                source.write_text(text)
+                written = settle.write(source, out, device=DEVICE)
+                system, states, _ = final(out)
+                check = settle.settled(system, states[-1], states=states)
+                self.assertTrue(check.within(), msg=str(check))
+                self.assertAlmostEqual(check.time, written.time, places=9)
+                np.testing.assert_allclose(
+                    [written.check.distance, written.check.movement],
+                    [check.distance, check.movement],
+                    atol=1e-3 * settle.SETTLE_TOL * check.displacement,
+                )
+
+    def test_a_proposal_that_fails_its_own_run_is_not_written(self):
+        text, runs, real = (CASES / "block.feb").read_text(), [], settle._settled
+
+        def judged(system, state, solver, states, time_steps):
+            found = real(system, state, solver, states, time_steps)
+            whole = system.model.steps[-1].control.get("time_steps") == time_steps
+            if whole:
+                runs.append(time_steps)
+                if len(runs) == 1:
+                    found.distance = np.inf
+            return found
+
+        with mock.patch.object(settle, "_settled", side_effect=judged):
+            written = self.write(text)
+        self.assertEqual(runs, [95, 101])  # two intervals on, not one
+        self.assertEqual(written.time_steps, 101)
+
+    def test_a_static_step_from_far_away(self):
+        # A truss still on its way: the static step converges from the first
+        # intervals, to roots 1.4e5 away or to one the motion only passes.
+        z = lambda system, state: float(state.u.numpy()[system.fields.entries_of("displacement", [2])[0], 2])
+        text = (CASES / "truss.feb").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "out.feb"
+            path.write_bytes(settle._edited(text.encode(), "static", 40))
+            system, states, _ = final(path)
+            self.assertGreater(abs(z(system, states[-1])), 1e4)
+            written = settle.write(CASES / "truss.feb", path, settle="static", device=DEVICE)
+            self.assertEqual(path.read_bytes(), (CASES / "truss_static.feb").read_bytes())
+            system, states, _ = final(path)
+            end = z(system, states[-1])
+            self.assertAlmostEqual(written.jump, abs(end - z(system, states[-2])), places=8)
+            self.assertLess(written.jump, settle.MAX_JUMP * abs(z(system, states[-2])))
+            reference = json.loads((CASES / "truss_static.json").read_text())
+            record = next(r for r in reference["records"] if r["data"] == ["ux", "uy", "uz"])
+            self.assertAlmostEqual(end, record["values"][-1][-1][-1], places=8)
+            # Where the motion goes, with a longer run.
+            path.write_bytes(settle._edited(text.encode(), "dynamic", 600))
+            system, states, _ = final(path)
+            self.assertAlmostEqual(end, z(system, states[-1]), places=3)
+        # Two equilibria: -0.60, which the motion passes, and -2.14, where it
+        # ends. Within `max_factor` it does not come near enough to either.
+        text = (
+            text.replace(">-0.2<", ">-0.05<")
+            .replace("<C>0.3<", "<C>0.05<")
+            .replace("<time_steps>38<", "<time_steps>20<")
+        )
+        with self.assertRaisesRegex(settle.NotSettled, "no static step"):
+            self.write(text, settle="static")
 
     def test_an_undamped_model_never_settles(self):
         text = re.sub(r'<body_load elem_set="Part1".*?</body_load>', "", (CASES / "block.feb").read_text(), flags=re.S)
@@ -223,8 +314,7 @@ class AgainstFebio(unittest.TestCase):
         # (c) is the static solution, and (b) as far from it as the check says.
         self.assertLess(settle.settled(ends["static"][0], static[-1]).relative, 1e-9)
         check = settle.settled(system, dynamic[-1], states=dynamic)
-        # The search saw the State of a run continued in intervals.
-        self.assertTrue(check.within(1.02 * settle.SETTLE_TOL), msg=str(check))
+        self.assertTrue(check.within(), msg=str(check))
         self.assertLess(abs(far(system, dynamic[-1], static[-1]) - check.distance), 0.05 * check.distance)
         return static[-1]
 
@@ -341,17 +431,18 @@ class MitralClosure(unittest.TestCase):
                 difference = (values[0] - values[1]) / (2e-3 * base.flat[1])
                 self.assertLess(abs(gradients[kind]["Part3.material"].flat[1] / difference - 1.0), 1e-3)
             else:
-                self.assertTrue(check.within(1.02 * settle.SETTLE_TOL), msg=str(check))
+                self.assertTrue(check.within(), msg=str(check))
                 apart = far(system, end, ends["static"])
                 print("  apart", apart, check, flush=True)
                 self.assertLess(abs(apart - check.distance), 0.05 * check.distance)
                 gradients[kind] = run_gradient(system, states, {-1: dJ}, "cudss")
         # The two gradients agree as far as the States do and the tolerances
-        # of the input (dtol 1e-3, etol 1e-2) let the sweep: 0.2 % and 1 %.
-        for key, tolerance in (("Part3.material", 0.03), ("A1.rest_length", 0.03)):
+        # of the input (dtol 1e-3, etol 1e-2) let the sweep: each entry to 1.1 %
+        # of its own size (c1 0.13 %).
+        for key, tolerance in (("Part3.material", 0.02), ("A1.rest_length", 0.02)):
             a, b = gradients["static"][key].ravel(), gradients["dynamic"][key].ravel()
             print("  ", key, a, b, flush=True)
-            np.testing.assert_allclose(b, a, atol=tolerance * np.abs(a).max(), rtol=0.0, err_msg=key)
+            np.testing.assert_allclose(b, a, rtol=tolerance, atol=1e-9 * np.abs(a).max(), err_msg=key)
 
 
 class Refused(unittest.TestCase):
@@ -389,6 +480,11 @@ class Refused(unittest.TestCase):
         self.assertTrue(changes("<pt>0,0</pt><pt>5.1,1</pt>"))
         self.assertTrue(changes(ramp + "<pt>100,1</pt><pt>101,0</pt>"))
         self.assertFalse(changes("<pt>0,1</pt><pt>1,1</pt>", "REPEAT"))
+
+    def test_a_free_rigid_body(self):
+        text = (CASES.parent / "small_problems" / "inputs" / "rb_spin.feb").read_text()
+        for kind in ("dynamic", "static"):
+            self.refused(text, NotImplementedError, "dependent entries", kind)
 
     def test_a_static_last_step(self):
         self.refused((CASES / "block_static.feb").read_text(), ValueError, "is static", "dynamic")

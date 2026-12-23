@@ -53,17 +53,35 @@ velocity is largest, so the movement is too. The interval is 5 % of the step's d
 at least 0.3 of its amplitude in it for a period up to the duration of the step, and less for a
 slower one.
 
-**The search**, once per model and not per evaluation: the input is run on in such intervals, whole
-counts of `step_size`, to at most `max_factor` times the duration of its last step. For (b) it takes
-the first checked time at which the distance and the movement are both within `settle_tol`. For (c)
-it runs the static step that will be written, from the end of each interval, and takes one interval
-more than the first from which that step converges. If none is found, `NotSettled` (SR4).
+The movement is not known, and the State does not count as settled, where the States of every time
+step of the interval are not given: one State alone, or those kept at must points. If the last time
+step is longer than the interval, the State before it is used.
+
+**The search**, once per model and not per evaluation: the input is run on, to at most `max_factor`
+times the duration of its last step, and looked at in such intervals. The run is left and taken up
+again at a State it reaches by itself, so no time step is clipped.
+
+- (b): the first time at which the distance and the movement are both within `settle_tol`.
+- (c): the static step that will be written is run from each such time. Taken is the second time in a
+  row from which it converges to one State, within `settle_tol`, with the movement before it and the
+  move of the static step both within `max_jump` (`MAX_JUMP`, 5 % of the largest displacement).
+
+That is a proposal. **The input to be written is then run from its start** and written only if its own
+end meets the same conditions, so what `write` reports is what the file gives. If not, the search
+goes on, twice as far each time. If none is found, `NotSettled` (SR4). `Written` has the check of that
+run, and for (c) the largest move of the static step (`jump`). The cost is that of a second run: for
+(b) twice the time steps of the written input, on the closure 720 in place of 360.
+
+**Limits.** The conditions are lengths, and no proof that the motion ends there. A model with two
+equilibria closer than `max_jump`, or one that passes an equilibrium slowly, can be given the wrong
+one. A static root can be an unstable equilibrium: the sign of the stiffness is not looked at. A
+swing slower than the step is seen less well.
 
 **The written input** is the original's text with these elements changed and nothing else:
 
 - (b) and (c): `time_steps` of the last step.
 - (c) only: a step is appended: `STATIC`, one time step, no time stepper, the last step's loads and
-  boundary conditions repeated, and its solver with its own `dtol`, `etol` and `max_refs`.
+  boundary conditions repeated (nodal loads too), and its solver with its own `dtol`, `etol` and `max_refs`.
 - (c) only: a `mass damping` load of the whole model is declared in each of the original's steps
   instead, since in a static step it would hold a force from the last velocity
   ([steps.md](steps.md), section 13). In its static steps too, so that the original part of the run
@@ -76,8 +94,7 @@ Refused, for both: a load controller that changes after the original end time (S
 step that is static. Refused for (c): material history, sticky contact or friction, and an
 interface, constraint or `relative` condition declared in the last step.
 
-**The State an objective reads** is the end of a run of the written input from its start, not a
-State of the search: a continued run clips a time step where it stops. With history (a superelastic
+**The State an objective reads** is the end of a run of the written input from its start. With history (a superelastic
 frame in a vessel) only (b) is offered: the settled state is the path's.
 
 ## 4. Gradients
@@ -90,7 +107,8 @@ frame in a vessel) only (b) is offered: the settled state is the path's.
 
 **The pressure at (c).** Each step has a load of its own, so a parameter of its own: the State is a
 root under the appended step's pressure, whose gradient is under that name,
-`<load> #2.pressure` for a load named once, and the gradient of the dynamic step's is zero. The
+`<load> #2.pressure` for an input of one step (`#3` for one of two, and so on), and the gradient of
+the dynamic steps' is zero. The
 gradient of the one pressure of the original input is the sum over the names; for a difference, all
 of them are changed.
 
@@ -113,8 +131,11 @@ damping after it.
    step, run by FEBio and by this code.
 2. A shell fold with chords and contact: the same; (c)'s gradient, one chord
    slack, against the sweep and differences of whole runs.
-3. What a written input changes, and each refusal.
-4. The project 134 closure, `all` tier: the search, both written inputs, the gradients.
+3. Two shallow bars that snap through, from whose first intervals the static step goes to a root 1e5
+   away: (c) ends where the motion does, in FEBio too, or is refused.
+4. A time stepper: the end judged is that of the written input. What a written input changes, and
+   each refusal.
+5. The project 134 closure, `all` tier: the search, both written inputs, the gradients.
 
 On the closure (b) ends at 0.036 s and (c) after a dynamic step to 0.024 s, for an original end time
 of 0.02 s. The States are 0.0014 mm apart, as the check at (b) says; the gradients of the two agree
