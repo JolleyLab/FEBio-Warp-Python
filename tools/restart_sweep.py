@@ -40,6 +40,10 @@ With --update FILE and --only, the inputs named are run again and their
 rows replaced in a stored table, each with the commit it was run at (the
 table's own commit is that of the sweep it was written by).
 
+A process over its limit (`TIME_LIMIT`, or --time-limit) gives the result
+"timeout": no verdict on the restart, and not "skipped", which is an input
+with no middle State.
+
 The sweep is a tool run, not a test: each input takes two processes, and
 the whole sweep some tens of minutes with --workers 4. A first sweep on a
 GPU also compiles the kernels in the deterministic mode. tests/
@@ -73,6 +77,9 @@ SAME = 1e-9
 SAME_GPU = 1e-12
 #: Where the strategy reforms at a restart, times the input's dtol.
 REFORM_FACTOR = 10.0
+#: Seconds per process. On a GPU the uninterrupted run is made twice, with
+#: the deterministic modes, and a first sweep compiles for them.
+TIME_LIMIT = {"cpu": 300, "cuda": 1800}
 
 
 def deterministic_modes() -> None:
@@ -136,16 +143,25 @@ def uninterrupted(system, path, linear_solver: str = "auto", drop_at: float | No
     an input that reforms at a restart, whose strategy still needs the
     factors."""
     from febio_warp.analysis.steps import run
+    from febio_warp.assembly.system import SolveError
     from febio_warp.io.state_file import write_state
     from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
 
+    reached = []
+
     def on_state(state):
+        reached.append(state.time)
         if drop_at is not None and state.time == drop_at:
             drop_cudss_solvers(system.device, system.n)
 
     if drop_at is not None:
         drop_cudss_solvers(system.device, system.n)
-    results, states = run(system, keep_states=True, linear_solver=linear_solver, on_state=on_state)
+    try:
+        results, states = run(system, keep_states=True, linear_solver=linear_solver, on_state=on_state)
+    except SolveError as error:
+        error.converged = max(len(reached) - 1, 0)  # the first State is the initial one
+        error.add_note(f"after {error.converged} converged time steps, at time {reached[-1] if reached else 0:g}")
+        raise
     out = {
         "steps": len(results.iterations),
         "iterations": [int(n) for n in results.iterations],
@@ -250,9 +266,11 @@ def child(phase: str, source: str, path: str, device: str, where: str) -> None:
     On a GPU the uninterrupted run is made again as the reference, on a
     system built anew, once its middle is known.
 
-    As the scoreboard does, the uninterrupted run tries the linear solver
-    "direct" and then "cg" (a suite input whose stiffness is singular until
-    its constraints act, bt01); the continued run uses the one that ran."""
+    The uninterrupted run tries the linear solver "auto" and then, where that
+    converged no time step, "cg" (a suite input whose stiffness is singular
+    until its constraints act, bt01); the continued run uses the one that
+    ran. A run that fails later is the input's result, an error, and is not
+    made again with another solver."""
     import warp as wp
 
     gpu = device.startswith("cuda")
@@ -273,8 +291,8 @@ def child(phase: str, source: str, path: str, device: str, where: str) -> None:
                     )
                 out["linear_solver"] = linear_solver
                 break
-            except SolveError:
-                if linear_solver == "cg":
+            except SolveError as error:
+                if linear_solver == "cg" or error.converged:
                     raise
     else:
         linear_solver = json.loads((where / "full.json").read_text())["linear_solver"]
@@ -295,10 +313,13 @@ def one(job, device: str, time_limit: int) -> dict:
             try:
                 done = subprocess.run(argv, capture_output=True, text=True, timeout=time_limit, check=False)
             except subprocess.TimeoutExpired:
-                row.update(result="skipped" if phase == "full" else "fail", why=f"{phase}: over {time_limit} s")
+                row.update(result="timeout", why=f"{phase}: over {time_limit} s")
                 break
             if done.returncode != 0:
-                last = (done.stderr.strip().splitlines() or ["?"])[-1][:200]
+                lines = done.stderr.strip().splitlines() or ["?"]
+                # The error, and the note of `uninterrupted` where it has one.
+                k = next((k for k in range(len(lines) - 1, -1, -1) if "Error" in lines[k]), len(lines) - 1)
+                last = " ".join(lines[k : k + 2])[:200]
                 row.update(result="error" if phase == "full" else "fail", why=f"{phase}: {last}")
                 break
             data = json.loads((pathlib.Path(where) / f"{phase}.json").read_text())
@@ -337,7 +358,7 @@ def main():
     p.add_argument("--device", default="cpu", help='"cpu" or "cuda:0"; several, comma separated, share the inputs')
     p.add_argument("--suite", default=os.environ.get("FEBIO_TEST_SUITE"), help="the checkout (or FEBIO_TEST_SUITE)")
     p.add_argument("--workers", type=int, default=4, help="inputs at once")
-    p.add_argument("--time-limit", type=int, default=300, help="seconds per process")
+    p.add_argument("--time-limit", type=int, help=f"seconds per process (default: {TIME_LIMIT})")
     p.add_argument("--only", nargs="+", metavar="NAME", help="these inputs only")
     p.add_argument("--json", help="write the table to this file")
     p.add_argument(
@@ -349,11 +370,12 @@ def main():
     a = p.parse_args()
     if a.update and not a.only:
         p.error("--update reruns the inputs of --only")
+    limit = a.time_limit or TIME_LIMIT["cuda" if "cuda" in a.device else "cpu"]
     todo = jobs(a.suite, a.only)
     devices = a.device.split(",")
     rows = []
     with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
-        futures = [pool.submit(one, j, devices[k % len(devices)], a.time_limit) for k, j in enumerate(todo)]
+        futures = [pool.submit(one, j, devices[k % len(devices)], limit) for k, j in enumerate(todo)]
         for future in concurrent.futures.as_completed(futures):
             row = future.result()
             rows.append(row)
@@ -369,11 +391,11 @@ def main():
         again = {(r["source"], r["name"]) for r in rows}
         rows = [r for r in record["rows"] if (r["source"], r["name"]) not in again] + rows
     rows.sort(key=lambda r: (r["source"], r["name"]))
-    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "skipped")}
+    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "timeout", "skipped")}
     print("totals:", ", ".join(f"{v} {k}" for k, v in counts.items()))
     for r in rows:
-        if r["result"] == "fail":
-            print(f"  fail  {r['source']}/{r['name']}: {r['why']}")
+        if r["result"] in ("fail", "timeout"):
+            print(f"  {r['result']}  {r['source']}/{r['name']}: {r['why']}")
     if a.update:
         record.update(totals=counts, rows=rows)
         pathlib.Path(a.update).write_text(json.dumps(record, indent=1) + "\n")
