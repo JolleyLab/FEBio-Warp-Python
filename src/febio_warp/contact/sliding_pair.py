@@ -1069,6 +1069,11 @@ class SlidingElasticPair(Term):
         # The slip of the next time step is measured from `state`.
         if data is None:
             self._u_kept.zero_()
+            # No time step sets the anchors of friction before the initial
+            # accelerations of a dynamic run read them.
+            self.u_prev.zero_()
+            for each in self.passes:
+                each.prev_hit.fill_(-1)
         else:
             wp.copy(self._u_kept, state.u)
         wp.copy(self._u_trial, self._u_kept)

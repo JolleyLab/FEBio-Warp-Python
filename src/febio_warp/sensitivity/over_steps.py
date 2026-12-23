@@ -96,8 +96,8 @@ Limits of this template
     `section` (density, A, I1, I2), and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
     system, and their density is no parameter. The C of a mass damping load
-    does carry a gradient. Contact with FEBio's form of the law gives a
-    gradient that is off, as for one solve; use the smooth tier.
+    does carry a gradient. Contact with the law of FEBio 4.13.0 is refused
+    at a state with pairs, as for one solve.
 """
 
 from __future__ import annotations

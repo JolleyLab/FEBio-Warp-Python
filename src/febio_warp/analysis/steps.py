@@ -2367,6 +2367,12 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 system.tangent(state)
         elif index == 0:
             if system.time_integration is not None:
+                # A system that has run before: the initial accelerations read
+                # what the terms hold (the spin of a rigid body, multipliers,
+                # attachments), so every term returns to how it was built first.
+                rest = system.state()
+                for term in system.all_terms:
+                    term.set_restart_data(None, rest)
                 # At rest, with FEBio's initial accelerations if a load acts at time 0.
                 state = initial_state(system, linear_solver)
             else:
@@ -2375,7 +2381,10 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             initial.apply(system, state)
             # A system that has run before: a term with history returns to
             # how it was built (sticky contact would otherwise start with
-            # the attachments the last run ended with).
+            # the attachments the last run ended with). After a dynamic start
+            # this is the second time: the rigid system takes its velocities
+            # to the State and its angular acceleration from it, and the
+            # update above has activated the interfaces with history.
             for term in system.all_terms:
                 term.set_restart_data(None, state)
             # A "rigid" boundary condition of the first step takes its nodes
