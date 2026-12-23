@@ -22,6 +22,10 @@ from here. While the module's tests run, DEVICE is Warp's current device, so
 calls that name no device follow it; calls that name one pass device=DEVICE.
 A test that compares CUDA with CPU on purpose names both devices.
 
+A test whose GPU run sits at a branch point, where round-off picks the counts,
+is decorated with deterministic_on_gpu: on CUDA it then runs in a process of
+its own with Warp's and cuDSS's deterministic modes (tests/deterministic_runs.py).
+
 The tiers are nested, each including the one before it:
 
     quick           one representative case per area; what to run while working
@@ -38,7 +42,11 @@ tests named in tests/unittest_suites.py, selected by tools/run_tests.py.
 This file is not a test module: unittest discovery looks for test*.py.
 """
 
+import functools
 import os
+import pathlib
+import subprocess
+import sys
 import unittest
 
 DEVICE = os.environ.get("FEBIO_WARP_TEST_DEVICE", "cpu")
@@ -94,6 +102,41 @@ def comprehensive_tier(reason: str):
 def all_tier(reason: str):
     """Run this test or class only in the all tier. The reason says what it adds, and about how long."""
     return _tier("all", reason)
+
+
+def deterministic_on_gpu(test):
+    """On CUDA, run this test method in a new process with both deterministic
+    modes, Warp's and cuDSS's, and pass or fail with it; on CPU, run it as it is.
+
+    A new process because Warp takes a module's options when the module is
+    first created. For a run whose counts round-off decides
+    (docs/design/linear_solve.md, "Repeatability from run to run"). A tier
+    decorator goes above this one."""
+
+    @functools.wraps(test)
+    def run(self):
+        if not DEVICE.startswith("cuda"):
+            return test(self)
+        from febio_warp.solvers.linear import cudss
+
+        if DETERMINISTIC and cudss.DETERMINISTIC:  # the new process
+            return test(self)
+        module = pathlib.Path(sys.modules[type(self).__module__].__file__).stem
+        name = f"{module}.{type(self).__qualname__}.{self._testMethodName}"
+        script = pathlib.Path(__file__).with_name("deterministic_runs.py")
+        env = dict(os.environ, FEBIO_WARP_TEST_DEVICE=DEVICE, FEBIO_WARP_TEST_LEVEL=LEVEL)
+        done = subprocess.run(
+            [sys.executable, str(script), "--test", name],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        said = done.stdout[-1000:] + done.stderr[-4000:]
+        self.assertEqual(done.returncode, 0, f"{name} in a process of its own:\n{said}")
+
+    return run
 
 
 _scopes = []
