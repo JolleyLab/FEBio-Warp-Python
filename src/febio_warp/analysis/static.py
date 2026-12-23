@@ -51,7 +51,7 @@ from ..elements.brick8 import (
     scatter_internal_force,
     stiffness_triplets,
 )
-from ..results import Results, StateResult
+from ..results import PlotStride, Results, StateResult
 
 LINEAR_SOLVERS = ("cg", "bicgstab", "gmres", "direct")
 
@@ -469,6 +469,8 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
 
     state = cm.state()
     results = Results(log_states=[])
+    plot_stride = PlotStride()
+    plot_stride.start_step(control)
     # The reference state: evaluate once so the stresses (zero) are defined.
     # FEBio writes the initial state at time 0 (seen in its output for the
     # reference inputs of this draft).
@@ -511,6 +513,7 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
             evaluate(cm, state, tangent=False)  # stresses at the converged state
             out = collect(cm, state, iterations=iterations)
             if plot_out:
+                plot_stride.add(out, len(results.iterations), must)
                 results.states.append(out)
             if log_out:
                 results.log_states.append(out)

@@ -4422,6 +4422,10 @@ def main() -> None:
     from generate_tpvr_readers import cases as tpvr_reader_cases
 
     cases.update(tpvr_reader_cases())
+    # plot_stride over two steps with failed time steps (generate_plot_stride.py).
+    from generate_plot_stride import cases as plot_stride_cases
+
+    cases.update(plot_stride_cases())
     # Element and nodal outputs of the material points, Handoff AG (generate_element_outputs.py).
     from generate_element_outputs import cases as element_output_cases
 

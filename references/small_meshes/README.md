@@ -17,7 +17,8 @@ The FEBio results in `febio/` come from the same provisional FEBio 4.13.0 source
 build described in `../single_element/README.md`.
 
 `tet4_block.feb` was written by hand from the single hex8 input, and its FEBio
-results are from the build at commit `e4df3f8` made by `tools/build_febio.sh`.
+results are from the build at commit `e4df3f8` made by an earlier
+`tools/build_febio.sh`, without MKL (skyline solver).
 Every loaded component of it is prescribed, so its displacements and stresses do
 not depend on the size of the internal force; a case with tet4 under a load is
 `bk_tet4_mass_damping` in `../small_problems`.
