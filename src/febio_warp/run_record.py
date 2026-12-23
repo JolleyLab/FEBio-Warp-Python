@@ -35,6 +35,9 @@ older record in its place. An input given by itself has no record. In it:
                        the output at its end
     cudss              what the cuDSS solvers counted in this run, or null
     versions
+    settled            where the last step is dynamic, how far the end is from
+                       static equilibrium (analysis/settled_line.py), or
+                       "not_checked" with the reason; added when all is written
 
 It warns of nothing. A caller adds a block of its own with `add_block`.
 
