@@ -67,7 +67,7 @@ the same `run` arguments, States and counts. A `.feb` given by itself changes on
 | --- | --- | --- | --- |
 | `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; a `dtmin` above `dtmax` or with `dtforce`; an id two steps have; `first_step` below `dtmin`, not dividing the length, or not the size the time stepper starts with (above `dtmax`; `dtforce`; a must point); a step ended at or before the start; `first_step` in the step the start is inside |
 | `restart_sha256` | The sha256 of the `restart` file, checked before the model is built, as `input_sha256` is | Not checked | Another digest; no `restart` |
-| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | After the output is written: a time the run passed with no State there. A failed run lists the times not reached |
+| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | A time at or before the start. After the output is written (exit code 3): a time with no State. A failed run lists the times not reached |
 | `--dtol`, `--etol`, `--rtol`, `--dtmax`, `--first-step` | The `[step.N]` key in every step the run solves. A step where it cannot act is passed with a line, as `[control]` passes one | Not given | A key that acts in no step |
 
 **No stepper key (R13).** An adaptive run is the input's own time stepper with `first_step` and
@@ -89,6 +89,17 @@ removes the time steppers itself, so there these keys of the file are left out w
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
 comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
+`restart_sha256` is of the file `restart` names, also where `--restart` names another: the run
+says that one is not checked. `keep` writes
+each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
+made to meet the times. A completed run that has no State at one of them ends with exit code 3, its
+output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
+reads (`check_files` of `febio_command.py`, for both commands). A restart keeps the files of the run
+that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
+plot file, log, States or axial force file would be one of them, or its VTKHDF file is there already, and a
+data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
+is there and written over by a restart is named. The `febio-warp` command adds to the data files
+and to a log that is there already, as FEBio's restart does (`DataRecord::Serialize` opens them to append). `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
 reasons; none means allowed:
@@ -97,14 +108,27 @@ reasons; none means allowed:
    gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
    tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
 2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
-   stepper took from an iteration count. `TimeStepController.auto` counts those: a size set by
-   `dtmax` or its load curve, `dtforce`, a must point or the step's end is the input's, and
-   allowed. This holds for the input's own stepper as for one the file set.
+   stepper took from an iteration count. `TimeStepController.auto` counts those: a size equal to
+   `dtmax` or its load curve, to a `dtmin` above 0, or set by `dtforce`, a must point or the
+   step's end is the input's, and allowed. This holds for the input's own stepper as for one the
+   file set.
 3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
-4. The run did not complete, or started from a State marked failed.
+4. The run did not complete.
 
-`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3 and
-the start before its forward run, 2 after it and before the reverse sweep (R11).
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
+before its forward run, 2 after it and before the reverse sweep (R11).
+
+**A start is not a reason (R10).** A gradient is allowed after a restart, also from the last
+converged State of a run that failed: the guard reads the present run only, and every State a file
+holds is converged. A dynamic run's end depends on its start, so there the gradient holds the start
+fixed, and the caller has to say so ("start held fixed"); `parameter_gradient` at the last State of
+a static run without history does not read the start. Material history that spans a restart stays
+refused (`_check_history_passes`). The record says which of these holds, beside the start's path,
+sha256, time and the `provenance` its file carries; how the start was reached is in the record of
+the run that wrote it, and no State file carries more. `provenance.failed` says one thing, that the
+State is not the end of its run; only `.failed.npz` has it, since a `dump` or `keep` file is written
+while the run goes on. The sweep runs from time zero: for a run file with `restart` it says that the
+start is not used, and no more.
 
 **Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
 the run file, input, start, output, kept and failed States with their sha256; the device; the
@@ -331,7 +355,7 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
 | R9 | N of `[step.N]` | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Settled: (a) | MJ |
-| R10 | A State marked failed as `restart` | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a) | MJ |
+| R10 | A State marked failed as `restart` | (a) Allowed as now, said in the record. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a). Gradients are allowed after any restart; of a dynamic run only with the start explicitly held fixed; across material history refused (section 2) | MJ |
 | R11 | The guard in the sweep | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Settled: (a): one rule, and the linear presets already say "no gradients" | MJ |
 | R12 | When the record is written | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Settled: (a): the plot file and log data do not change | MJ |
 | R13 | A named stepper | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Settled: (a): one way to say it | MJ |

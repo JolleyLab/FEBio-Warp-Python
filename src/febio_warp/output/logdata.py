@@ -687,13 +687,17 @@ def record_entry(model, record: LogRecord, state) -> tuple:
     return log + f"File = {record.file}\n", comments + rows
 
 
-def write_logfile(model, results, path, overwrite: bool = False) -> list:
+def write_logfile(model, results, path, overwrite: bool = False, data_files: dict | None = None) -> list:
     """Write the log data of a run: the log file `path`, and in its folder
     the files the records name (`log_file_targets`). Returns the paths
     written, the log file first. Folders that are missing are made.
 
     A record that cannot be written (`problem` set) is left out; the
     coverage report lists it.
+
+    data_files: {record number: path}, where a data file goes to another
+    place than `log_file_targets` gives (a restart, which keeps the files of
+    the run before).
 
     Raises:
         FileExistsError: `path` is a log this function did not write
@@ -706,7 +710,7 @@ def write_logfile(model, results, path, overwrite: bool = False) -> list:
             f"{path} was not written by FEBio-Warp (FEBio's log of this input?). "
             "Write to another folder, or pass overwrite=True."
         )
-    targets = log_file_targets(model, path)
+    targets = {**log_file_targets(model, path), **(data_files or {})}
     records = [r for r in log_records(model) if not r.problem]
     log = [f"{results.software}{LOG_HEAD}\n"]
     files = {r.number: [] for r in records if r.file}

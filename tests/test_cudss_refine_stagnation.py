@@ -56,6 +56,7 @@ import pathlib
 import tempfile
 import unittest
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import scipy.sparse as sp
@@ -279,13 +280,14 @@ class Refusals(unittest.TestCase):
         from febio_warp.sensitivity.forward import parameter_sensitivity
         from febio_warp.sensitivity.over_steps import run_gradient
 
+        at_step_0 = SimpleNamespace(step=0, time_integration=None)  # a system and a State of its step
         with cudss_factors("float32", "stagnation"):
             for entry in (adjoint_solve, parameter_sensitivity, run_gradient):
                 with (
                     self.subTest(entry=entry.__name__),
                     self.assertRaisesRegex(cudss.CudssNumericalError, "stagnation"),
                 ):
-                    entry(None, None, None)
+                    entry(at_step_0, at_step_0, None)
 
     def test_a_failed_attempt_moves_its_step_to_fp64(self):
         """With STAGNATION_FP64_AFTER 1: the first failed attempt of a step."""

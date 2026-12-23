@@ -121,8 +121,8 @@ Gradients
     As for the contact potential in a run with FEBio's form of the law: the
     adjoint solves with the contact tangent at the pairs of the converged
     state, and the pair search is not differentiated. With "febio-4.13" the
-    current weights are not differentiated either, so the gradient is that
-    of the pairs and weights held. `kc` is a parameter of the system
+    current weights are not differentiated either, so gradients are refused
+    where it has pairs. `kc` is a parameter of the system
     ("<name of the constraint>.kc").
 """
 
