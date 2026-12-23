@@ -62,7 +62,7 @@ import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
-from febio_warp.analysis.restart import rest_measures
+from febio_warp.analysis.restart import equilibrate, rest_measures
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb, read_feb_string
 from febio_warp.io.state_file import read_state, write_state
@@ -864,6 +864,21 @@ class GradientsThroughAConstraint(unittest.TestCase):
         expected = self.difference(states, 3, True, self.moved)
         self.close(run_gradient(system, states, {-1: seed})[self.KEY][self.INDEX], expected)
         self.close(run_sensitivity(system, states, direction)[-1][0][self.OUT], expected)
+
+    def test_at_an_equilibrated_state(self):
+        """The State `equilibrate` returns keeps the corrections it was
+        solved at: the gradients at it are the same after another run of the
+        system, which leaves other corrections in place."""
+        system, states, seed, direction = self.ran(3)
+        (constraint,) = system.augmentations
+        state, _ = equilibrate(system, states[1])
+        self.assertTrue(state.restart.equilibrated)
+        solved = constraint.correction().copy()
+        expected = parameter_gradient(system, state, seed)[0][self.KEY][self.INDEX]
+        run(system)
+        self.assertGreater(abs(constraint.correction() - solved).max(), 1e-3)
+        self.close(parameter_gradient(system, state, seed)[0][self.KEY][self.INDEX], expected)
+        self.close(parameter_sensitivity(system, state, direction)[0][self.OUT], expected)
 
     def test_through_a_dynamic_run_continued_from_a_state(self):
         """The run continued from its second State: over that State and the

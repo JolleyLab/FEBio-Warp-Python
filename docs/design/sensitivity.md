@@ -148,12 +148,12 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 - **Initial accelerations.** M a_0 = F(0, p) holds at time zero of the first step only
   (`FESolidSolver2::Init`): a list that begins there (`begins_the_run`) ends with a mass solve and a
   reverse pass of the external forces and the mass; also for a load of value 0 under a curve not 0
-  at time zero (under a ramp from 0, F does not move).
+  at time zero.
 - **From a saved State**, `[start, *states]`, the derivative leaves out what p did before. Where the
-  rest depends on the start (`start_matters`: not from inside a static step), both sweeps require
-  `start_fixed=True` and refuse a list without its start. FEBio has no adjoint; its fitting module
-  runs the whole model for each difference (`FEOptimizeData::FESolve`), so a start-fixed gradient is
-  asked for by name.
+  rest depends on the start (`start_matters`: not inside a static step), both sweeps require
+  `start_fixed=True`, since FEBio's fitting runs the whole model (`FEOptimizeData::FESolve`), and
+  refuse a list without its start. States read from files carry no `State.follows`: there such
+  a list passes, its first State held. The sweep command has no `start_fixed`.
 - **alpha_f below 1.** The configuration alpha_f u_n + (1 - alpha_f) u_{n-1} and the damping
   velocity are formed on the step's tape, so they pass back ([dynamics.md](dynamics.md), section
   12). Refused: alpha_f = 1/2 with the midpoint correction; a State without `u_alpha`.
