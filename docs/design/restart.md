@@ -331,7 +331,8 @@ state or other counts. The rule:
    at the State (`warp_linear.drop_cudss_solvers(system.device, system.n)` at the first attempt from
    the State's time), compared as on the CPU: 1e-12 of the largest displacement and the same counts.
 3. Several models in one process: drop the solvers at each compared run.
-4. A retry test's reference drops the solvers at the attempt that fails.
+4. A retry test's reference drops the solvers at the attempt that fails (`test_retry_path`, and in
+   the run compared with it too, whose failed attempt may have made an analysis).
 5. Without the modes, or GPU against CPU, compare only inputs with one end state, to 1e-12 with
    counts within three per time step. An input is at a branch point if moving one node by 1e-10 of
    the mesh's diagonal splits its end states or counts over about ten CPU runs. Such inputs on the
