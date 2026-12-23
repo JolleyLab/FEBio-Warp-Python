@@ -106,6 +106,7 @@ Limits of this template
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import time
 import warnings
 
@@ -642,38 +643,53 @@ def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.a
 
 #: A difference is looked at again when the second difference of its two
 #: nearest points is more than this part of the first (for a smooth
-#: function with a slope the ratio is of the order of the step)...
+#: function with a slope the ratio is of the order of the step), in one part
+#: with history and one kind of number at a time: a large force or a large
+#: change elsewhere says nothing about it.
 KINK = 1e-2
-#: ... and more than this part of the size of the numbers differenced, so
-#: that round-off in a difference that is zero does not count.
-KINK_FLOOR = 1e-9
-#: Looked at again at twice the step: the second difference of a smooth
-#: function grows by 4 (a curvature with no slope, as for an anchor moved
-#: out of the plane of a truss), that of a kink by 2. Below this it is a kink.
-KINK_GROWTH = 3.0
+#: ... and more than the round-off of the numbers differenced, a multiple of
+#: this (`_HistoryColumns._force_groups`, `_state_groups`).
+ROUND_OFF = 64.0 * np.finfo(np.float64).eps
+#: Looked at again at two and at four times the step. From each to the next
+#: the second difference of a smooth function grows by 4 (a curvature with
+#: no slope, as for an anchor moved out of the plane of a truss), and that of
+#: round-off not at all. That of a kink within the step grows by 2 or more,
+#: and a sum of kinks (the fibers of a section that switch together) by any
+#: factor, so whatever is not clearly smooth or round-off is a kink.
+SMOOTH_GROWTH = (3.4, 4.6)
+ROUND_OFF_GROWTH = 1.5
 
 
-def _require_smooth(evaluate, near: dict, base: np.ndarray, scale: float, what: str, state: State) -> None:
+def _require_smooth(evaluate, near: dict, base: np.ndarray, groups: list, what: str, state: State) -> None:
     """Refuse a central difference that straddles a kink.
 
-    near: {1.0: f(+h), -1.0: f(-h)}. base: f(0). scale: the size of the
-    numbers f is made of (for a residual, which is zero at a converged
-    state, that of its forces). evaluate(offset): f at offset h, called
-    only when the difference looks suspicious.
+    near: {1.0: f(+h), -1.0: f(-h)}. base: f(0). groups: (index, floor) of
+    the numbers of f that are compared with each other, and what is
+    round-off among them. Each number is then judged by its own growth: the
+    largest of a group can be of a switch beyond the step, which would hide
+    one within it. evaluate(offset): f at offset h, called only when the
+    difference looks suspicious.
     """
-    first = abs(near[1.0] - near[-1.0]).max()
-    second = abs(near[1.0] + near[-1.0] - 2.0 * base).max()
-    if not (second > KINK * first and second > KINK_FLOOR * scale):
-        return
-    wider = abs(evaluate(2.0) + evaluate(-2.0) - 2.0 * base).max()
-    if wider > KINK_GROWTH * second:
-        return
-    raise NotImplementedError(
-        f"run_sensitivity: at the state of time {state.time:g} the {what} is not smooth along a parameter "
-        "direction: a point of a material with history sits on a switch of its law (a point holding still "
-        "on a transformation plateau, say), where the forward sweep's two-sided difference is wrong. The "
-        "reverse sweep is right there: use sensitivity.over_steps.run_gradient"
-    )
+    second = lambda points, k: abs(points[k] + points[-k] - 2.0 * base)
+    bend, slope, wider = second(near, 1.0), abs(near[1.0] - near[-1.0]), None
+    for index, floor in groups:
+        odd = bend[index] > max(KINK * slope[index].max(initial=0.0), floor)
+        if not odd.any():
+            continue
+        if wider is None:
+            wider = {k: evaluate(k) for k in (2.0, -2.0, 4.0, -4.0)}
+        bends = bend[index][odd], second(wider, 2.0)[index][odd], second(wider, 4.0)[index][odd]
+        smooth = noise = True
+        for less, more in itertools.pairwise(bends):
+            smooth = smooth & (SMOOTH_GROWTH[0] * less < more) & (more < SMOOTH_GROWTH[1] * less)
+            noise = noise & (more < ROUND_OFF_GROWTH * less)
+        if not (smooth | noise).all():
+            raise NotImplementedError(
+                f"run_sensitivity: at the state of time {state.time:g} the {what} is not smooth along a parameter "
+                "direction: a point of a material with history sits within the difference step of a switch of its law "
+                "(one holding still on a transformation plateau, say), where the forward sweep's two-sided difference is "
+                "wrong. The reverse sweep is right there: use sensitivity.over_steps.run_gradient"
+            )
 
 
 def _history_terms(system: System) -> list:
@@ -707,6 +723,38 @@ class _HistoryColumns:
             history[term.name] = (start, end)
         return dataclasses.replace(state, u=state.u if u is None else u, history=history)
 
+    def _force_groups(self, state: State, held: list) -> list:
+        """For `_require_smooth`: the entries of each part with history,
+        forces and moments apart. Only such a part has a kink here, and a
+        reaction of another part must not hide it. The residual is zero at
+        a converged state, so its round-off is that of the forces inside
+        the part, at most that of |K| |x| with K the part's own stiffness
+        and x the positions of its nodes, taken from their mean: a model far
+        from the origin has no more round-off. The system is at `state`."""
+        system = self.system
+        system.tangent(state)
+        turns = system.fields.rotation_mask() == 1
+        x = state.u.numpy().copy()
+        entry = system.fields.entries_of("displacement")
+        x[entry[entry >= 0]] += system.model.mesh.nodes[entry >= 0]
+        groups = []
+        for term in held:
+            rows, cols = term.rows.numpy(), term.cols.numpy()
+            entries = np.unique(rows)
+            here = x[cols] - x[entries[~turns[entries]]].mean(axis=0) * ~turns[cols, None]
+            size = np.zeros_like(x)
+            np.add.at(size, rows, np.einsum("bij,bj->bi", abs(term.vals.numpy()), abs(here)))
+            for own in (entries[~turns[entries]], entries[turns[entries]]):
+                groups.append((own, ROUND_OFF * size[own].max(initial=0.0)))
+        return groups
+
+    def _state_groups(self, ended: np.ndarray) -> list:
+        """For `_require_smooth`: each number of the state of a point by
+        itself, over the points of the part. A fraction is measured against
+        a stress for its round-off alone."""
+        least = ROUND_OFF * abs(ended).max()
+        return [((slice(None), c), max(1e-9 * abs(ended[:, c]).max(), least)) for c in range(ended.shape[1])]
+
     def residual_columns(self, state: State, out: wp.array) -> None:
         """out[j] += (dR/dp dp_j + dR/dq dq_j) at `state`, on the free
         components: the residual along p + eps dp_j, q + eps dq_j."""
@@ -716,9 +764,7 @@ class _HistoryColumns:
         free = system.fields.free
         system.update(state)
         base = system.residual(state).numpy()
-        # The forces the residual is made of: the reactions at the
-        # constrained components are in it before it is masked.
-        scale = abs(base).max()
+        groups = self._force_groups(state, held)
         base = base * free
         for j in range(len(dirs)):
             h = dirs.steps[j]
@@ -747,7 +793,7 @@ class _HistoryColumns:
                     lambda offset: residual(offset).numpy() * free,
                     near,
                     base,
-                    max(scale, abs(near[1.0]).max()),
+                    groups,
                     "residual",
                     state,
                 )
@@ -790,7 +836,7 @@ class _HistoryColumns:
                         lambda offset, term=term: trial(offset, term),
                         near,
                         ended,
-                        abs(ended).max(),
+                        self._state_groups(ended),
                         f"history of {term.name!r}",
                         state,
                     )

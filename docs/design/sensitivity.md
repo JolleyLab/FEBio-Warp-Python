@@ -220,8 +220,8 @@ history (`dJ_dq`).
 
 The forward sweep carries dq_n by differences, as it forms dR/dp dp, one direction at a time over
 the whole residual. At a switch of a law (a superelastic point holding on a plateau) a two-sided
-difference averages two branches, so a difference that looks like a kink is tried at twice the
-step, and `run_sensitivity` then refuses and names `run_gradient`, which replays one branch.
+difference averages two branches, so one that looks like a kink is tried at 2 and 4
+steps, and unless smooth refused, naming `run_gradient`, which replays one branch.
 
 Not built: outputs of a history part's stress in `output_jacobian`; the initial history as a
 parameter.
