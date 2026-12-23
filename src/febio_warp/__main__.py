@@ -27,6 +27,10 @@ and steps may have been added after the State's. FEBio's `-dump` and `-r`,
 with this package's own file (docs/design/restart.md, section 12). A run file
 has the same as the keys `dump` and `restart` (runfile.py).
 
+With `--dtol`, `--etol`, `--rtol`, `--dtmax` or `--first-step`, `run` sets that
+value in every analysis step it solves, over the input and over a run file's
+[control] and [step.N] (runfile.py, `apply`).
+
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
 beside the plot file, and to a cell array of the VTKHDF file if one is written
@@ -280,6 +284,20 @@ def command_parser() -> argparse.ArgumentParser:
                 "to the end; the plot file and log data then hold the states after it, by default in "
                 "<input stem>.restarted.xplt (FEBio's -r, from this package's own file)",
             )
+            for key, what in (
+                ("dtol", "the displacement tolerance of the solver"),
+                ("etol", "the energy tolerance of the solver"),
+                ("rtol", "the residual tolerance of the solver"),
+                ("dtmax", "the largest time step of the time stepper"),
+                ("first-step", "the step size (the first one, with a time stepper), the length of the step unchanged"),
+            ):
+                p.add_argument(
+                    f"--{key}",
+                    type=float,
+                    default=None,
+                    help=f"{what}, in every analysis step the run solves; a step where it cannot act is passed "
+                    "with a line (default: the run file's [step.N] and [control], else the input's)",
+                )
             # One option per area where this code has a form of its own
             # beside FEBio's (analysis/choices.py). That module does not
             # import Warp, so listing the choices stays cheap.
@@ -336,11 +354,10 @@ def main(argv=None, log=None):
         return 0
 
     from .io import read_feb, write_vtkhdf, write_xplt
+    from .runfile import STEP_FLAGS, RunFileError, apply, load
 
     run_file = None
     if args.input.lower().endswith(".toml"):
-        from .runfile import RunFileError, apply_control, load
-
         try:
             run_file = load(args.input)
         except RunFileError as err:
@@ -348,14 +365,16 @@ def main(argv=None, log=None):
             return 2
         model = read_feb(str(run_file.input))
         print(f"Run file {run_file.path}: input {run_file.input}")
-        try:
-            for line in apply_control(model, run_file.control):
-                print(f"Run file [control]: {line}")
-        except RunFileError as err:
-            print(err)
-            return 2
     else:
         model = read_feb(args.input)
+    try:
+        flags = {name: getattr(args, name, None) for name in STEP_FLAGS}
+        restart = getattr(args, "restart", None) or (run_file.restart if run_file is not None else None)
+        for line in apply(model, run_file, flags, start=restart):
+            say(line)
+    except RunFileError as err:
+        say(str(err))
+        return 2
     if log is not None:
         args.output = str(log.name_files(model))
     if args.command == "inspect":

@@ -572,7 +572,7 @@ class GradientsWithoutPivoting(unittest.TestCase):
                     ]
                     with self.subTest(refine=refine, entry=entry.__name__):
                         with self.assertRaisesRegex(cudss.CudssNumericalError, "is refused with FP32 factors"):
-                            entry(*[None] * len(required))
+                            entry(*[SimpleNamespace(step=0, time_integration=None)] * len(required))
         with cudss_factors("float64", 1):
             cudss.refuse_gradient_without_pivoting("x")
         cudss.refuse_gradient_without_pivoting("x")  # the run's choice ends with it
