@@ -412,6 +412,7 @@ class Records(Folder):
             self.assertEqual(held_fixed(sticky), anchors, steps)
             self.assertEqual([name for name in held_fixed(sticky, start()) if name != "start"], anchors, steps)
         self.assertEqual(held_fixed(system([term(AnchoredPoints, None, chosen=AT_ACTIVATION)])), [])
+        self.assertEqual(held_fixed(system([term(AnchoredPoints, (0,), augmented=1)]), start()), [])  # it has ended
         augmented = system([term(AnchoredPoints, None, augmented=1)])
         self.assertEqual(held_fixed(augmented), ["anchors", "multipliers"])
         self.assertEqual(held_fixed(augmented, start()), ["start", "anchors", "multipliers"])
@@ -463,8 +464,47 @@ class Records(Folder):
                 self.assertAlmostEqual(
                     adjoint / difference(start=late), from_late, delta=0.03 if from_late < 0 else 1e-3
                 )
-        _, record = self.run_file("prestrain", feb=RETRY.with_name("ps_gpa_block.feb"))
-        self.assertEqual((record["gradients"], record["gradients_held"]), ("partial", ["prestrain corrections"]))
+
+    def test_prestrain_corrections_are_held(self):
+        """Those this run updates, and those its start brings with the
+        update off now, on which the end rests: without that start the mesh
+        moves. A start with none (the identity) brings nothing."""
+        two = RETRY.with_name("ps_gpa_block.feb").read_text()
+        for a, b in (("<time_steps>1<", "<time_steps>2<"), ("<step_size>1<", "<step_size>0.5<")):
+            self.assertIn(a, two)
+            two = two.replace(a, b)
+        on, off = self.dir / "gpa_on.feb", self.dir / "gpa_off.feb"
+        on.write_text(two)
+        off.write_text(two.replace("<update>1<", "<update>0<"))
+        self.assertNotEqual(on.read_text(), off.read_text())
+        held = lambda record: (record["gradients"], record["gradients_held"])
+        partial = ("partial", ["prestrain corrections"])
+        ran_on, record = self.run_file("gpa_on", "keep = [0.5]\n", on)
+        self.assertEqual(held(record), partial)
+        ran_off, record = self.run_file("gpa_off", "keep = [0.5]\n", off)
+        self.assertEqual(held(record), ("allowed", []))
+        again = 'restart = "{}_state_t0.5.npz"\noutput = "{}.xplt"\n'
+        rerun, record = self.run_file("gpa_rerun", again.format("gpa_on", "gpa_rerun"), off)
+        self.assertEqual(held(record), partial)
+        largest = [np.abs(ran.states[-1][1]).max() for ran in (rerun, ran_off)]
+        self.assertLess(largest[0], 1e-2 * largest[1])
+        _, record = self.run_file("gpa_plain", again.format("gpa_off", "gpa_plain"), off)
+        self.assertEqual(held(record), ("allowed", []))
+
+    def test_a_start_with_anchors_and_multipliers(self):
+        """Judged by the contact that acts, whatever it is set to: one that
+        acts before the start alone brings the end nothing. A State with
+        multipliers is not read by a contact without them."""
+        feb = RETRY.with_name("sa_block_on_slab.feb")
+        self.run_file("sa_on", "dump = 15\n", feb)
+        again = 'restart = "sa_on.dump.npz"\noutput = "{}.xplt"\n'
+        _, record = self.run_file("sa_again", again.format("sa_again"), feb)
+        self.assertEqual(record["gradients_held"], ["start", "anchors", "multipliers"])
+        plain = self.dir / "sa_plain.feb"
+        plain.write_text(feb.read_text().replace("<laugon>AUGLAG<", "<laugon>PENALTY<"))
+        ran = command(["run", self.write("sa_plain", again.format("sa_plain"), plain)])
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("is a StickyAugmented in the state and a Sticky here", ran.text)
 
     def test_no_private_path(self):
         """No absolute path and not the home folder, whatever the options,
@@ -475,6 +515,22 @@ class Records(Folder):
         self.assertEqual(said["error"], "[Errno 28] No space left: 'a.npz', in x y/b.npz (c.feb:12) N/mm")
         self.assertEqual(list(said.values())[1], ["d.feb"])
         self.assertEqual(shareable("see https://febio.org/a", self.dir), "see https://febio.org/a")
+        # The home folder itself: its name is the user's.
+        for given, said in (
+            (home, "~"),
+            (home + "/", "~"),
+            (pathlib.Path(home), "~"),
+            (f"'{home}'", "'~'"),
+            (f'"{home}/"', '"~"'),
+            (f"no room in {home}.", "no room in ~."),
+            (f"no room in {home}, stopped", "no room in ~, stopped"),
+            (f"{home}: full", "~: full"),
+            (f"/scratch/{pathlib.Path(home).name}/ is full", "~ is full"),
+            (f"in {home}/some one/d.feb", "in some one/d.feb"),
+        ):
+            for folder in (self.dir, pathlib.Path(home) / "a study"):
+                self.assertEqual(shareable(given, folder), said, given)
+        self.assertNotIn(pathlib.Path(home).name, shareable(f"'{home}' {home} {home}/", pathlib.Path(home)))
         self.assertNotIn(home, list(said)[1])
         (self.dir / "sub").mkdir()
 

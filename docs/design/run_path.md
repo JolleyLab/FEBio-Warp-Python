@@ -136,15 +136,15 @@ converged, the one of `.failed.npz` too. The record's `gradients` is one of thre
     saved one, wants `start_fixed=True`.
   - `anchors` of a sticky contact, placed as the run went, and `multipliers` of an augmented one
     (sensitivity.md, section 14).
-  - `prestrain corrections` of a prestrain constraint.
+  - `prestrain corrections`, updated in the run or brought by its start with the update off.
 - "refused", with the reasons, material history that spans the start among them
   (`_check_history_passes`).
 
-How far off depends on parameter and output. One weighting of the free displacements, gradient over
-differences of the run: `st_block_on_slab` 0.78 for the Slab's
+Gradient over differences of the run, for one weighting of the free displacements: `st_block_on_slab` 0.78 for the Slab's
 stiffness and 1.47 for the Block's; `sa_block_on_slab` -0.64 for the Block's, the wrong sign.
 
-The verdict is for the reverse gradients (`gradient_method`). Forward sensitivities refuse more.
+A script tests for `== "allowed"`, not for `!= "refused"`. The verdict is for the reverse gradients
+(`gradient_method`); forward sensitivities refuse more.
 
 **Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` for
 a run file only (R12), three times: before the run, as one that did not complete, which a killed
@@ -162,8 +162,8 @@ process's. It warns of nothing: what count of cut-backs is too many is the reade
 
 Records are shared with results, so none has an absolute path (`shareable`): a file in the record's
 folder or below has its path from there, any other its name alone, in options and error texts too.
-Of person and machine it tells file names, the device (`cuda:0`) and versions; no user or host. What `add_block` adds is as given. Beside a device
-(`/dev/null`) there is no record.
+It tells file names, the device (`cuda:0`) and versions; no user or host. What `add_block` adds is as given. Beside
+`/dev/null` there is no record.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
 [beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a

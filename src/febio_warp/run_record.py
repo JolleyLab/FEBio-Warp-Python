@@ -58,6 +58,8 @@ import re
 import time
 from pathlib import Path
 
+import numpy as np
+
 from .first_step import first_size
 from .runfile import RunFile, sha256
 
@@ -240,7 +242,9 @@ def held_fixed(system, start=None) -> list:
                                undeformed mesh and depend on nothing
         multipliers            of an anchored contact by augmented Lagrangian
         prestrain corrections  of a prestrain constraint
-                               (constraints/prestrain.py)
+                               (constraints/prestrain.py): that it updates in
+                               this run, or that the start brings, whatever
+                               its `update` is now
     """
     from .contact.anchored import ON_CROSSING, AnchoredPoints
 
@@ -254,9 +258,24 @@ def held_fixed(system, start=None) -> list:
         "start": start is not None and from_start,
         "anchors": any(term.chosen == ON_CROSSING for term in acting),
         "multipliers": any(term.augmented for term in acting),
-        "prestrain corrections": any(constraint.active for constraint in getattr(system, "augmentations", ())),
+        "prestrain corrections": _corrected(system, start),
     }
     return [name for name, is_held in held.items() if is_held]
+
+
+def _corrected(system, start) -> bool:
+    """Whether the run was at prestrain corrections found by an iteration: a
+    constraint updates them, or those it begins with (of the start, or left
+    by an earlier run of the system) are not the identity."""
+    constraints = getattr(system, "augmentations", ())
+    if any(constraint.active for constraint in constraints):
+        return True
+    keys = system.restart_keys() if constraints and start is not None else {}
+    for constraint in constraints:
+        brought = constraint.restart_data() if start is None else start.restart.terms.get(keys[id(constraint)])
+        if any((np.asarray(Fc) != np.eye(3)).any() for Fc in (brought or {}).values()):
+            return True
+    return False
 
 
 #: An absolute path in a text: in quotes (it may have spaces), or bare. Not
@@ -265,13 +284,23 @@ _QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>/[^'"`\n]+)(?P=quote)""")
 _BARE = re.compile(r"(?<![\w./~-])/[^\s/'\"`,;:()\[\]<>]+(?:/[^\s/'\"`,;:()\[\]<>]*)*")
 
 
+def _is_a_home(path: Path) -> bool:
+    """Whether the name of `path` is a user's: the home folder, one beside
+    it, or a folder of this user's name elsewhere."""
+    home = Path.home()
+    return path.name == home.name or (path.parent == home.parent and len(home.parts) > 2)
+
+
 def _short(path, folder: Path) -> str:
-    """`path` from `folder`, the record's, where it lies in or below it, else its name."""
+    """`path` from `folder`, the record's, where it lies in or below it, else
+    its name; "~" for a home folder."""
     path = Path(os.path.abspath(path))
     if path.is_relative_to(folder):
         return path.relative_to(folder).as_posix()
     resolved = path.resolve()
-    return resolved.relative_to(folder).as_posix() if resolved.is_relative_to(folder) else path.name
+    if resolved.is_relative_to(folder):
+        return resolved.relative_to(folder).as_posix()
+    return "~" if _is_a_home(path) else path.name
 
 
 def shareable(value, folder: Path):
@@ -286,14 +315,15 @@ def shareable(value, folder: Path):
     if not isinstance(value, str):
         return value
     # A value that is a path as a whole may have spaces in it.
-    if value.startswith("/") and "\n" not in value and Path(value).parent.is_dir():
+    if value.startswith("/") and not re.search(r"[\n,;]|: ", value) and Path(value).parent.is_dir():
         return _short(value, folder)
     text = _QUOTED.sub(lambda m: m["quote"] + _short(m["path"], folder) + m["quote"], value)
     # Folders with spaces, bare in a text: the known ones first.
     for known in (folder, Path.cwd(), Path.home()):
         if len(known.parts) > 1:
-            text = text.replace(f"{known}/", "").replace(str(known), known.name if known != Path.home() else "~")
-    return _BARE.sub(lambda m: _short(m[0], folder), text)
+            text = re.sub(re.escape(str(known)) + r"/(?=[^\s'\"])", "", text)
+    # A full stop after a path is the sentence's.
+    return _BARE.sub(lambda m: _short(m[0].rstrip("."), folder) + "." * m[0].endswith("."), text)
 
 
 def _file(path) -> dict | None:
