@@ -458,10 +458,12 @@ class Records(Folder):
                 _, states = run(system, keep_states=True)
                 seed = np.where(system.fields.free, 1.0, 0.0)
                 raised = {}
+                # A State of a dynamic step is for `run_gradient` only.
+                dynamic = system.time_integration is not None
                 for name, gradient in (
                     ("one state", lambda: parameter_gradient(system, states[-1], seed, "direct")),
                     ("run", lambda: run_gradient(system, states, {-1: seed}, linear_solver="direct")),
-                ):
+                )[dynamic:]:
                     try:
                         gradient()
                     except NotImplementedError as err:
@@ -478,6 +480,16 @@ class Records(Folder):
         _, record = self.run_file("constrained", feb=feb)
         self.assertEqual(record["gradients"], "refused")
         self.assertIn("its history is not kept", " ".join(record["gradients_refused_because"]))
+
+    def test_contact_with_the_weights_of_4_13(self):
+        """Refused by the gradient functions at a State with pairs only
+        (tests/test_gradient_refusals.py), so known when the run is over."""
+        feb = RETRY.with_name("sh_self_contact_fold.feb")
+        _, record = self.run_file("weights", '[choices]\ncontact = "febio-4.13"\n', feb)
+        self.assertEqual(record["gradients"], "refused")
+        self.assertIn('gradients through contact="febio-4.13" are not built', record["gradients_refused_because"][0])
+        _, record = self.run_file("weights_dev", '[choices]\ncontact = "febio-dev"\n', feb)
+        self.assertNotIn("4.13", "".join(record["gradients_refused_because"]))
 
     def test_the_tolerances_of_a_step_the_start_has_passed(self):
         """Step 1 (dtol 1e-8) is behind the start; steps 2 and 3 ask 0.01."""

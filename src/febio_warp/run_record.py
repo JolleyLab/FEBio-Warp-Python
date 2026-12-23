@@ -344,7 +344,7 @@ class RunRecord:
             counts,
             completed,
             self.start_history,
-            run_refusals(self.system, self.start) if completed else (),
+            run_refusals(self.system, self.start, solved=True) if completed else (),
         )
         held = ["start"] if self.start_held else []
         held += ["anchors"] if anchors_held(self.system, self.start) else []

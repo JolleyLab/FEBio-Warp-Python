@@ -96,8 +96,8 @@ Limits of this template
     `section` (density, A, I1, I2), and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
     system, and their density is no parameter. The C of a mass damping load
-    does carry a gradient. Contact with FEBio's form of the law gives a
-    gradient that is off, as for one solve; use the smooth tier.
+    does carry a gradient. Contact with the law of FEBio 4.13.0 is refused
+    at a state with pairs, as for one solve.
 """
 
 from __future__ import annotations
@@ -115,6 +115,7 @@ from .adjoint import (
     VELOCITY_READ,
     add_prescribed_parameter_gradients,
     adjoint_solve,
+    current_weights_reason,
     hold_history,
     step_refusals,
     update_holding,
@@ -158,7 +159,7 @@ def first_step_left(start) -> int:
     return start.step + (end - start.time <= 1e-12 * max(1.0, abs(end)))
 
 
-def run_refusals(system: System, start: State | None = None) -> list:
+def run_refusals(system: System, start: State | None = None, solved: bool = False) -> list:
     """Why there is no gradient of an output at the end of a run of the
     system, from the State `start` if any, one reason each: those of the
     adjoint solve (adjoint.py, `step_refusals`) in the analysis steps that
@@ -169,7 +170,14 @@ def run_refusals(system: System, start: State | None = None) -> list:
     (`parameter_gradient`). In any other run `run_gradient` goes back from
     the last step through each that reads the one before it: a dynamic step,
     every step where a material has history, and one with a `relative`
-    condition of its own. The system is left in the step it was set to."""
+    condition of its own. The system is left in the step it was set to.
+
+    solved: The run is over and the system at its last State. Then a contact
+    law with the weights of FEBio 4.13.0 is asked for too, which is refused
+    at a State with pairs (`refuse_current_weights`): at the last State for
+    one adjoint solve, and in a sweep over steps wherever the law acts, since
+    whether another State had pairs is not kept. Before the run it is left
+    to the gradient functions."""
     in_use, count = system.step, len(system.model.steps)
     first, last = first_step_left(start), count - 1
     if first > last:
@@ -185,6 +193,11 @@ def run_refusals(system: System, start: State | None = None) -> list:
         for i in range(last, first - 1, -1):
             system.set_step(i)
             why += [text for text in step_refusals(system, through) if text not in why]
+            for term in system.terms if solved else ():
+                if getattr(term, "tier", None) == "febio-4.13" and (through or term.pairs):
+                    text = current_weights_reason(term)
+                    text += " (said without a look at which States have pairs)" if through and not term.pairs else ""
+                    why += [text] if text not in why else []
             between = any(dynamic[:i]) and any(dynamic[i + 1 :])  # passes a velocity back through a static step
             if not (through and (history or dynamic[i] or declared(i) or between)):
                 break

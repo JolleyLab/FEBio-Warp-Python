@@ -280,6 +280,22 @@ def update_holding(system: System, state: State, record: State | None = None) ->
     hold_history(system, source)
 
 
+def refuse_current_weights(system: System) -> None:
+    """Refuse a contact law with the current weights of FEBio 4.13.0 where it
+    has pairs at the state in hand: the weights are not differentiated."""
+    for term in system.terms:
+        if getattr(term, "tier", None) == "febio-4.13" and term.pairs:
+            raise NotImplementedError(current_weights_reason(term))
+
+
+def current_weights_reason(term) -> str:
+    return (
+        f'{term.name!r}: gradients through contact="febio-4.13" are not built: its weights of the current '
+        'surface are not differentiated. contact="febio-dev" (the default) and contact="smooth" have one, but '
+        "they are other laws, each with its own gradient; for the gradient of this one, difference whole runs"
+    )
+
+
 @at_step_of_state
 def adjoint_solve(
     system: System,
@@ -319,6 +335,7 @@ def adjoint_solve(
     # A term with state that an update changes is brought to the history
     # this State was solved with, or refused (`hold_history`).
     update_holding(system, state)
+    refuse_current_weights(system)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     rhs = wp.array(np.asarray(dJ_du) * system.fields.free, dtype=wp.vec3d, device=system.device)
@@ -399,11 +416,17 @@ def parameter_gradient(
     The system is set to the analysis step of the State (`State.step`) and
     back: a State made by hand for a later step must carry its index.
 
-    For a state of a static step. With a state of a dynamic step the tangent
-    is that of the time step (with the mass), which serves one step of the
-    reverse sweep; for the gradient at a dynamic end state that is at rest,
-    see `equilibrium_gradient`.
+    For a State of a static step. One of a dynamic step is refused: the
+    tangent there is that of the time step, with the mass, which serves one
+    step of the reverse sweep (`over_steps.run_gradient`). For a dynamic end
+    state that is at rest, see `equilibrium_gradient`.
     """
+    if system.time_integration is not None and (state.v is not None or state.dt > 0.0):
+        raise NotImplementedError(
+            "parameter_gradient is for a state of a static step: at a dynamic one the tangent is that of the time step, "
+            "with the mass. Use sensitivity.over_steps.run_gradient with every state of the run, or, for an end state "
+            "at rest, sensitivity.adjoint.equilibrium_gradient"
+        )
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
@@ -421,11 +444,11 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
     of the static equilibrium there: one adjoint solve in place of a reverse
     sweep over the run (`over_steps.run_gradient`).
 
-    `parameter_gradient` linearizes the system as it is set. In a dynamic
-    step its tangent is that of the time step, K + alpha_m M / (beta dt^2)
-    plus the mass damping part, which is the right matrix for one step of
-    the reverse sweep and not for an equilibrium: used at the last state
-    alone it gives a wrong gradient, however settled the state is. Here the
+    `parameter_gradient` refuses such a State. The tangent of a dynamic
+    step is that of the time step, K + alpha_m M / (beta dt^2) plus the mass
+    damping part, which is the right matrix for one step of the reverse
+    sweep and not for an equilibrium: used at the last state alone it gives
+    a wrong gradient, however settled the state is. Here the
     system is taken without time integration and the state without velocity
     and acceleration, so the tangent is the static stiffness and the
     residual the static one.

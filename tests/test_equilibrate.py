@@ -30,7 +30,12 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 from febio_warp.analysis.restart import equilibrate, rest_measures
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
-from febio_warp.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
+from febio_warp.sensitivity.adjoint import (
+    accumulate_parameter_gradients,
+    adjoint_solve,
+    equilibrium_gradient,
+    parameter_gradient,
+)
 from febio_warp.sensitivity.check import check_equilibrium_gradients
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.nonlinear.newton import STATS, reset_stats
@@ -268,7 +273,13 @@ class Gradient(unittest.TestCase):
         dJ[entry] = 1.0
         static, _ = equilibrium_gradient(system, end, dJ)
         sweep = run_gradient(system, states, {-1: dJ})
-        of_the_step, _ = parameter_gradient(system, end, dJ)
+        with self.assertRaisesRegex(NotImplementedError, "equilibrium_gradient"):
+            parameter_gradient(system, end, dJ)
+        lam = adjoint_solve(system, end, dJ)
+        accumulate_parameter_gradients(system, end, lam, dJ)
+        of_the_step = {key: array.grad.numpy().copy() for key, array in system.parameters().items()}
+        for array in system.parameters().values():
+            array.grad.zero_()
         for key in ("pull.pressure", "Part1.material"):
             array = system.parameters()[key]
             base = array.numpy().copy()
