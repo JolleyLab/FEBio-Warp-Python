@@ -66,7 +66,7 @@ from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.model.model import Model
-from febio_warp.run_record import gradient_refusals, step_values
+from febio_warp.run_record import gradient_refusals, held_fixed, step_values
 from febio_warp.runfile import LINEAR_FILE_KEYS, STEP_KEYS, RunFile, RunFileError, apply, load, resolve_device
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient, run_refusals
@@ -301,6 +301,10 @@ def main(argv=None):
             r = system.residual(states[k]).numpy()[free]
             residuals.append((float(states[k].time), float(np.abs(r).max()), float(np.linalg.norm(r))))
         info["residual (t, max |R| free, |R| free)"] = residuals
+        # Not the gradient of the run where this is not empty (run_record.py).
+        info["held fixed"] = held_fixed(system)
+        if info["held fixed"]:
+            print(f"a partial gradient: held fixed as the run found them: {', '.join(info['held fixed'])}")
         info["gradients"], info["sweep s"] = {}, {}
         for name, rows in sets.items():
             ui = u[disp[rows]]

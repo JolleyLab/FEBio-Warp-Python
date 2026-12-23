@@ -22,19 +22,26 @@ older record in its place. An input given by itself has no record. In it:
     completed, failed  with the failed time, the last converged time, the
                        error and the State kept; false with null is a run that
                        was killed or still goes on
-    gradients          "allowed"; "allowed, start held fixed" where the end of
-                       the run depends on the State it started from
-                       (`start_effect`), whose own dependence on the
-                       parameters the gradient leaves out; "allowed, anchors
-                       held fixed" where it depends on anchors a sticky contact
-                       placed as the run went (`anchors_held`), or "allowed,
-                       start and anchors held fixed"; or "refused", with
-                       gradients_refused_because
-    seconds            of the run, without reading and writing
+    gradients          "allowed": the gradient is that of the run as it was;
+                       "partial": something of the run's path is held fixed,
+                       named in gradients_held (`held_fixed`), so it is not
+                       the gradient of the run, and its sign can be another;
+                       or "refused", with gradients_refused_because
+    gradient_method    "reverse": the verdict is for the reverse gradients
+                       (sensitivity/adjoint.py, over_steps.py). Forward
+                       sensitivities (forward.py) refuse more
+    seconds            of the solve, with the dumps and kept States written
+                       while it goes, without reading the input and writing
+                       the output at its end
     cudss              what the cuDSS solvers counted in this run, or null
     versions
 
 It warns of nothing. A caller adds a block of its own with `add_block`.
+
+A record is shared with results, so no absolute path is in it (`shareable`):
+a file in the record's folder or below it has its path from there, any other
+its name alone, in the options, the run file's values and the text of an error
+too. What it does tell: the names of files, the device, the versions.
 
 Gradients. An adjoint is that of the run's equations at its States, on its
 time steps: `gradient_refusals` gives the reasons why that does not hold, for
@@ -46,6 +53,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import re
 import time
 from pathlib import Path
 
@@ -216,21 +225,76 @@ def start_effect(system, start) -> tuple:
     return _steps_read(system, start)[1], history
 
 
-def anchors_held(system, start=None) -> bool:
-    """Whether the end of a run depends on anchors placed as it goes: those
-    of a sticky contact, where a node met the surface. That place moves with
-    the parameters, and every gradient holds it (docs/design/sensitivity.md,
-    section 14), so the gradient is not the derivative of the run. The anchors
-    of a tied contact are placed in the undeformed mesh and depend on nothing."""
+def held_fixed(system, start=None) -> list:
+    """What of the path of a run every gradient holds fixed although the end
+    depends on it and it moves with the parameters, by name; empty where a
+    gradient is that of the run.
+
+        start                  the State the run began from (`start_effect`)
+        anchors                of a sticky contact: where each node met the
+                               surface (docs/design/sensitivity.md, section 14).
+                               Those of a tied contact are placed in the
+                               undeformed mesh and depend on nothing
+        multipliers            of an anchored contact by augmented Lagrangian
+        prestrain corrections  of a prestrain constraint
+                               (constraints/prestrain.py)
+    """
     from .contact.anchored import ON_CROSSING, AnchoredPoints
 
-    read, _ = _steps_read(system, start)
-    sticky = [term for term in system.all_terms if isinstance(term, AnchoredPoints) and term.chosen == ON_CROSSING]
-    return any(term.steps is None or any(i in term.steps for i in read) for term in sticky)
+    read, from_start = _steps_read(system, start)
+    acting = [
+        term
+        for term in system.all_terms
+        if isinstance(term, AnchoredPoints) and (term.steps is None or any(i in term.steps for i in read))
+    ]
+    held = {
+        "start": start is not None and from_start,
+        "anchors": any(term.chosen == ON_CROSSING for term in acting),
+        "multipliers": any(term.augmented for term in acting),
+        "prestrain corrections": any(constraint.active for constraint in getattr(system, "augmentations", ())),
+    }
+    return [name for name, is_held in held.items() if is_held]
+
+
+#: An absolute path in a text: in quotes (it may have spaces), or bare. Not
+#: the slash of a unit (N/mm) or of an address (https://).
+_QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>/[^'"`\n]+)(?P=quote)""")
+_BARE = re.compile(r"(?<![\w./~-])/[^\s/'\"`,;:()\[\]<>]+(?:/[^\s/'\"`,;:()\[\]<>]*)*")
+
+
+def _short(path, folder: Path) -> str:
+    """`path` from `folder`, the record's, where it lies in or below it, else its name."""
+    path = Path(os.path.abspath(path))
+    if path.is_relative_to(folder):
+        return path.relative_to(folder).as_posix()
+    resolved = path.resolve()
+    return resolved.relative_to(folder).as_posix() if resolved.is_relative_to(folder) else path.name
+
+
+def shareable(value, folder: Path):
+    """`value` (the values of a record, nested) without an absolute path or
+    the home folder: see the top of this module."""
+    if isinstance(value, dict):
+        return {shareable(k, folder) if isinstance(k, str) else k: shareable(v, folder) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [shareable(v, folder) for v in value]
+    if isinstance(value, Path):
+        return _short(value, folder)
+    if not isinstance(value, str):
+        return value
+    # A value that is a path as a whole may have spaces in it.
+    if value.startswith("/") and "\n" not in value and Path(value).parent.is_dir():
+        return _short(value, folder)
+    text = _QUOTED.sub(lambda m: m["quote"] + _short(m["path"], folder) + m["quote"], value)
+    # Folders with spaces, bare in a text: the known ones first.
+    for known in (folder, Path.cwd(), Path.home()):
+        if len(known.parts) > 1:
+            text = text.replace(f"{known}/", "").replace(str(known), known.name if known != Path.home() else "~")
+    return _BARE.sub(lambda m: _short(m[0], folder), text)
 
 
 def _file(path) -> dict | None:
-    return None if path is None else {"path": str(Path(path).resolve()), "sha256": sha256(Path(path))}
+    return None if path is None else {"path": Path(path).resolve(), "sha256": sha256(Path(path))}
 
 
 def _versions() -> dict:
@@ -279,7 +343,7 @@ class RunRecord:
             from .io.state_file import read_provenance
 
             carried = read_provenance(start)
-        self.start, self.start_held, self.start_history = None, False, []
+        self.start, self.start_history = None, []
         #: The plot file, once this run has written it; set by the caller.
         self.output = None
         #: States kept at named times, {time: path}; set by the caller.
@@ -316,7 +380,7 @@ class RunRecord:
             self.head["start"]["time"] = float(start.time)
             self.as_run.update(step_values(self.system.model, start))
             self.start = start
-            self.start_held, self.start_history = start_effect(self.system, start)
+            self.start_history = start_effect(self.system, start)[1]
         self.write()
         self.began = time.perf_counter()
 
@@ -346,9 +410,7 @@ class RunRecord:
             self.start_history,
             run_refusals(self.system, self.start, solved=True) if completed else (),
         )
-        held = ["start"] if self.start_held else []
-        held += ["anchors"] if anchors_held(self.system, self.start) else []
-        allowed = f"allowed, {' and '.join(held)} held fixed" if held else "allowed"
+        held = [] if why else held_fixed(self.system, self.start)
         failed = None
         if error is not None:
             failed = {
@@ -367,7 +429,7 @@ class RunRecord:
                 for name, stats in _cudss_counts().items()
             }
             used["refinement"] = dict(cudss.RUN_REFINEMENT)
-        return {
+        record = {
             **self.head,
             "output": _file(self.output),
             "kept": {f"{t:g}": _file(path) for t, path in self.kept.items()},
@@ -375,12 +437,15 @@ class RunRecord:
             "counts": [dataclasses.asdict(c) for c in counts],
             "completed": completed,
             "failed": failed,
-            "gradients": "refused" if why else allowed,
+            "gradients": "refused" if why else "partial" if held else "allowed",
+            "gradient_method": "reverse",
+            "gradients_held": held,
             "gradients_refused_because": why,
             "seconds": self.seconds,
             "cudss": used,
             "versions": _versions(),
         }
+        return shareable(record, self.path.resolve().parent)
 
     def write(self, results=None, error=None, failed_state=None) -> Path:
         """Write the record (`make`) and return its path."""
@@ -392,8 +457,8 @@ class RunRecord:
 
 def add_block(path, name: str, block) -> None:
     """Add `block` (JSON values) under `name` to the record at `path`, for a
-    caller with something of its own to say of the run. A name the record
-    has is refused."""
+    caller with something of its own to say of the run, as given: keeping
+    private paths out of it is the caller's. A name the record has is refused."""
     from .io.atomic import replace_file
 
     record = json.loads(Path(path).read_text(encoding="utf-8"))

@@ -151,7 +151,9 @@ def given_options(args) -> dict:
     """The options of `run` that were given, by name, for the run's record."""
     switches = ("overwrite_log", "axial_force", "febio")
     left_out = lambda name, value: value is None or name in ("command", "input") or (name in switches and not value)
-    return {name: value for name, value in vars(args).items() if not left_out(name, value)}
+    # A file as a path from the root, for the record to shorten (run_record.py, `shareable`).
+    given = {name: value for name, value in vars(args).items() if not left_out(name, value)}
+    return {k: Path(v).absolute() if k in ("output", "vtkhdf", "restart") else v for k, v in given.items()}
 
 
 def command_parser() -> argparse.ArgumentParser:
@@ -595,7 +597,8 @@ def main(argv=None, log=None):
             read["the reference"] = run_file.reference
         for t in run_file.keep:
             written[f"the State kept at time {t:g}"] = KeptStates.path(out, t)
-        written["the record"] = Path(out).with_suffix(".run.json")
+        if "the State of a run that fails" in written:  # no record beside a device either
+            written["the record"] = Path(out).with_suffix(".run.json")
     there = []
     for what, path in written.items() if restart is not None else ():
         if Path(path).is_file():
@@ -683,7 +686,7 @@ def main(argv=None, log=None):
             run_file.keep, out, lambda path, state: write_kept(path, state, system, source=source), then=on_state
         )
 
-    if run_file is not None:
+    if "the record" in written:
         from .run_record import RunRecord
 
         record = RunRecord(run_file, given_options(args), before, system, settings, preset, out, restart)

@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -22,7 +23,7 @@ from febio_warp.exit_codes import FILE_MISSING, NOT_RUN
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
-from febio_warp.run_record import DIRECT, add_block, anchors_held, gradient_refusals, start_effect, step_values
+from febio_warp.run_record import DIRECT, add_block, gradient_refusals, held_fixed, shareable, start_effect, step_values
 from febio_warp.runfile import sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -209,7 +210,7 @@ class Records(Folder):
             ("input", self.feb),
             ("output", self.dir / "plain.xplt"),
         ):
-            self.assertEqual(record[key], {"path": str(path), "sha256": sha256(path)}, key)
+            self.assertEqual(record[key], {"path": path.name, "sha256": sha256(path)}, key)
         self.assertEqual((record["start"], record["kept"], record["failed"]), (None, {}, None))
         self.assertEqual((record["completed"], record["device"]), (True, str(DEVICE)))
         self.assertEqual((record["gradients"], record["gradients_refused_because"]), ("allowed", []))
@@ -263,20 +264,20 @@ class Records(Folder):
         self.assertIn("jump.run.json", ran.text)
         self.assertGreater(record["seconds"], 0.0)
         plot = self.dir / "jump.xplt"
-        self.assertEqual(record["output"], {"path": str(plot), "sha256": sha256(plot)})
+        self.assertEqual(record["output"], {"path": plot.name, "sha256": sha256(plot)})
         self.assertFalse(record["completed"])
         failed, state = record["failed"], self.dir / "jump.failed.npz"
         self.assertAlmostEqual(failed["failed_time"], 1.06)
         self.assertAlmostEqual(failed["converged_time"], 1.05)
         self.assertEqual(failed["error_type"], "SolveError")
         self.assertTrue(failed["error"])
-        self.assertEqual(failed["state"], {"path": str(state), "sha256": sha256(state)})
+        self.assertEqual(failed["state"], {"path": state.name, "sha256": sha256(state)})
         self.assertEqual(record["gradients_refused_because"], ["the run did not complete"])
         self.assertEqual([c["time_steps"] for c in record["counts"]], [5, 5])
         # From its State on the input without the jump: allowed, as from any other (R10).
         _, record = self.run_file("again", f'restart = "{state}"\noutput = "again.xplt"\n')
         self.assertTrue(record["completed"])
-        self.assertEqual((record["start"]["path"], record["start"]["sha256"]), (str(state), sha256(state)))
+        self.assertEqual((record["start"]["path"], record["start"]["sha256"]), (state.name, sha256(state)))
         self.assertEqual(record["start"]["provenance"], read_provenance(state))
         self.assertTrue(record["start"]["provenance"]["failed"])
         self.assertAlmostEqual(record["start"]["time"], 1.05)
@@ -286,18 +287,18 @@ class Records(Folder):
         self.assertEqual((record["gradients"], record["gradients_refused_because"]), ("allowed", []))
 
     def test_what_a_start_does_to_gradients(self):
-        """The three values: a static run that takes nothing from its
+        """A static run that takes nothing from its
         start, after a run whose own gradient is refused; a dynamic run,
         and a static one whose last step has a `relative` condition; and a
         material with history, refused with the term's name."""
         cases = (
             ("static", None, "dump = 1\n[control]\ndtmax = 0.05\nlast_step = 2\n", "allowed", 1.2),
-            ("dynamic", "bk_initial_velocity", "dump = 11\n", "allowed, start held fixed", 0.55),
+            ("dynamic", "bk_initial_velocity", "dump = 11\n", "partial", 0.55),
             (
                 "carried",
                 "sh_relative_hold_ring_static",
                 "dump = 10\n[control]\nlast_step = 1\n",
-                "allowed, start held fixed",
+                "partial",
                 1.0,
             ),
             ("history", "ve_block_relax", "dump = 7\n", "refused", None),
@@ -311,6 +312,7 @@ class Records(Folder):
                 start = self.dir / f"{name}.dump.npz"
                 _, record = self.run_file(f"{name}2", f'restart = "{start.name}"\noutput = "{name}2.xplt"\n', feb)
                 self.assertEqual(record["gradients"], gradients)
+                self.assertEqual(record["gradients_held"], ["start"] if gradients == "partial" else [])
                 self.assertEqual(record["start"]["provenance"], read_provenance(start))
                 self.assertEqual(record["start"]["sha256"], sha256(start))
                 if time is not None:
@@ -379,13 +381,18 @@ class Records(Folder):
             model = read_feb(str(self.feb))
             if dynamic is not None:
                 model.steps[dynamic].control.set("analysis", "DYNAMIC")
-            return mock.Mock(model=model, all_terms=list(terms), fields=mock.Mock(steps=[mock.Mock(prescribed=[])] * 3))
+            return mock.Mock(
+                model=model,
+                all_terms=list(terms),
+                augmentations=[],
+                fields=mock.Mock(steps=[mock.Mock(prescribed=[])] * 3),
+            )
 
-        def term(kind, steps, history=False, chosen=ON_CROSSING):
+        def term(kind, steps, history=False, chosen=ON_CROSSING, augmented=0):
             made = kind.__new__(kind)
             made.name, made.steps, made.history = "Part1", steps, history
             made.has_history = lambda: False
-            made.chosen = chosen
+            made.chosen, made.augmented = chosen, augmented
             return made
 
         for i, held in ((0, False), (1, False), (2, True)):  # step 3 is static, or hands on what step 2 gave it
@@ -395,8 +402,13 @@ class Records(Folder):
         # The anchors of a sticky contact count in the steps the end depends on, with a start and without.
         for steps, held in (((0,), False), ((1,), False), ((2,), True), ((1, 2), True), (None, True)):
             sticky = system([term(AnchoredPoints, steps)])
-            self.assertEqual([anchors_held(sticky), anchors_held(sticky, start())], [held, held], steps)
-        self.assertFalse(anchors_held(system([term(AnchoredPoints, None, chosen=AT_ACTIVATION)])))
+            anchors = ["anchors"] if held else []
+            self.assertEqual(held_fixed(sticky), anchors, steps)
+            self.assertEqual([name for name in held_fixed(sticky, start()) if name != "start"], anchors, steps)
+        self.assertEqual(held_fixed(system([term(AnchoredPoints, None, chosen=AT_ACTIVATION)])), [])
+        augmented = system([term(AnchoredPoints, None, augmented=1)])
+        self.assertEqual(held_fixed(augmented), ["anchors", "multipliers"])
+        self.assertEqual(held_fixed(augmented, start()), ["start", "anchors", "multipliers"])
         self.assertEqual(start_effect(system(dynamic=2), start(time=0.5)), (True, []))
         self.assertEqual(start_effect(system([term(Term, None)]), start()), (False, []))
         self.assertEqual(start_effect(system(), start(rotation_total=1)), (True, []))
@@ -404,35 +416,108 @@ class Records(Folder):
         self.assertEqual(start_effect(system(history), start())[1], ["Part1"])
         self.assertEqual(start_effect(system(history), start(time=0.0))[1], [])
 
-    def test_a_sticky_contact(self):
-        """What the record says of anchors placed as the run went, and that
-        it is so: the gradient of a whole run is that of the end with its
-        anchors as found, and not of the run."""
+    def test_what_is_held_fixed(self):
+        """What the record names as held, and that it is held: the gradient
+        of the whole run is another number, of the other sign for one, and
+        for anchors alone that of the run from a State with them in place.
+        One output (a fixed weighting of the free displacements) against the
+        stiffness of one part."""
         from febio_warp.analysis.steps import build_system, run
         from febio_warp.sensitivity.adjoint import parameter_gradient
 
-        feb = RETRY.with_name("st_block_on_slab.feb")
-        _, record = self.run_file("sticky", "dump = 1\n", feb)
-        self.assertEqual(record["gradients"], "allowed, anchors held fixed")
-        system = build_system(read_feb(str(feb)), device=DEVICE)
-        _, states = run(system, keep_states=True)
-        seed = np.random.default_rng(0).standard_normal(states[-1].u.shape + (3,)) * system.fields.free
-        params = system.parameters()["Slab.material"]
-        stiffness = np.zeros(params.shape)
-        stiffness[..., 0] = params.numpy()[..., 0]
-        adjoint = float((parameter_gradient(system, states[-1], seed, "direct")[0]["Slab.material"] * stiffness).sum())
-        as_given, late = params.numpy().copy(), states[len(states) * 3 // 4]  # every node is attached by then
+        for case, held, part, ratio, from_late in (
+            ("st_block_on_slab", ["anchors"], "Slab", 0.78, 1.0),
+            ("st_block_on_slab", ["anchors"], "Block", 1.47, 1.0),
+            ("sa_block_on_slab", ["anchors", "multipliers"], "Block", -0.64, -0.86),
+        ):
+            with self.subTest(case, part=part):
+                feb = RETRY.with_name(f"{case}.feb")
+                _, record = self.run_file(f"{case}_{part}", feb=feb)
+                self.assertEqual((record["gradients"], record["gradients_held"]), ("partial", held))
+                system = build_system(read_feb(str(feb)), device=DEVICE)
+                _, states = run(system, keep_states=True)
+                seed = np.random.default_rng(0).standard_normal(states[-1].u.shape + (3,)) * system.fields.free
+                key = f"{part}.material"
+                params = system.parameters()[key]
+                stiffness = np.zeros_like(params.numpy())  # (parts, 2): E and nu
+                stiffness[..., 0] = params.numpy()[..., 0]
+                gradient = parameter_gradient(system, states[-1], seed, "direct")[0][key]
+                adjoint = float((gradient * stiffness).sum())
+                as_given, late = params.numpy().copy(), states[len(states) * 3 // 4]  # every node is attached by then
 
-        def difference(**start):
-            ends = []
-            for h in (1e-4, -1e-4):
-                params.assign(as_given + h * stiffness)
-                ends.append(float((seed * run(system, keep_states=True, **start)[1][-1].u.numpy()).sum()))
-            params.assign(as_given)
-            return (ends[0] - ends[1]) / 2e-4
+                def difference(**start):
+                    ends = []
+                    for h in (1e-3, -1e-3):
+                        params.assign(as_given + h * stiffness)
+                        ends.append(float((seed * run(system, keep_states=True, **start)[1][-1].u.numpy()).sum()))
+                    params.assign(as_given)
+                    return (ends[0] - ends[1]) / 2e-3
 
-        self.assertAlmostEqual(difference(start=late) / adjoint, 1.0, delta=1e-3)
-        self.assertGreater(abs(difference() / adjoint - 1.0), 0.05)
+                self.assertAlmostEqual(adjoint / difference(), ratio, delta=0.03)
+                self.assertAlmostEqual(
+                    adjoint / difference(start=late), from_late, delta=0.03 if from_late < 0 else 1e-3
+                )
+        _, record = self.run_file("prestrain", feb=RETRY.with_name("ps_gpa_block.feb"))
+        self.assertEqual((record["gradients"], record["gradients_held"]), ("partial", ["prestrain corrections"]))
+
+    def test_no_private_path(self):
+        """No absolute path and not the home folder, whatever the options,
+        the folders and the error: a record is shared with results."""
+        home = str(pathlib.Path.home())
+        text = f"[Errno 28] No space left: '{home}/some one/a.npz', in {self.dir}/x y/b.npz (/scratch/jo/c.feb:12) N/mm"
+        said = shareable({"error": text, home: [pathlib.Path(home) / "d.feb"]}, self.dir)
+        self.assertEqual(said["error"], "[Errno 28] No space left: 'a.npz', in x y/b.npz (c.feb:12) N/mm")
+        self.assertEqual(list(said.values())[1], ["d.feb"])
+        self.assertEqual(shareable("see https://febio.org/a", self.dir), "see https://febio.org/a")
+        self.assertNotIn(home, list(said)[1])
+        (self.dir / "sub").mkdir()
+
+        def private(value):
+            if isinstance(value, dict):
+                return private(list(value)) + private(list(value.values()))
+            if isinstance(value, list):
+                return [found for v in value for found in private(v)]
+            text = value if isinstance(value, str) else ""
+            bad = (
+                home in text
+                or str(self.dir) in text
+                or text.startswith("/")
+                or any(b in text for b in (" /", "'/", '"/'))
+            )
+            return [text] if bad else []
+
+        out, vtk = self.dir / "sub" / "a.xplt", "../a user/elsewhere.vtkhdf"
+        path = self.write("private", f'reference = "{RETRY}"\ndump = 1\nkeep = [1.0]\n[control]\nlast_step = 1\n')
+        with (
+            mock.patch("febio_warp.io.write_vtkhdf"),
+            mock.patch("febio_warp.runfile.compare_plot_files", return_value=[]),
+        ):
+            ran = command(["run", path, "-o", out, "--vtkhdf", vtk])
+        self.assertEqual(ran.code, 0, ran.text)
+        record = json.loads(out.with_suffix(".run.json").read_text())
+        self.assertEqual(private(record), [])
+        self.assertEqual(record["settings"]["written"]["options"], {"output": "a.xplt", "vtkhdf": "elsewhere.vtkhdf"})
+        self.assertEqual((record["run_file"]["path"], record["output"]["path"]), ("private.toml", "a.xplt"))
+        self.assertEqual(record["settings"]["written"]["run_file"]["reference"], RETRY.name)
+
+        failure = OSError(28, "No space left on device", f"{home}/some one/x.npz")
+        with mock.patch("febio_warp.io.state_file.write_state", side_effect=failure):
+            command(["run", self.write("private_failed", "dump = 1\n")], fails=OSError)
+        record = self.record("private_failed")
+        self.assertEqual(private(record), [])
+        self.assertEqual(record["failed"]["error"], "[Errno 28] No space left on device: 'x.npz'")
+
+    def test_no_record_beside_a_device(self):
+        path = self.write("nowhere", "[control]\nlast_step = 1\n", self.no_log())
+        ran = command(["run", path, "-o", "/dev/null"])
+        self.assertEqual(ran.code, 0, ran.text)
+        self.assertNotIn("record", ran.text)
+
+    def no_log(self):
+        """The input without log data."""
+        feb = self.dir / "no_log.feb"
+        feb.write_text(re.sub(r"\t\t<logfile>.*?</logfile>\n", "", three_steps(), flags=re.S))
+        return feb
 
     def test_the_record_and_the_gradient_functions_refuse_the_same(self):
         """`run_refusals`, which the record asks, against `run_gradient` and
@@ -515,7 +600,7 @@ class Records(Folder):
                 self.assertEqual(ran.code, code, ran.text)
                 record = self.record(name)
                 expected = {
-                    t: {"path": str(path), "sha256": sha256(path)}
+                    t: {"path": path.name, "sha256": sha256(path)}
                     for t, path in (
                         ("1", self.dir / f"{name}_state_t1.npz"),
                         ("1.1", self.dir / f"{name}_state_t1.1.npz"),
@@ -704,6 +789,17 @@ class Sweep(Folder):
         self.assertIn("step 1: dtol 0.001 is above the input's 1e-08", self.refused("tol", options=["--tol", "1e-3"]))
         self.assertIn("FP32 factors", self.refused("fp32", 'linear_preset = "fp32-refine1"\n'))
         self.assertIn('"cg" is not one of the direct solvers', self.refused("cg", 'linear_solver = "cg"\n'))
+
+    def test_what_is_held_is_said(self):
+        """As the record's "partial" (`held_fixed`)."""
+        from febio_warp.sensitivity import sweep
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.grad("whole")["held fixed"], [])
+            self.assertNotIn("partial", out.getvalue())
+            with mock.patch.object(sweep, "held_fixed", return_value=["anchors", "multipliers"]):
+                self.assertEqual(self.grad("held")["held fixed"], ["anchors", "multipliers"])
+        self.assertIn("a partial gradient: held fixed as the run found them: anchors, multipliers", out.getvalue())
 
     def test_a_restart_of_the_run_file_is_not_used(self):
         """The sweep runs from time zero: said, and no reason to refuse."""
