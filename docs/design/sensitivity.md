@@ -294,8 +294,8 @@ evaluation (section 12): chords meeting at a fixed papillary tip share, those at
 do not. A rest length or anchor differenced across the corner of a chord law warns
 (`warn_at_corner`); a spring's `slack_length` does not.
 
-**Refused:** besides what section 3 says of it, alpha_f below 1, a static step after a dynamic one, dependent
-entries, States across a restart; `parameter_sensitivity` at a dynamic state or with history.
+**Refused:** besides what section 3 says, alpha_f below 1, a static step after a dynamic one
+(`run_sensitivity`), dependent entries, States across a restart; `parameter_sensitivity` at a dynamic state or with history.
 
 **Cost.** Per state the reverse sweep costs a factorization, one substitution and one tape pass for
 one output against all parameters; the forward sweep a factorization, k substitutions and 2k

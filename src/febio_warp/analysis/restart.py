@@ -30,6 +30,7 @@ Path dependence
 from __future__ import annotations
 
 import dataclasses
+import warnings
 
 import numpy as np
 import warp as wp
@@ -127,6 +128,21 @@ def rest_measures(system: System, state: State) -> dict:
     }
 
 
+def _damping_load(system: System, state: State, internal_force: float) -> float:
+    """The norm of the load of `mass damping` that a static step after a
+    dynamic one holds (System._static_damping_residual), on the free
+    components, over that of the internal forces; 0 without one. The system
+    is at `state` (`rest_measures`)."""
+    if system.time_integration is not None or state.v_material is None or not system.damping_loads:
+        return 0.0
+    load = wp.zeros(system.n, dtype=vec3d, device=system.device)
+    system._static_damping_residual(state, load)
+    if system.reduction is not None:
+        system.reduction.carry_residual(load)
+    system.mask(load)
+    return _norm(load) / internal_force if internal_force > 0.0 else _norm(load)
+
+
 def _restore_terms(system: System, state: State, holders=None) -> None:
     if state.restart is not None:
         keys = system.restart_keys()
@@ -205,7 +221,11 @@ def equilibrate(
             a static step after a dynamic one keeps its velocities, and
             `mass damping` acts on them as it did in that step: the result is
             that of the static step run again with the system as it now is,
-            from the end of the dynamic step before the change.
+            from the end of the dynamic step before the change. A
+            parameter that acts in the dynamic step too would change that
+            velocity, which is left out: a RuntimeWarning says so where the
+            load counts (`damping_load` below, not below `rest_tol`),
+            whatever was changed, if anything.
             "dynamic": for a state of a dynamic step. The step goes on from
             `state` in time steps of the size that led to it, with the loads
             following their load curves (which hold their last value past
@@ -225,6 +245,7 @@ def equilibrate(
             for a long time, and on the open mitral closure a level of 1e-3
             of the internal forces was met after one time step, 98% of the
             way from the new equilibrium (findings/2026-11-30_equilibrate-stop-rule.md).
+            And the `damping_load` below which there is no warning.
         max_time_steps: The most time steps "dynamic" takes.
         balanced: A state whose `imbalance` is below this is returned as it
             is, with no iteration: Newton's relative tests have nothing to
@@ -235,8 +256,11 @@ def equilibrate(
         (state, info). The State has the restart record of `state`, so
         `run(system, start=...)` can continue from it; with "dynamic" its
         time is the time reached. `info` has the method taken, `iterations`
-        (Newton iterations in all), `time_steps`, and the rest measures
-        `before` and `after`.
+        (Newton iterations in all), `time_steps`, the rest measures
+        `before` and `after`, and `damping_load`: the norm of the load that
+        `mass damping` makes of the velocity a dynamic step left, over the
+        norm of the internal forces, at the state returned; 0 for one that
+        holds none.
 
     Raises:
         SolveError: If Newton fails, or "dynamic" is not at rest after
@@ -272,7 +296,14 @@ def equilibrate(
     before = rest_measures(system, state)
     if method == "auto":
         method = "dynamic" if dynamic_state and before["motion"] > rest_tol else "static"
-    info = {"method": method, "iterations": 0, "time_steps": 0, "before": before, "after": before}
+    info = {
+        "method": method,
+        "iterations": 0,
+        "time_steps": 0,
+        "before": before,
+        "after": before,
+        "damping_load": 0.0,
+    }
     control = system.model.steps[state.step].control
     settings = NewtonSettings.from_record(control.child("solver"))
     settings.line_search = getattr(system, "line_search", "febio")
@@ -312,6 +343,19 @@ def equilibrate(
             new.v, new.a, new.a_mass = zeros(), zeros(), zeros()
         rigid_data.place(system, new, at_rest=dynamic_state)
         info["after"] = rest_measures(system, new)
+        # At the end of the solve: at the given `u` a large change of a
+        # stiffness has internal forces of another size.
+        load = info["damping_load"] = _damping_load(system, new, info["after"]["internal_force"])
+        if load > 0.0 and load >= rest_tol:
+            warnings.warn(
+                "equilibrate: if a changed parameter also acts in the dynamic step before, this is a partial answer. The "
+                "state is of a static step after a dynamic one, and mass damping acts in it as a load, from the velocity "
+                f"the dynamic step left ({load:.2g} of the internal forces). The load is kept as it was, but a run with "
+                "the changed parameter would end its dynamic step with another velocity, and so with another load. For "
+                "that result, run again from the start of the dynamic step, or from the start",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         return _with_record(system, new, state), info
 
     dt = state.dt if state.dt > 0.0 else float(control.get("step_size", 0.1))
