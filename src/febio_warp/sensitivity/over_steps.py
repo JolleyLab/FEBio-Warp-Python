@@ -692,15 +692,20 @@ def run_gradient(
     system.set_step(first.step)
     free = system.fields.free
     if from_rest and first.a is not None and a_bar.any():
-        system.update(first)
+        # With the history of the state at time zero: the sweep left that of
+        # the State after it in the terms, and a node held to an anchor it
+        # took later would pull here.
+        update_holding(system, first)
         system.tangent(first)
+        loads = [term for term in system.terms if not term.internal]
         tape = wp.Tape()
         with tape:
             F = wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
-            for term in system.terms:
-                if not term.internal:
-                    term.update(first)
-                    term.residual(first, None, F)
+            for term in loads:
+                term.update(first)
+            hold_history(system, first)
+            for term in loads:
+                term.residual(first, None, F)
             # M a_0 = F: where the mass follows a parameter (a truss area),
             # a_0 depends on it through the mass too.
             system.refresh_mass()

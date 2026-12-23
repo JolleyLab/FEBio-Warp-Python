@@ -313,6 +313,30 @@ class FromTimeZero(Sweeps):
         self.assertEqual(abs(states[0].a.numpy()).max(), 0.0)
         self.check(system, states, [("pull.pressure", (0,))])
 
+    def test_a_sticky_interface_that_attaches_in_the_first_time_step(self):
+        """Nothing is attached at time zero, so the initial accelerations do
+        not depend on the penalty: with the anchors of the State after it
+        the gradient was -0.079, in place of 0.0068. The States hold the
+        anchors, so the reference is the sweep with the state at time zero
+        held, which has no such term."""
+        text = (CASES / "inputs" / "st_grasp_quad4.feb").read_text(encoding="latin-1")
+        text, count = re.subn(r"<penalty lc=\"\d+\">", "<penalty>", text)
+        self.assertEqual(count, 1)
+        model = read_feb_string(text)
+        control = model.steps[0].control
+        for key, value in (("analysis", "DYNAMIC"), ("time_steps", 2), ("step_size", 1.0)):
+            control.set(key, value)
+        control.child("solver").set("dtol", 1e-10)
+        system = build_system(model, device=DEVICE)
+        states = states_of(system)
+        facets = [state.restart.terms["grasp"]["facet"] for state in states]
+        self.assertTrue((facets[0] < 0).all() and (facets[1] >= 0).any())
+        seed = {-1: np.random.default_rng(0).standard_normal((system.n, 3))}
+        found = run_gradient(system, states, seed, "direct")
+        for key, value in run_gradient(system, states, seed, "direct", start_fixed=True).items():
+            self.assertGreater(abs(value).max(), 0.0)
+            np.testing.assert_allclose(found[key], value, rtol=1e-9, atol=1e-12 * abs(value).max(), err_msg=key)
+
     def test_a_dynamic_step_after_a_static_one(self):
         """FEBio solves for no initial accelerations there
         (FESolidSolver2::Init): the dynamic step starts at rest."""
