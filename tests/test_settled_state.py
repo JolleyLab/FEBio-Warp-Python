@@ -450,7 +450,7 @@ class MitralClosure(unittest.TestCase):
     this package (smooth contact). FEBio is not run on it. The gradient is of
     the mean displacement of the leaflet nodes of chord set A1."""
 
-    @all_tier("the project 134 closure: two searches, four runs, a sweep over 400 time steps; 21 min on a shared GPU")
+    @all_tier("the project 134 closure: two searches, four runs, a sweep over 400 time steps; 20 min on a shared GPU")
     def test_both_settled_states_and_their_gradients(self):
         options = {"linear_solver": "cudss", "factor_dtype": "float64"}
         body = re.search(r'<DiscreteSet name="A1">(.*?)</DiscreteSet>', CLOSURE.read_text(), re.S).group(1)
@@ -495,8 +495,8 @@ class MitralClosure(unittest.TestCase):
                 self.assertLess(abs(apart - check.distance), 0.05 * check.distance)
                 gradients[kind] = run_gradient(system, states, {-1: dJ}, "cudss")
         # The two gradients agree as far as the States do and the tolerances
-        # of the input (dtol 1e-3, etol 1e-2) let the sweep: each entry to 1.1 %
-        # of its own size (c1 0.13 %).
+        # of the input (dtol 1e-3, etol 1e-2) let the sweep: each entry to 1.5 %
+        # of its own size (c1 0.16 %).
         for key, tolerance in (("Part3.material", 0.02), ("A1.rest_length", 0.02)):
             a, b = gradients["static"][key].ravel(), gradients["dynamic"][key].ravel()
             print("  ", key, a, b, flush=True)

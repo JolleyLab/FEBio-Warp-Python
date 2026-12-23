@@ -88,7 +88,7 @@ That is a proposal. **The input to be written is then run from its start** and w
 end meets the same conditions, so what `write` reports is what the file gives. If not, the search
 goes on, twice as far each time. If none is found, `NotSettled` (SR4). `Written` has the check of that
 run, and for (c) the largest move of the static step (`jump`). The cost is that of a second run: for
-(b) twice the time steps of the written input, on the closure 720 in place of 360.
+(b) twice the time steps of the written input, on the closure 710 in place of 355.
 
 **Limits.** What is checked is lengths, and for (c) the stiffness at one State; neither proves that
 the motion ends there. Not seen:
@@ -164,9 +164,10 @@ damping after it.
    each refusal.
 5. The project 134 closure, `all` tier: the search, both written inputs, the gradients.
 
-On the closure (b) ends at 0.036 s and (c) after a dynamic step to 0.024 s, for an original end time
-of 0.02 s. The States are 0.0014 mm apart, as the check at (b) says; the gradients of the two agree
-to 1 % (leaflet constants, `A1` rest lengths), and (c)'s with differences of whole runs to 1e-4.
+On the closure (b) ends at 0.0355 s and (c) after a dynamic step to 0.0245 s, for an original end
+time of 0.02 s. The States are 0.0017 mm apart, as the check at (b) says; the gradients of the two
+agree to about 1.5 % (leaflet constants, `A1` rest lengths), and (c)'s for `c1` with differences of whole
+runs to better than 1e-3.
 
 The gradient of the soft contact area at the settled state holds for small changes only: it equals
 differences of static solves at a relative step of 1e-4, and at 1 % the contact set changes and the
