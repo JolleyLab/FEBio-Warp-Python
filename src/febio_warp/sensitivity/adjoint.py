@@ -503,8 +503,10 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
     node alone, a part that only inertia holds). Mass and mass damping have
     no gradient at an equilibrium, and get none.
 
-    The anchors of a tied or sticky interface are held at those of `state`,
-    which must have its restart record (`hold_history`).
+    The anchors and multipliers of a tied or sticky interface are held at
+    those of `state`, which must have its restart record (`hold_history`).
+    With augmentation the gradient is therefore not that of an equilibrium
+    augmented again.
 
     Returns (gradients, lambda), as `parameter_gradient`.
     """
