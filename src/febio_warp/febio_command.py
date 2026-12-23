@@ -250,11 +250,11 @@ class FebioLog:
         # A file the input includes is not read, and such an input is refused.
         read = {"the input": self.input_path}
         if self.restart:
-            from .__main__ import earlier_plot_file
+            from .run_files import plot_file_before
 
             read["the State of --restart"] = self.restart
-            earlier = earlier_plot_file(self.restart)
-            if earlier is not None:
+            earlier = plot_file_before(self.restart)
+            if earlier is not None and earlier.is_file():
                 read["the plot file of the run before"] = earlier
         check_files(written, read)
         return self.plot_path
