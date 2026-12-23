@@ -453,7 +453,8 @@ def _rotation_totals(
     time step with the total before it, as rotations, when the time step
     has converged (FESolidSolver2::Quasin, UpdateIncrements(m_Ut, m_Ui)).
     The value of the converged state itself, which FEBio plots, is the sum
-    of the two; the two differ once a node has turned by more than 2 pi
+    of the two; the two differ after a time step that turns the node about
+    another axis than the total before it, or past 2 pi
     (`compose_rotation_vectors`)."""
     i = wp.tid()
     total[i] = u[i]
@@ -1085,7 +1086,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         # The entries the time step starts from: those of the last state,
         # but for beam rotations, which FEBio carries as a composed total
         # (`_rotation_totals`).
-        u = wp.clone(state0.u if state0.rotation_total is None else state0.rotation_total)
+        again = state0.rotation_total is None or time == state0.time  # `equilibrate`: no time step
+        u = wp.clone(state0.u if again else state0.rotation_total)
         # dt: FEBio's stiffness of a body force divides by the time increment
         # in a static step too (System.tangent).
         state = State(time, u, dt=time - state0.time)

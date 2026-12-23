@@ -132,9 +132,10 @@ class State:
     # the state at time zero and for a model without history.
     history: dict = field(default_factory=dict)
     # A model with beams only: the entries the next time step starts from,
-    # which differ from `u` at the rotation of a beam node once it has
-    # turned by more than 2 pi (solvers/nonlinear/newton.py,
-    # `_rotation_totals`). None otherwise, and then `u` is what it starts from.
+    # which differ from `u` at the rotation of a beam node after a time step
+    # that turns it about another axis, or past 2 pi
+    # (solvers/nonlinear/newton.py, `_rotation_totals`). None otherwise, and
+    # then `u` is what it starts from.
     rotation_total: wp.array | None = None
     # A dynamic step of a model with beams: the rotation each rotation entry
     # has turned by since the start of the time step, as a rotation vector
