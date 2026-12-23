@@ -111,8 +111,8 @@ from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
 from .adjoint import (
+    _adjoint_solve,
     add_prescribed_parameter_gradients,
-    adjoint_solve,
     hold_corrections,
     hold_history,
     leaves_corrections,
@@ -406,7 +406,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
                     passed += to_u
                 g = passed * free
                 if g.any():
-                    lam = adjoint_solve(system, state, g, linear_solver, through_history=True)
+                    lam = _adjoint_solve(system, state, g, linear_solver, through_history=True)
                     tape.backward(grads={R: lam})
                     to_u, more = collect(tape, trial, held)
                     passed += to_u
@@ -479,7 +479,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         from_q, to_q, from_q_before = first_pass(tape, trial, held, q_bar, prev)
         if from_q is not None:
             g = g + from_q * free
-        lam = adjoint_solve(system, state, g, linear_solver, through_history=True)
+        lam = _adjoint_solve(system, state, g, linear_solver, through_history=True)
         tape.backward(grads={R: lam, trial.v: grad_array(v_bar), trial.a: grad_array(a_bar)})
         prev_u, prev_v, prev_a = prev.u.grad.numpy().copy(), prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
         if from_q_before is not None:

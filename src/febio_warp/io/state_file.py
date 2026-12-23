@@ -353,9 +353,10 @@ def _check_terms(path, system: System, step: int, terms: dict, kinds: dict | Non
         steps = term.steps
         needed = steps is None or (min(steps) <= step <= max(steps))
         if needed:
+            why = getattr(term, "restart_lacking", None)  # what a term adds for its reader
             raise ValueError(
                 f"{path}: {keys[id(term)]!r} keeps history and acts at the state's step ({step}) or before and after "
-                "it, but the state has none of it"
+                "it, but the state has none of it" + (f" ({why})" if why else "")
             )
 
 

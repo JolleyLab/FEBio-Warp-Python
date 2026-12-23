@@ -264,6 +264,13 @@ class PrestrainConstraint:
     #: The analysis steps it acts in, as `Term.steps`: all of them.
     steps = None
 
+    #: What a reader is told of a State file without the corrections
+    #: (io/state_file.py).
+    restart_lacking = (
+        "it was written before the corrections of a prestrain constraint were kept, and does not say at which "
+        "prestrain the state was solved, also where the update was off: make the state again with this version"
+    )
+
     def __init__(self, record, domains, device):
         self.name = record.attrs.get("name", record.type)
         self.type = record.type
@@ -316,20 +323,18 @@ class PrestrainConstraint:
 
     # The restart record, as a term's (assembly/system.py, `Term`).
 
-    def restart_data(self) -> dict | None:
-        """The corrections of the last converged state, one array per part;
-        None for a constraint that is switched off and has corrected nothing."""
-        data = {f"correction{k}": part["kept"][0].numpy().copy() for k, part in enumerate(self.parts)}
-        if not self.active and all(np.array_equal(Fc, np.broadcast_to(np.eye(3), Fc.shape)) for Fc in data.values()):
-            return None
-        return data
+    def restart_data(self) -> dict:
+        """The corrections of the last converged state, one array per part.
+        Given with the update off and the identity too: a State without them
+        would be read as "leave what is in place", which is another prestrain
+        once a later run of the system has corrected it."""
+        return {f"correction{k}": part["kept"][0].numpy().copy() for k, part in enumerate(self.parts)}
 
     def has_history(self) -> bool:
-        return self.restart_data() is not None
+        return True
 
-    def history_shapes(self) -> dict | None:
-        data = self.restart_data()
-        return None if data is None else {key: tuple(np.shape(v)) for key, v in data.items()}
+    def history_shapes(self) -> dict:
+        return {key: tuple(np.shape(v)) for key, v in self.restart_data().items()}
 
     def set_restart_data(self, data: dict | None, state=None) -> None:
         """Put back the corrections `restart_data` gave, in Fc and in the

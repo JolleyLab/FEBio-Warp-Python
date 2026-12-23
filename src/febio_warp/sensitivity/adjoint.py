@@ -183,6 +183,7 @@ def update_holding(system: System, state: State, record: State | None = None) ->
     hold_history(system, source)
 
 
+@leaves_corrections
 def adjoint_solve(
     system: System,
     state: State,
@@ -204,6 +205,19 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
+    return _adjoint_solve(system, state, dJ_du, linear_solver, exact, through_history)
+
+
+def _adjoint_solve(
+    system: System,
+    state: State,
+    dJ_du,
+    linear_solver: str = "auto",
+    exact: bool = True,
+    through_history: bool = False,
+) -> wp.array:
+    """`adjoint_solve` for a sweep, which goes on at the corrections of
+    `state`: its reverse pass of the residual reads them after this solve."""
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("the adjoint solve")
     if system.fields.relative_in_a_step() and not through_history:
@@ -364,7 +378,7 @@ def parameter_gradient(
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
-    lam = adjoint_solve(system, state, dJ_du, linear_solver, exact)
+    lam = _adjoint_solve(system, state, dJ_du, linear_solver, exact)
     accumulate_parameter_gradients(system, state, lam, dJ_du)
     gradients = {key: array.grad.numpy().copy() for key, array in params.items()}
     for array in params.values():
@@ -447,7 +461,7 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
     def reverse(system):
         hold_corrections(system, final)  # `out` has no record
         dJ_du = out.u.grad.numpy().copy()
-        lam = adjoint_solve(system, out, dJ_du, linear_solver)
+        lam = _adjoint_solve(system, out, dJ_du, linear_solver)
         accumulate_parameter_gradients(system, out, lam, dJ_du)
 
     tape.record_func(lambda: reverse(system), arrays=[out.u, *system.parameters().values()])

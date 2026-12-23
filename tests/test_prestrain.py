@@ -68,7 +68,7 @@ from febio_warp.materials.conformance import check_model, sample_states
 from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
 from febio_warp.materials.prestrain import prestrain_elastic
 from febio_warp.model import Record
-from febio_warp.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
+from febio_warp.sensitivity.adjoint import adjoint_solve, equilibrium_gradient, parameter_gradient
 from febio_warp.sensitivity.check import check_parameter_gradients
 from febio_warp.sensitivity.forward import output_jacobian, parameter_sensitivity, run_sensitivity
 from febio_warp.sensitivity.over_steps import run_gradient
@@ -685,8 +685,16 @@ class ConstraintAcrossARestart(unittest.TestCase):
         state = self.states[2]
         older = dataclasses.replace(state.restart, terms={})
         path = write_state(self.where / "older.npz", dataclasses.replace(state, restart=older), self.full)
-        with self.assertRaisesRegex(ValueError, f"'{self.key}' keeps history .* but the state has none of it"):
-            read_state(path, self.full)
+        # Refused with the update off too: the file may be of a rerun at a
+        # prestrain that an earlier run found.
+        off = self.system()
+        off.augmentations[0].active = False
+        for system in (self.full, off):
+            with self.subTest(update=system.augmentations[0].active):
+                with self.assertRaisesRegex(
+                    ValueError, f"'{self.key}' keeps history .* has none of it .*also where the update was off"
+                ):
+                    read_state(path, system)
 
     def test_a_second_run_starts_from_the_prestrain_of_the_input(self):
         system = self.system(time_steps=1)
@@ -793,6 +801,29 @@ class GradientsThroughAConstraint(unittest.TestCase):
         self.close(run_gradient(system, states, {-1: seed})[self.KEY][self.INDEX], expected)
         self.close(run_sensitivity(system, states, direction)[-1][0][self.OUT], expected)
 
+    def test_a_state_of_a_run_with_the_update_off(self):
+        """A run with the update off, at the identity, and then one with it
+        on, on one system: the State of the first keeps the prestrain it was
+        solved with, for a gradient at it and for a run from it."""
+        system = self.system(2)
+        (constraint,) = system.augmentations
+        constraint.active = False
+        _, states = run(system, keep_states=True)
+        seed = np.zeros((system.n, 3))
+        seed[self.OUT] = 1.0
+        direction = np.zeros(system.parameters()[self.KEY].numpy().shape)
+        direction[self.INDEX] = 1.0
+        reverse = lambda: parameter_gradient(system, states[-1], seed)[0][self.KEY][self.INDEX]
+        expected = reverse()
+        constraint.active = True
+        run(system)
+        self.close(reverse(), expected)
+        self.close(parameter_sensitivity(system, states[-1], [{self.KEY: direction}])[0][self.OUT], expected)
+        constraint.active = False
+        _, again = run(system, start=states[1], keep_states=True)
+        u = states[-1].u.numpy()
+        np.testing.assert_allclose(again[-1].u.numpy(), u, rtol=0, atol=1e-6 * abs(u).max())
+
     def test_a_gradient_leaves_the_corrections_of_the_run(self):
         """After a gradient at an earlier State, and after a sweep that
         failed on its way, the constraint is as the run left it, and a rerun
@@ -808,6 +839,7 @@ class GradientsThroughAConstraint(unittest.TestCase):
 
         calls = {
             "reverse": lambda: parameter_gradient(system, states[1], seed),
+            "adjoint only": lambda: adjoint_solve(system, states[1], seed),
             "at rest": lambda: equilibrium_gradient(system, states[1], seed),
             "forward": lambda: parameter_sensitivity(system, states[1], direction),
             "stopped": lambda: self.assertRaises(
