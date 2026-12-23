@@ -550,7 +550,6 @@ def main(argv=None, log=None):
             # Its name was the caller's, so whose file it is cannot be told.
             say(f"--restart: {args.vtkhdf} is there, maybe of the run before: move it, or give --vtkhdf another name")
             return 2
-    there = [str(path) for path in written.values() if Path(path).is_file()] if restart is not None else []
     if Path(out).is_file() or not Path(out).exists():  # no name beside a device (/dev/null)
         written["the State of a run that fails"] = Path(out).with_suffix(".failed.npz")
     if run_file is not None:
@@ -559,6 +558,10 @@ def main(argv=None, log=None):
             read["the reference"] = run_file.reference
         for t in run_file.keep:
             written[f"the State kept at time {t:g}"] = KeptStates.path(out, t)
+    there = []
+    for what, path in written.items() if restart is not None else ():
+        if Path(path).is_file():
+            there.append(f"{path} (if the run fails)" if what == "the State of a run that fails" else str(path))
     try:
         # `run` makes the folders of its output; the FEBio-style command, as
         # FEBio, makes none and has checked its names by now (`name_files`).

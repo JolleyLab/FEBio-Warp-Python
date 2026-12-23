@@ -98,7 +98,8 @@ reads (`check_files` of `febio_command.py`, for both commands). A restart keeps 
 that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
 plot file, log or axial force file would be one of them, or its VTKHDF file is there already, and a
 data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
-is there and written over by a restart is named. `tests/test_runfile_start.py`.
+is there and written over by a restart is named. The `febio-warp` command adds to the data files
+and to a log that is given, as FEBio's restart does (`DataRecord::Serialize` opens them to append). `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
 reasons; none means allowed:
@@ -117,17 +118,17 @@ reasons; none means allowed:
 `run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
 before its forward run, 2 after it and before the reverse sweep (R11).
 
-**A start is not a reason.** The guard reads the present run only. Every State a file holds is
-converged, the one of `.failed.npz` too (the last before the failure), and a gradient needs no
-more of a start: `parameter_gradient` at the last State of a static run without history does not
-read it, and the reverse sweep holds its first State fixed and refuses history that spans a
-restart (`_check_history_passes`). So a run with a start records `gradients` as allowed "with the
-start held fixed", beside the start's path, sha256, time and the `provenance` its file carries;
-how the start was reached is in the record of the run that wrote it, and no State file carries
-more. `provenance.failed` says one thing, that the State is not the end of its run; only
-`.failed.npz` has it, since a `dump` or `keep` file is written while the run goes on. The sweep
-runs from time zero: for a run file with `restart` it says that the start is not used, and no
-more.
+**A start is not a reason (R10).** A gradient is allowed after a restart, also from the last
+converged State of a run that failed: the guard reads the present run only, and every State a file
+holds is converged. A dynamic run's end depends on its start, so there the gradient holds the start
+fixed, and the caller has to say so ("start held fixed"); `parameter_gradient` at the last State of
+a static run without history does not read the start. Material history that spans a restart stays
+refused (`_check_history_passes`). The record says which of these holds, beside the start's path,
+sha256, time and the `provenance` its file carries; how the start was reached is in the record of
+the run that wrote it, and no State file carries more. `provenance.failed` says one thing, that the
+State is not the end of its run; only `.failed.npz` has it, since a `dump` or `keep` file is written
+while the run goes on. The sweep runs from time zero: for a run file with `restart` it says that the
+start is not used, and no more.
 
 **Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
 the run file, input, start, output, kept and failed States with their sha256; the device; the
@@ -354,7 +355,7 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
 | R9 | N of `[step.N]` | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Settled: (a) | MJ |
-| R10 | A State marked failed as `restart` | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a), but for its gradient refusal, which section 2 ("A start is not a reason") proposes to drop | MJ |
+| R10 | A State marked failed as `restart` | (a) Allowed as now, said in the record. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a). Gradients are allowed after any restart; of a dynamic run only with the start explicitly held fixed; across material history refused (section 2) | MJ |
 | R11 | The guard in the sweep | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Settled: (a): one rule, and the linear presets already say "no gradients" | MJ |
 | R12 | When the record is written | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Settled: (a): the plot file and log data do not change | MJ |
 | R13 | A named stepper | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Settled: (a): one way to say it | MJ |

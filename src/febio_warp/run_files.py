@@ -20,10 +20,13 @@ STATE_NAME = re.compile(r"(\.dump|\.failed|_state_t[-+.0-9e]+)$")
 def plot_file_before(state_file) -> Path | None:
     """The plot file of the run that wrote a state file, there or not, by the
     names `run` gives them (`<stem>.dump.npz`, `<stem>.failed.npz`,
-    `<stem>_state_t<time>.npz`); None for another name."""
-    path = Path(state_file)
-    stem, found = STATE_NAME.subn("", path.name.removesuffix(".npz"))
-    return path.with_name(stem + ".xplt") if found else None
+    `<stem>_state_t<time>.npz`), of the file a link leads to first; None for
+    another name."""
+    for path in (Path(state_file).resolve(), Path(state_file)):
+        stem, found = STATE_NAME.subn("", path.name.removesuffix(".npz"))
+        if found:
+            return path.with_name(stem + ".xplt")
+    return None
 
 
 def own_name(path, plot) -> Path:
@@ -44,6 +47,7 @@ def files_of(model, plot) -> dict:
     its name, and nothing kept it."""
     plot = Path(plot)
     data = [path for number, path in log_file_targets(model, plot.with_suffix(".log")).items() if number != "log"]
+    states = [path for path in plot.parent.glob("*_state_t*.npz") if plot_file_before(path) == plot.resolve()]
     files = {
         "the plot file": plot,
         "the log": plot.with_suffix(".log"),
@@ -51,6 +55,7 @@ def files_of(model, plot) -> dict:
         "the dump": plot.with_suffix(".dump.npz"),
         "the last State": plot.with_suffix(".failed.npz"),
         **{f"the data file {path.name}": path for path in [*data, *(own_name(path, plot) for path in data)]},
+        **{f"the State {path.name}": path for path in states},
         **axial_force_files(model, plot),
     }
     return {f"{what} of the run before": path for what, path in files.items() if path.is_file()}

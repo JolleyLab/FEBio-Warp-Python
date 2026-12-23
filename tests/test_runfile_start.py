@@ -6,6 +6,7 @@
 import contextlib
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -242,6 +243,42 @@ class Kept(Folder):
         self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
         self.assertIn("three.vtkhdf is there, maybe of the run before", ran.text)
         self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_a_state_that_is_there(self):
+        """A restart names the States it writes over, `.failed.npz` too, and
+        is refused for one of the run that wrote its start, whatever the
+        ending of the plot file is."""
+        folder = self.dir / "states"
+        folder.mkdir()
+        feb = folder / "three.feb"
+        feb.write_text(re.sub(r"\t\t<logfile>.*?</logfile>\n", "", three_steps(), flags=re.S))
+        run = lambda name, text: command(["run", self.write(f"states/{name}", text, feb)])
+        self.assertEqual(run("p", 'output = "p.plt"\nkeep = [1.0, 1.2]\n').code, COMPLETED)
+        again = 'restart = "p_state_t1.npz"\nkeep = [1.2]\n'
+        before = {p: p.read_bytes() for p in folder.glob("p*") if p.suffix in (".plt", ".npz")}
+        self.assertEqual(len(before), 3)
+        ran = run("over", again + 'output = "p.plt"\n')
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("would be written over the State p_state_t1.2.npz of the run before", ran.text)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+        self.assertNotIn("there already", run("q", again + 'output = "q.xplt"\n').text)
+        (folder / "q.failed.npz").write_text("")
+        ran = run("q", again + 'output = "q.xplt"\n')
+        self.assertEqual(ran.code, COMPLETED)
+        there = next(line for line in ran.text.splitlines() if "there already" in line)
+        self.assertIn("q_state_t1.2.npz", there)
+        self.assertIn("q.failed.npz (if the run fails)", there)
+
+    def test_a_link_to_a_start(self):
+        """`--restart latest.npz`, a link to a State of `keep`: the files of
+        the run that wrote that State are kept."""
+        link = self.dir / "latest.npz"
+        link.symlink_to("kept_state_t1.npz")
+        self.addCleanup(link.unlink)
+        ran = command(["run", self.write("linked", 'output = "kept.xplt"\n'), "--restart", link])
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None), ran.text)
+        self.assertIn("the plot file would be written over the plot file of the run before", ran.text)
 
     def test_the_names_of_the_run_before(self):
         for name in ("s.dump.npz", "s.failed.npz", "s_state_t1e-05.npz", "s_state_t0.25.npz"):

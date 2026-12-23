@@ -283,10 +283,14 @@ sha256, and whether the writing run had failed.
 every STRIDE converged time steps (default 1), with the plot file and log data so far; each dump
 rewrites the whole plot file, so dumping each of n time steps writes about n²/2 states. `run
 --restart FILE` continues from a dump, a `.failed.npz` or any state file, writing the states after it
-to `<input stem>.restarted.xplt` by default, and refuses to write over the earlier plot file. A run
-file has keys `dump` and `restart`.
+to `<input stem>.restarted.xplt` by default, and refuses to write over a file of the run
+that wrote the State: its plot file, log, States, axial force files. The input's data files get a
+name of their own there, and an existing VTKHDF file is refused ([run_path.md](run_path.md), section 2). A
+run file has keys `dump`, `restart`, `restart_sha256` (another file is refused) and `keep`, the
+times whose States stay, in `<output stem>_state_t<time>.npz`; a time at or before the start is
+refused.
 
-**Tests.** `tests/test_state_file.py`; `tests/test_kill_restart.py` (`run --dump` killed by
+**Tests.** `tests/test_state_file.py`; `tests/test_runfile_start.py`; `tests/test_kill_restart.py` (`run --dump` killed by
 SIGKILL, then `run --restart`).
 
 ## 13. Standing tests, findings, and the GPU rule

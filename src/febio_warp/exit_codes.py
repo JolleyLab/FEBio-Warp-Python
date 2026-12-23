@@ -7,8 +7,8 @@
         run ended in an error (Python's own code for one)
     2   refused before the run: nothing was solved or written
     3   the run completed, and a file asked for was not written: a time of
-        `keep` with no State, or the record of a run file. The plot file and
-        log data are there; running it again would solve the same again
+        `keep` with no State. The plot file and log data are there; running
+        it again would solve the same again
 
 FEBio has 0 and 1 only.
 """
