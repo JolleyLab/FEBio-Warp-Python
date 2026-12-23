@@ -20,17 +20,28 @@ Why a function of its own
     displacements (sensitivity/adjoint.py, "Limits of this template"). Here
     the direct part is taken from one reverse pass of the truss kernel at
     the last state and added to it, so the result is the whole derivative.
+
+What else the tension at the last state reads
+    With alpha_f below 1 (`rhoi` above 0) a truss is evaluated at
+    alpha_f u_n + (1 - alpha_f) u_{n-1} (State.domain_u), and the axial force
+    of a run (StateResult.axial_force, FEBio's truss stress) is the one
+    there. A law with history reads the history the time step started from.
+    Both come from the State before, and what the same reverse pass gives
+    them is handed to `run_gradient` as seeds of that State.
 """
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import warp as wp
 
+from ..analysis.dynamics import interpolate
 from ..assembly.system import State, System
 from ..elements.truss_domain import TrussDomain
-from .adjoint import parameter_gradient
-from .over_steps import run_gradient
+from .adjoint import parameter_gradient, step_of
+from .over_steps import _history_terms, run_gradient
 
 
 @wp.kernel
@@ -77,9 +88,11 @@ def chord_tension_gradient(
     Args:
         system: The system that was run.
         states: The converged States of the run (`run(system,
-            keep_states=True)`): all of them for a run with a dynamic step,
-            which is differentiated through its steps; the last one is
-            enough for a static run.
+            keep_states=True)`): all of them for a run with a dynamic step
+            or a material with history, which is differentiated through its
+            steps; the last one is enough for any other static run. For a
+            dynamic run without history continued from a saved State:
+            [start, *states], with `start_fixed`.
         weights: {truss part name: one weight per truss, or one number}.
         linear_solver: As for the forward run.
         start_fixed: As for `run_gradient`, for a run with a dynamic step
@@ -89,9 +102,28 @@ def chord_tension_gradient(
             what the tension itself reads of the parameters.
 
     Returns:
-        (J, gradients), the gradients keyed like `system.parameters()`.
+        (J, gradients), the gradients keyed like `system.parameters()`. J is
+        `chord_tension(system, states[-1], weights)`.
+
+    Raises:
+        NotImplementedError, ValueError: As for `run_gradient`, for a run it
+            goes through; ValueError for one State with alpha_f below 1.
     """
     last = states[-1]
+    terms = _weights(system, weights)
+    if last.u_alpha is not None and len(states) < 2:
+        raise ValueError(
+            "chord_tension_gradient: with alpha_f below 1 the tension reads the State before the last one too: pass "
+            "every converged state of the run, in order"
+        )
+    # A static run is differentiated at its last state, unless a material has history.
+    # One State of a static step after a dynamic one reads no State before it,
+    # though it keeps velocities. (With mass damping it does: refused.)
+    alone = len(states) == 1 and last.v_material is not None
+    through_the_run = (any(s.v is not None for s in states) and not alone) or bool(_history_terms(system))
+    # The parts whose law has history: the array the last time step started
+    # from, which the State before ended with.
+    started = {term.name: last.history[term.name][0] for term, _ in terms if term.name in last.history}
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
@@ -100,21 +132,28 @@ def chord_tension_gradient(
     # derivative with respect to the truss parameters is added at the end.
     u = wp.clone(last.u, requires_grad=True)
     at_end = last.at(u)
+    before = None
     J = wp.zeros(1, dtype=wp.float64, device=system.device, requires_grad=True)
     tape = wp.Tape()
-    with tape:
-        for term, w in _weights(system, weights):
+    for start in started.values():
+        start.grad.zero_()
+    with step_of(system, last), tape:
+        if last.u_alpha is not None:
+            before = dataclasses.replace(states[-2], u=wp.clone(states[-2].u, requires_grad=True))
+            at_end.v = last.v
+            interpolate(system, at_end, before)
+        for term, w in terms:
             N = term.axial_force(at_end)
             wp.launch(_weighted_sum, dim=term.count, inputs=[N, w], outputs=[J], device=system.device)
     tape.backward(J)
-    dJ_du = u.grad.numpy().copy()
+    dJ_du = {-1: u.grad.numpy().copy()}
+    if before is not None:
+        dJ_du[-2] = before.u.grad.numpy().copy()
+    dJ_dq = {-2: {name: start.grad.numpy().copy() for name, start in started.items()}} if started else None
     direct = {key: array.grad.numpy().copy() for key, array in params.items()}
     tape.zero()
-    # One State of a static step after a dynamic one reads no State before it,
-    # though it keeps velocities. (With mass damping it does: refused.)
-    alone = len(states) == 1 and last.v_material is not None
-    if any(s.v is not None for s in states) and not alone:
-        gradients = run_gradient(system, states, {-1: dJ_du}, linear_solver, start_fixed=start_fixed)
+    if through_the_run:
+        gradients = run_gradient(system, states, dJ_du, linear_solver, dJ_dq=dJ_dq, start_fixed=start_fixed)
     else:
-        gradients, _ = parameter_gradient(system, last, dJ_du, linear_solver)
+        gradients, _ = parameter_gradient(system, last, dJ_du[-1], linear_solver)
     return float(J.numpy()[0]), {key: gradients[key] + direct[key] for key in params}
