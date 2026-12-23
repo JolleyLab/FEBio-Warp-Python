@@ -91,7 +91,7 @@ ran on one thread ([finding](../../findings/2026-12-19_plot-file-tests-thread-sp
 ## 4. What is in `all`
 
 A test over about 30 s warm, or a whole application run, goes to `all` when a faster case of the
-same check stays below; `--list` names them. Six stay below `all` because no faster case exists
+same check stays below; `--list` names them. Seven stay below `all` because no faster case exists
 (TT2), the exceptions of section 8.4:
 
 - the `Parametric_Mitral` comparison with FEBio (`test_model_repository.py`, cuDSS only; 154 s on a GPU);
@@ -101,7 +101,9 @@ same check stays below; `--list` names them. Six stay below `all` because no fas
 - the quick reverse sweep of the fiber beam against differences of runs
   (`test_invariant_beam_fibers.py`; 24 s CPU, 41 s GPU);
 - the small frame deployment to t = 1.3 against FEBio (`tests/test_tpvr_small_deploy.py`,
-  `ShortTests`; 70 s CPU, 2.3 s GPU), the only check past the crimp.
+  `ShortTests`; 70 s CPU, 2.3 s GPU), the only check past the crimp;
+- the gradient of a small valve through its closing (`test_valve_gradient.py`, `SmallValve`; 11 to 13 s
+  CPU, about 75 s on a busy GPU), the fast case of the mitral closure in `all`.
 
 The times are warm, from the old note; no commit was recorded. A review on two RTX 6000 Ada found no
 other comprehensive test over about 30 s warm.
@@ -224,7 +226,7 @@ more frequent was run than the table asks.
   quantity, the same route, the same or a looser tolerance, nothing else exercised).
 - **Planned, a guard on stored times** (TT6): a `--times` file kept in the repository (`tests/data/times/`), and `tests/test_suites.py`
   fails when a test whose stored time is over twice a tier's
-  threshold sits below that tier and is not in the written list of exceptions (the six of TT2), when
+  threshold sits below that tier and is not in the written list of exceptions (the seven of TT2), when
   the summed comprehensive time passes a budget in `tests/unittest_suites.py`, or when more than a
   tenth of the tests are missing from the file. It reads stored numbers and times nothing itself, so
   it can run in `ci`.

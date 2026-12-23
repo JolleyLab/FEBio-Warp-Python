@@ -26,6 +26,10 @@ holds the contact pairs and the side of the corner of each chord's law as
 each closure found them (docs/design/sensitivity.md, decision S3). No
 clinical conclusion is drawn from one model.
 
+The run is not on the `febio_warp` preset. With the contact option alone, as
+here, the gradient of closure_gradient.py grew to 1e39 at the input's own
+`dtol`; whether that can happen at 1e-6 has not been examined.
+
     uv run examples/valve/fit_chord_lengths.py [device] [most closures]
 
 It needs a CUDA device and the optional "cudss" solver. About two to four

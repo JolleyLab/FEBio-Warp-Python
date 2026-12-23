@@ -248,6 +248,7 @@ DOMAINS = {
         "test_truss_gradient_table.py",
         "test_equilibrate.py",
         "test_template_gradient.py",
+        "test_valve_gradient.py",
     ),
     "output": (
         "test_log_data.py",

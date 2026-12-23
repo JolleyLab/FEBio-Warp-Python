@@ -407,7 +407,7 @@ the template.
 
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
-| Reverse sweep, 248 states, 161 parameters | 34 s against a 74 s run; against differences of runs `c2` 6e-4, a rest length 2e-5; the input's `dtol` 1e-3 within 2e-4 of 1e-9 | Project 134 closure, 2026-11-29 | Quadro RTX 8000, shared | not recorded | not recorded | |
+| The input's `dtol` 1e-3 against 1e-9 | End contact area, 248 steps: within 2e-4, pressure 1.3e-3. Not general: 408 steps give p dJ/dp 4.0, at 1e-8 7.4, steps halved 12.5 | Project 134 closure, 2026-11-29, 2026-12-22 | Quadro RTX 8000, shared | cuDSS 1.0.0.35 | `4f5dccc9` | |
 | `check_tangent` at size | 504 evaluations for 86,400; exact to 2.8e-9, tape to 6e-16 | Project 134 closure, 2026-11-30 | Quadro RTX 8000, shared | not recorded | not recorded | |
 | Forward sweep, 100 directions | 1.2 to 1.6 reverse sweeps | The same, 2026-11-30 | Quadro RTX 8000, shared | cuDSS 0.8.0.10 | not recorded | [record](../../findings/2026-11-30_forward-sweep-cost-closure.md) |
 | Device run gradient | `c`, `k1` within 0.8 % | Project 152, 2026-12-07 | GPU, shared | not recorded | not recorded | [record](../../findings/2026-12-07_gradients-project-152.md) |
@@ -418,7 +418,7 @@ the template.
 | --- | --- |
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
-| `test_gradient_from_a_start.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
+| `test_gradient_from_a_start.py`, `test_valve_gradient.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
