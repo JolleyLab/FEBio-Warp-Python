@@ -1,14 +1,19 @@
-"""Run small inputs twice in one process with Warp's deterministic mode on,
-for tests/test_deterministic_kernels.py.
+"""Runs in a process of their own with the deterministic modes on: small
+inputs twice, for tests/test_deterministic_kernels.py, or one test, for
+support.deterministic_on_gpu.
 
     python tests/deterministic_runs.py OUT.npz NAME [NAME ...]
+    python tests/deterministic_runs.py --test MODULE.CLASS.TEST
 
-NAME is an input of references/small_problems/inputs, without ".feb". Each
-is built and run to its end twice; the displacement of every converged state
+The second form turns on cuDSS's mode (cudss.DETERMINISTIC) beside Warp's and
+exits 0 if the test ran and passed; a skip is a failure.
+
+In the first, NAME is an input of references/small_problems/inputs, without
+".feb". Each is built and run to its end twice; the displacement of every converged state
 of each run is saved in OUT.npz as NAME/1 and NAME/2, with the module options
 the package's kernels were compiled with.
 
-The mode is turned on as the tests turn it on, by FEBIO_WARP_TEST_DETERMINISTIC
+Warp's mode is turned on as the tests turn it on, by FEBIO_WARP_TEST_DETERMINISTIC
 read in support.py, which is imported here before the package. It runs in a
 process of its own because Warp takes a module's options when the module is
 first created: a test process that has already imported the package has
@@ -20,6 +25,7 @@ This file is not a test module: unittest discovery looks for test*.py.
 import os
 import pathlib
 import sys
+import unittest
 
 os.environ["FEBIO_WARP_TEST_DETERMINISTIC"] = "1"
 
@@ -33,7 +39,18 @@ from febio_warp.io import read_feb
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 
 
+def run_test(name):
+    """Run one test with both modes; 0 if it ran and passed."""
+    from febio_warp.solvers.linear import cudss
+
+    cudss.DETERMINISTIC = True
+    result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromName(name))
+    return 0 if result.wasSuccessful() and result.testsRun == 1 and not result.skipped else 1
+
+
 def main(argv):
+    if argv[0] == "--test":
+        return run_test(argv[1])
     out, names = argv[0], argv[1:]
     wp.config.quiet = True
     saved = {}
@@ -51,7 +68,8 @@ def main(argv):
     saved["deterministic"] = np.array(str(options["deterministic"]))
     saved["deterministic_max_records"] = np.array(options["deterministic_max_records"])
     np.savez(out, **saved)
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.exit(main(sys.argv[1:]))
