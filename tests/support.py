@@ -119,12 +119,15 @@ def deterministic_on_gpu(test):
             return test(self)
         from febio_warp.solvers.linear import cudss
 
-        if DETERMINISTIC and cudss.DETERMINISTIC:  # the new process
+        if os.environ.get("FEBIO_WARP_TEST_OWN_PROCESS"):  # the new process, which starts no other
+            self.assertTrue(DETERMINISTIC and cudss.DETERMINISTIC, "a deterministic mode is off in the new process")
             return test(self)
         module = pathlib.Path(sys.modules[type(self).__module__].__file__).stem
         name = f"{module}.{type(self).__qualname__}.{self._testMethodName}"
         script = pathlib.Path(__file__).with_name("deterministic_runs.py")
-        env = dict(os.environ, FEBIO_WARP_TEST_DEVICE=DEVICE, FEBIO_WARP_TEST_LEVEL=LEVEL)
+        env = dict(
+            os.environ, FEBIO_WARP_TEST_DEVICE=DEVICE, FEBIO_WARP_TEST_LEVEL=LEVEL, FEBIO_WARP_TEST_OWN_PROCESS="1"
+        )
         done = subprocess.run(
             [sys.executable, str(script), "--test", name],
             env=env,
