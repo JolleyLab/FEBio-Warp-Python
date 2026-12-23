@@ -303,6 +303,7 @@ DOMAINS = {
         "test_time_applications.py",
         "test_ab_sweep.py",
         "test_compare_with_reference.py",
+        "test_run_record.py",
         "test_warp_alignment.py",
     ),
 }

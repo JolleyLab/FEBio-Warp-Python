@@ -82,6 +82,12 @@ from ..solvers.linear.warp_linear import solve
 #: its record holds it: the pairing is held as the run found it.
 HISTORY_HELD = (AnchoredPoints, EdgeToSurfaceSliding)
 
+#: The refusal of a static step whose mass damping reads the velocity of a dynamic one before it.
+VELOCITY_READ = (
+    "gradients through a static step that follows a dynamic one with a mass damping load acting in it are not "
+    "built: the load reads the velocity the dynamic step left (State.v_material)"
+)
+
 
 @contextlib.contextmanager
 def step_of(system: System, state: State):
@@ -116,6 +122,112 @@ def at_step_of_state(entry):
 def _has_shell_offset(term) -> bool:
     offset = getattr(term, "shell_offset", None)
     return offset is not None and bool(np.any(offset.numpy() != 0.0))
+
+
+def _term_refusal(term) -> str | None:
+    """Why a term with `adjoint_ready` False has no gradient, or None for
+    one whose history a State carries (HISTORY_HELD)."""
+    if getattr(term, "adjoint_ready", True):
+        return None
+    if not isinstance(term, HISTORY_HELD):
+        # A term may say why, and what to use instead (`adjoint_refusal`).
+        why = getattr(term, "adjoint_refusal", "its history is not kept per state")
+        return f"{term.name!r}: gradients through this term are not built ({why})"
+    if _has_shell_offset(term):
+        # A tied interface with `offset_shells`: the point is held half
+        # a thickness from the facet along the facet's current normal,
+        # and the stiffness, FEBio's, leaves out the turning of that
+        # normal (contact/anchored.py, "Gradients"). There is no exact
+        # tangent to solve the adjoint with.
+        return (
+            f"{term.name!r}: gradients through a tied interface with offset_shells are not built: its "
+            "stiffness leaves out the turning of the facet normal, as FEBio's does, and the derivative is not built"
+        )
+    return None
+
+
+def step_refusals(system: System, through_history: bool = False, state: State | None = None) -> list:
+    """Why the adjoint cannot be solved in the analysis step the system is
+    set to, one reason each; none means that it can. `adjoint_solve` raises
+    the first, and the record of a run and the gradient sweep ask before
+    there is a State (over_steps.py, `run_refusals`), so that the three
+    cannot differ.
+
+    Args:
+        system: The system, set to the step (`System.set_step`).
+        through_history: As for `adjoint_solve`.
+        state: The state to solve at. Without it, what depends on it (a
+            velocity left by a dynamic step) is judged by the steps of the
+            model.
+    """
+    why = []
+    if system.fields.relative_in_a_step() and not through_history:
+        # The target of such a condition is the state its step starts from
+        # plus its value: a dependence on an earlier state that the adjoint
+        # of one state does not follow. The sweep over steps does
+        # (over_steps.py, "Conditions with relative").
+        why.append(
+            "gradients through a prescribed condition with relative = 1 that is declared in a later step need "
+            "the sweep over the run (its offset is the state the step starts from): use "
+            "sensitivity.over_steps.run_gradient with every state of the run"
+        )
+    if system.fields.tied_in_a_later_step():
+        # The place of such a node in its body is the state its step starts
+        # from: the same dependence on an earlier state.
+        why.append(
+            'gradients through a "rigid" boundary condition that is declared in a later step are not built '
+            "(its nodes follow the body from where they are when the step starts)"
+        )
+    if state is not None:
+        carried = state.v_material is not None
+    else:
+        before = (system.step_time_integration or [])[: system.step]
+        carried = system.time_integration is None and any(ti is not None for ti in before)
+    if carried and system.damping_loads:
+        # A static step after a dynamic one (analysis/dynamics.py,
+        # `static_predictor`) with a mass damping load acting: its residual
+        # reads a velocity that earlier states set, a dependence no sweep
+        # follows yet. Without one the residual reads the displacement only.
+        why.append(VELOCITY_READ)
+    if getattr(system, "reduction", None) is not None:
+        why.append(
+            "gradients through a system with dependent entries (a rigid body with unknowns, a linear "
+            "constraint) are not built: the adjoint solution is not spread to the dependent entries"
+        )
+    for term in system.terms:
+        if isinstance(term, EdgeToSurfaceSliding) and term.fric_coeff > 0.0:
+            why.append(
+                f"{term.name!r}: gradients through friction on the edge-to-surface sliding contact (fric_coeff, "
+                "FEBio-Warp only) are not built: the anchors and the stick or slip of each node are not followed"
+            )
+        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
+            # elements/three_field_domain.py: the multiplier Lk of each
+            # element is the sum of the pressures of every augmentation
+            # before, so it depends on the solution; the sweep holds it fixed.
+            why.append(
+                f"{term.name!r}: gradients through the augmented Lagrangian of a three-field domain (laugon 1) are "
+                "not built: the multipliers depend on the solution of every augmentation before"
+            )
+        # The history of a material is carried by the sweep over steps
+        # only; the anchors of an interface are held below (`hold_history`).
+        if getattr(term, "history", False) and not through_history:
+            why.append(
+                f"{term.name!r}: its material has history, so the gradient at one state is not the gradient of "
+                "the run; use sensitivity.over_steps.run_gradient with every state of the run"
+            )
+    ti = system.time_integration
+    dynamic = ti is not None and (state is None or (state.v is not None and state.dt > 0.0))
+    if dynamic and ti.alpha_f == 0.5 and any(getattr(term, "midpoint_correction", False) for term in system.terms):
+        # FEBio's stress correction of the midpoint rule
+        # (elements/brick_domain.py, `update_midpoint`). FEBio's tangent
+        # leaves it out, and its derivative is not built here, so there
+        # is no exact tangent to solve the adjoint with.
+        why.append(
+            "gradients through a dynamic step at alpha_f = 1/2 (rhoi = 1) are not built: the derivative of "
+            "FEBio's energy-conserving stress correction is not in the tangent. rhoi below 1 has gradients"
+        )
+    why += [text for text in map(_term_refusal, system.terms) if text is not None]
+    return why
 
 
 def hold_corrections(system: System, state: State) -> None:
@@ -176,20 +288,9 @@ def hold_history(system: System, state: State) -> None:
     for term in system.terms:
         if getattr(term, "adjoint_ready", True):
             continue
-        if not isinstance(term, HISTORY_HELD):
-            # A term may say why, and what to use instead (`adjoint_refusal`).
-            why = getattr(term, "adjoint_refusal", "its history is not kept per state")
-            raise NotImplementedError(f"{term.name!r}: gradients through this term are not built ({why})")
-        if _has_shell_offset(term):
-            # A tied interface with `offset_shells`: the point is held half
-            # a thickness from the facet along the facet's current normal,
-            # and the stiffness, FEBio's, leaves out the turning of that
-            # normal (contact/anchored.py, "Gradients"). There is no exact
-            # tangent to solve the adjoint with.
-            raise NotImplementedError(
-                f"{term.name!r}: gradients through a tied interface with offset_shells are not built: its "
-                "stiffness leaves out the turning of the facet normal, as FEBio's does, and the derivative is not built"
-            )
+        why = _term_refusal(term)
+        if why is not None:
+            raise NotImplementedError(why)
         held.append(term)
     if not held:
         return
@@ -224,11 +325,15 @@ def refuse_current_weights(system: System) -> None:
     has pairs at the state in hand: the weights are not differentiated."""
     for term in system.terms:
         if getattr(term, "tier", None) == "febio-4.13" and term.pairs:
-            raise NotImplementedError(
-                f'{term.name!r}: gradients through contact="febio-4.13" are not built: its weights of the current '
-                'surface are not differentiated. contact="febio-dev" (the default) and contact="smooth" have one, but '
-                "they are other laws, each with its own gradient; for the gradient of this one, difference whole runs"
-            )
+            raise NotImplementedError(current_weights_reason(term))
+
+
+def current_weights_reason(term) -> str:
+    return (
+        f'{term.name!r}: gradients through contact="febio-4.13" are not built: its weights of the current '
+        'surface are not differentiated. contact="febio-dev" (the default) and contact="smooth" have one, but '
+        "they are other laws, each with its own gradient; for the gradient of this one, difference whole runs"
+    )
 
 
 @leaves_corrections
@@ -256,77 +361,18 @@ def adjoint_solve(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("the adjoint solve")
-    if system.fields.relative_in_a_step() and not through_history:
-        # The target of such a condition is the state its step starts from
-        # plus its value: a dependence on an earlier state that the adjoint
-        # of one state does not follow. The sweep over steps does
-        # (over_steps.py, "Conditions with relative").
-        raise NotImplementedError(
-            "gradients through a prescribed condition with relative = 1 that is declared in a later step need "
-            "the sweep over the run (its offset is the state the step starts from): use "
-            "sensitivity.over_steps.run_gradient with every state of the run"
-        )
-    if system.fields.tied_in_a_later_step():
-        # The place of such a node in its body is the state its step starts
-        # from: the same dependence on an earlier state.
-        raise NotImplementedError(
-            'gradients through a "rigid" boundary condition that is declared in a later step are not built '
-            "(its nodes follow the body from where they are when the step starts)"
-        )
-    if state.v_material is not None and system.damping_loads:
-        # A static step after a dynamic one (analysis/dynamics.py,
-        # `static_predictor`) with a mass damping load acting: its residual
-        # reads a velocity that earlier states set, a dependence no sweep
-        # follows yet. Without one the residual reads the displacement only.
-        raise NotImplementedError(
-            "gradients through a static step that follows a dynamic one with a mass damping load acting in it are not "
-            "built: the load reads the velocity the dynamic step left (State.v_material)"
-        )
-    if getattr(system, "reduction", None) is not None:
-        raise NotImplementedError(
-            "gradients through a system with dependent entries (a rigid body with unknowns, a linear "
-            "constraint) are not built: the adjoint solution is not spread to the dependent entries"
-        )
-    for term in system.terms:
-        if isinstance(term, EdgeToSurfaceSliding) and term.fric_coeff > 0.0:
-            raise NotImplementedError(
-                f"{term.name!r}: gradients through friction on the edge-to-surface sliding contact (fric_coeff, "
-                "FEBio-Warp only) are not built: the anchors and the stick or slip of each node are not followed"
-            )
-        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
-            # elements/three_field_domain.py: the multiplier Lk of each
-            # element is the sum of the pressures of every augmentation
-            # before, so it depends on the solution; the sweep holds it fixed.
-            raise NotImplementedError(
-                f"{term.name!r}: gradients through the augmented Lagrangian of a three-field domain (laugon 1) are "
-                "not built: the multipliers depend on the solution of every augmentation before"
-            )
-        # The history of a material is carried by the sweep over steps
-        # only; the anchors of an interface are held below (`hold_history`).
-        if getattr(term, "history", False) and not through_history:
-            raise NotImplementedError(
-                f"{term.name!r}: its material has history, so the gradient at one state is not the gradient of "
-                "the run; use sensitivity.over_steps.run_gradient with every state of the run"
-            )
+    why = step_refusals(system, through_history, state)
+    if why:
+        raise NotImplementedError(why[0])
     ti = system.time_integration
-    if ti is not None and ti.alpha_f != 1.0 and state.v is not None and state.dt > 0.0:
-        if state.u_alpha is None:
-            # A State that did not come from a time step of this run (read
-            # from a file, or made by hand): the domains would be linearized
-            # at the end of the step and not where the run evaluated them.
-            raise ValueError(
-                "a state of a dynamic step with alpha_f below 1 needs the configuration its domains were "
-                "evaluated at (State.u_alpha): take the State from run(system, keep_states=True)"
-            )
-        if ti.alpha_f == 0.5 and any(getattr(term, "midpoint_correction", False) for term in system.terms):
-            # FEBio's stress correction of the midpoint rule
-            # (elements/brick_domain.py, `update_midpoint`). FEBio's tangent
-            # leaves it out, and its derivative is not built here, so there
-            # is no exact tangent to solve the adjoint with.
-            raise NotImplementedError(
-                "gradients through a dynamic step at alpha_f = 1/2 (rhoi = 1) are not built: the derivative of "
-                "FEBio's energy-conserving stress correction is not in the tangent. rhoi below 1 has gradients"
-            )
+    if ti is not None and ti.alpha_f != 1.0 and state.v is not None and state.dt > 0.0 and state.u_alpha is None:
+        # A State that did not come from a time step of this run (read
+        # from a file, or made by hand): the domains would be linearized
+        # at the end of the step and not where the run evaluated them.
+        raise ValueError(
+            "a state of a dynamic step with alpha_f below 1 needs the configuration its domains were "
+            "evaluated at (State.u_alpha): take the State from run(system, keep_states=True)"
+        )
     # A term with state that an update changes is brought to the history
     # this State was solved with, or refused (`hold_history`).
     update_holding(system, state)
