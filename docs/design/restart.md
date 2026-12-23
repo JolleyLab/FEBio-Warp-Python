@@ -202,7 +202,7 @@ gradients. The others are named in sections 10 to 13.
 
 ## 9. What is built
 
-Sections 3 to 5 and 10 to 13, in the files they name. How far a State is from rest, by displacement:
+Sections 3 to 5 and 10 to 13, in the files they name. Distance from rest:
 [stop_at_rest.md](stop_at_rest.md). **Not built:** FEBio's dump as a format; a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
