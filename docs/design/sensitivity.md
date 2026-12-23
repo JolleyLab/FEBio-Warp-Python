@@ -79,7 +79,7 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 
 | Piece | Parameters with a gradient | Refused, or no gradient |
 | --- | --- | --- |
-| Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material`; `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
+| Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material` (the input's values, section 8); `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
 | Materials with history (`viscoelastic`; uniaxial laws of trusses; the invariant beam with a `law`) | As their domain, by the two sweeps only (section 7) | The adjoint or forward sensitivity of one state; States across a restart (D9 of restart.md) |
 | Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
 | Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
@@ -227,6 +227,15 @@ condition's parameter moves u_p: with R_f(u_f, u_p) = 0, dJ/du_p = (direct) + la
 the same reverse pass. An output that reads parameters directly needs its direct part:
 `chord_tension_gradient` (`sensitivity/chord_tension.py`) and `stress_measure_gradient` add it;
 `output_jacobian` has it by its difference.
+
+The gradient to a parameter on a load curve is with respect to the value of the input: the array
+holds that value, and the curve value of each time is a factor beside it on the tape. So a dynamic
+run, or one with history, weighs the part of each time step with the curve value of that step, and
+a static gradient without history is zero where the curve ends at zero. A value written to the
+array is a value of the input: the next update multiplies it by the curve. The curve itself has no
+gradient. Where an input holds 1 and its curve the value, the parameter is the multiplier: its
+gradient, ranges and bounds are those of 1. The value in use is `live`; `param_values(time)` is not
+an argument for `set_parameters`.
 
 ## 9. Reserved
 
@@ -407,6 +416,7 @@ the template.
 | `test_forward_sensitivity.py` | Section 11 |
 | `test_gradient_at_its_step.py` | Section 2: a State of an earlier analysis step |
 | `test_gradient_refusals.py` | Section 3: what `solve_on_tape`, `parameter_gradient` and both sweeps refuse |
+| `test_scheduled_material_gradients.py` | Section 8, a material parameter on a load curve |
 | `test_tangent_coloring.py` | Sections 4 and 12 |
 | `test_fit_with_jacobian.py`, `test_gradient_sweep.py`, `test_template_gradient.py` | Sections 13, 15, 16 |
 | `test_truss_gradient_table.py`, `test_truss_design_gradients.py`, `test_spring_outputs_and_gradients.py`, `test_finesse_gradients.py` | Trusses, springs, shape enforcement ([trusses_and_springs.md](trusses_and_springs.md), section 13) |

@@ -1,9 +1,11 @@
 """Time-dependent material parameters.
 
 In FEBio any float parameter can be tied to a load curve with the `lc`
-attribute; the curve value multiplies the parameter at each time step. Because
-parameters here live in an array, the same thing is one host-side update of
-that array per step. No kernel changes.
+attribute; the curve value multiplies the parameter at each time step. The
+parameter array of a part holds the values of the input. The curve values are a
+factor beside it: a kernel writes the products to the array the material
+kernels read, at every update (elements/material_curves.py), so a gradient is
+with respect to the value of the input. The material kernels do not change.
 
 This is what the published transcatheter pulmonary valve simulations use for
 the nitinol frame: an elastic law whose Young's modulus follows a step load

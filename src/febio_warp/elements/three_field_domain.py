@@ -432,7 +432,7 @@ class ThreeFieldDomain(BrickDomain):
         and the caller iterates the step again."""
         if not self.laugon:
             return True
-        k = float(self.params.numpy()[0][self.material.model.param_names.index("k")])
+        k = float(self.live.numpy()[0][self.material.model.param_names.index("k")])
         L0 = self.Lk.numpy()
         L1 = L0 + k * np.log(self.eJ.numpy())
         n0, n1 = float(np.linalg.norm(L0)), float(np.linalg.norm(L1))
@@ -474,15 +474,14 @@ class ThreeFieldDomain(BrickDomain):
         self.Lk.assign(self._committed_Lk)
 
     def update(self, state: State) -> int:
-        if self.material.time_dependent:
-            self.set_parameters(self.material.param_values(state.time))
+        self.apply_curves(state.time)
         # Where FEBio evaluates the domain: the end of the time step, or
         # alpha_f x + (1 - alpha_f) x_n when alpha_f is below 1.
         u = state.domain_u
         wp.launch(
             self._element_pass,
             dim=self.count,
-            inputs=[self.X, self.emap, u, self.dN, self.gw, self.params, self.Lk],
+            inputs=[self.X, self.emap, u, self.dN, self.gw, self.live, self.Lk],
             outputs=[self.eJ, self.ep, self.V0, self.gbar, self.element_status],
             device=self.device,
         )
@@ -498,7 +497,7 @@ class ThreeFieldDomain(BrickDomain):
                     u,
                     self.dN,
                     self.gw,
-                    self.params,
+                    self.live,
                     self.geom,
                     self.geometry_by_point,
                     self.ep,
@@ -532,7 +531,7 @@ class ThreeFieldDomain(BrickDomain):
             wp.launch(
                 self._element_pass,
                 dim=E,
-                inputs=[self.X, self.emap, u, self.dN, self.gw, self.params, self.Lk],
+                inputs=[self.X, self.emap, u, self.dN, self.gw, self.live, self.Lk],
                 outputs=[work[key], work["ep"], work["V0"], work["gbar"], work["status"]],
                 device=self.device,
             )
@@ -547,7 +546,7 @@ class ThreeFieldDomain(BrickDomain):
                 state.u_previous,
                 self.dN,
                 self.gw,
-                self.params,
+                self.live,
                 self.geom,
                 self.geometry_by_point,
                 self.ep,
@@ -568,7 +567,7 @@ class ThreeFieldDomain(BrickDomain):
             dim=(self.count, self.nodes, self.nodes),
             # FEBio forms each g_a with a weight of alpha_f, so their product
             # has alpha_f squared; the derivative of the force has it once.
-            inputs=[self.params, self.Lk, self.eJ, self.V0, self.gbar, state.alpha_f if exact else state.alpha_f**2],
+            inputs=[self.live, self.Lk, self.eJ, self.V0, self.gbar, state.alpha_f if exact else state.alpha_f**2],
             outputs=[self.vals],
             device=self.device,
         )
