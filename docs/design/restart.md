@@ -116,7 +116,8 @@ flowchart LR
    State's step without activating it again, restores every term's history, the `relative` offsets,
    the `rigid` nodes and the controller, keeps the record's end time, and asks the controller for the
    next step size with the record's `iterations`. A dynamic system that has not run is first updated
-   at the State (R13). A run from the start returns every term to how it was built.
+   at the State (R13). A run from the start returns every term to how it was built,
+   before the initial accelerations are solved for and again after.
 3. **On a term**: `restart_data()` gives host arrays by key, or None; `set_restart_data(data, state)`
    puts them back; `has_history()` and `history_shapes()` say what a State read onto it must hold.
 4. **`equilibrate(system, state, method="auto")`** ([analysis/restart.py](../../src/febio_warp/analysis/restart.py))

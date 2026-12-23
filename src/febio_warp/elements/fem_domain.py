@@ -61,6 +61,7 @@ import warp.fem as fem
 from ..assembly.system import BlockTangent, State, Term, scale_blocks
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from .brick8 import consistent_mass
+from .material_curves import apply_material_curves, curved_parameters
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -252,12 +253,10 @@ class FemSolidDomain(Term):
 
         self.entry = wp.array(entry.astype(np.int32), dtype=wp.int32, **dev)  # node -> entry
         self.geom = wp.array(bound.geometry_array(E), dtype=gvec, **dev)
-        self.params = wp.array(
-            [self.pvec(*bound.param_values(0.0))],
-            dtype=self.pvec,
-            requires_grad=True,
-            **dev,
-        )
+        # `params` holds the values of the input, with their gradient; the
+        # kernels read `live`, those values times the load curves
+        # (material_curves.py). Without a curve the two are one array.
+        self.params, self.live = curved_parameters(bound, self.pvec, self.device)
         self.f = wp.zeros(len(nodes), dtype=vec3d, requires_grad=True, **dev)
         # Reference density, for the mass in a dynamic step and for a body
         # force. FEBio's default for an elastic material is 1;
@@ -275,7 +274,7 @@ class FemSolidDomain(Term):
     # -- warp.fem calls ------------------------------------------------------
 
     def _values(self):
-        return {"params": self.params, "geom": self.geom}
+        return {"params": self.live, "geom": self.geom}
 
     def _integrate_stiffness(self, output):
         return fem.integrate(
@@ -303,8 +302,7 @@ class FemSolidDomain(Term):
         cols.assign(entry[self.K.columns.numpy()[:nnz]])
 
     def update(self, state: State) -> int:
-        if self.material.time_dependent:
-            self.set_parameters(self.material.param_values(state.time))
+        self.apply_curves(state.time)
         if state.alpha_f == 0.5 and state.dt > 0.0:
             # Not in the coverage report: this path is chosen by the caller.
             raise NotImplementedError(
@@ -408,7 +406,15 @@ class FemSolidDomain(Term):
     def parameter_names(self) -> tuple:
         return tuple(self.material.model.param_names)
 
+    def apply_curves(self, time: float) -> None:
+        """Write `live` for `time`: `params` times the load curves."""
+        apply_material_curves(self.material, self.params, self.live, time)
+
     def set_parameters(self, values) -> None:
+        """Set `params`, in the order of `parameter_names`: the values of the
+        input, before the load curves. Not `material.param_values(time)`,
+        which has the curve in it. The kernels read them, times the curves,
+        from the next `update`."""
         self.params.assign([self.pvec(*[float(v) for v in values])])
 
     def plot(self, variable: str) -> np.ndarray:

@@ -115,7 +115,7 @@ from ..assembly.system import State, System
 from ..discretization.fields import FREE
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
-from .adjoint import at_step_of_state, step_of
+from .adjoint import at_step_of_state, refuse_current_weights, step_of
 from .over_steps import _check_history_passes
 
 vec3d = wp.vec3d
@@ -732,6 +732,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     all the rows of B. Constrained components carry no sensitivity."""
     start = time.perf_counter()
     system.update(state)
+    refuse_current_weights(system)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     X = _gradient_factors(A, linear_solver, min(B.shape[0], batch), "the sensitivity solve").back_solve_many(B)
@@ -793,7 +794,7 @@ def parameter_sensitivity(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("parameter_sensitivity")
-    if state.v is not None:
+    if state.v is not None or (system.time_integration is not None and state.dt > 0.0):
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
     for term in system.terms:
