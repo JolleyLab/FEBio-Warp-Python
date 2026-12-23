@@ -41,17 +41,19 @@ import numpy as np
 import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+from febio_warp.analysis.restart import equilibrate
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.anchored import AnchoredPoints
 from febio_warp.io import read_feb
-from febio_warp.sensitivity.adjoint import hold_history, parameter_gradient
+from febio_warp.sensitivity.adjoint import equilibrium_gradient, hold_history, parameter_gradient
 from febio_warp.sensitivity.check import check_equilibrium_gradients, check_parameter_gradients
 
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 
 
-def solved(case):
+def solved(case, analysis="STATIC"):
     model = read_feb(INPUTS / f"{case}.feb")
+    model.steps[0].control.set("analysis", analysis)
     model.steps[0].control.child("solver").set("dtol", 1e-11)
     system = build_system(model, device=DEVICE)
     _, states = run(system, keep_states=True)
@@ -134,6 +136,35 @@ class HeldAnchors(unittest.TestCase):
         self.assertGreater(abs(gradients["grasp.penalty"]).max(), 0.0)
         hold_history(system, states[-1])
         self.assertEqual(term.attached, 20)
+
+    def test_at_rest_after_a_dynamic_step(self):
+        """`equilibrium_gradient` at a State of a dynamic step brought to
+        rest, on ties and on attachments, against differences of the
+        equilibrium with the same anchors."""
+        for case, parameters in (
+            ("ti_blocks", {"Lower.material", "Upper.material", "tie.penalty"}),
+            ("st_grasp_quad4", {"Leaflet.material", "grasp.penalty"}),
+        ):
+            with self.subTest(case):
+                system, states = solved(case, "DYNAMIC")
+                self.assertIsNotNone(states[-1].v)
+                rest, _ = equilibrate(system, states[-1], method="static")
+                output = largest_displacement(system, rest.u.numpy())
+                rows = check_equilibrium_gradients(system, rest, output, rel_step=1e-4, entries=2)
+                self.assertEqual({r.parameter for r in rows}, parameters)
+                for r in rows:
+                    self.assertGreater(abs(r.adjoint), 0.0)
+                    self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
+                # The anchors are read from the State, not found in the system.
+                seed = output(rest.u.numpy())[1]
+                hold_history(system, states[0])
+                self.assertEqual(anchored(system).attached, 16 if case == "ti_blocks" else 0)
+                again, _ = equilibrium_gradient(system, rest, seed)
+                for r in rows:
+                    self.assertLess(abs(again[r.parameter][r.index] - r.adjoint), 1e-9 * abs(r.adjoint))
+                bare = type(rest)(rest.time, rest.u, step=rest.step)
+                with self.assertRaisesRegex(NotImplementedError, "restart record"):
+                    equilibrium_gradient(system, bare, seed)
 
     def test_what_is_refused(self):
         """A State without its record: the anchors cannot be read."""
