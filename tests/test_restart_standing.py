@@ -26,7 +26,11 @@ which has none, does.
 The new process continues the States of every term of a class at once, so
 that a test pays for one start of Warp and not one per term. The terms whose
 runs are slow in the retry test (`SLOW`) are in the comprehensive tier here
-too.
+too, and on a GPU all but `QUICK_ON_GPU`: with the deterministic modes, and
+two uninterrupted runs, the whole list takes minutes there.
+
+`LostMultipliers`: that the comparison sees a restart which loses the
+multipliers of the rigid lock.
 
 `Guard`: every term class that keeps something from one converged state to
 the next (it overrides `commit` or `restart_data`) is in `TERMS`, so that a
@@ -50,13 +54,13 @@ import unittest
 import numpy as np
 import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
-from test_retry_path import CASES, SLOW, TERMS, with_time_stepper
+from test_retry_path import CASES, SLOW, TERMS, with_time_stepper, without_auto_penalty
 
 import febio_warp
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import Term
 from febio_warp.io import read_feb_string
-from febio_warp.io.state_file import write_state
+from febio_warp.io.state_file import read_state, write_state
 from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
 
 wp.config.quiet = True
@@ -84,9 +88,12 @@ def in_four_time_steps(case):
     return lambda: build_system(copy.deepcopy(model), device=DEVICE)
 
 
-#: The inputs of `TERMS`, those of one time step in four.
+#: The inputs of `TERMS`, those of one time step in four, and the rigid lock
+#: with a penalty of 100: with the 1e4 of the retry test one augmentation
+#: finds the multipliers again, and a restart without them ends the same.
 INPUTS = {
     **TERMS,
+    "rigid lock, augmented": lambda: without_auto_penalty("rl_lock_auglag", 1e2),
     "prestrain constraint": lambda: in_four_time_steps("ps_gpa_block"),
     "in-situ stretch constraint": lambda: in_four_time_steps("ps_in_situ_constraint_block"),
 }
@@ -179,15 +186,49 @@ class _Restart:
             self.assertLessEqual(verdict["difference"], SAME_GPU, f"{name}: the end state")
 
 
+#: What stays in the quick tier on a GPU: contact with multipliers, a beam
+#: law with history, and a constraint with multipliers.
+QUICK_ON_GPU = ("sliding-elastic, augmented", "fiber beam section", "node distance, augmented")
+#: The terms of the comprehensive tier.
+LATER = [name for name in TERMS if name in SLOW or (CUDA and name not in QUICK_ON_GPU)]
+
+
 class Restart(_Restart, unittest.TestCase):
-    """The terms of `TERMS` that are not slow."""
+    """The terms of the quick tier."""
 
-    names = [name for name in TERMS if name not in SLOW]
+    names = [name for name in TERMS if name not in LATER]
 
 
-@comprehensive_tier("the terms whose runs are slow (test_retry_path.SLOW): about 20 s")
+@comprehensive_tier("the terms whose runs are slow: about 20 s on the CPU, minutes on a GPU (all but QUICK_ON_GPU)")
 class RestartSlow(_Restart, unittest.TestCase):
-    names = [name for name in TERMS if name in SLOW]
+    names = LATER
+
+
+@(comprehensive_tier("two runs of the rigid lock") if CUDA else lambda test: test)
+class LostMultipliers(unittest.TestCase):
+    """The check above fails for a State without the multipliers of the
+    rigid lock: 1.6e-6 of the largest displacement, and other counts."""
+
+    def test_rigid_lock(self):
+        make = INPUTS["rigid lock, augmented"]()
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "middle.npz"
+            full = sweep.uninterrupted(make(), path)
+            system = make()
+            state = read_state(path, system)
+        data = state.restart.terms["rigid lock"]
+        for key in ("L", "U"):
+            self.assertGreater(np.abs(data[key]).max(), 0.1)
+            data[key] = np.zeros_like(data[key])
+        results, states = run(system, start=state, keep_states=True)
+        cont = {
+            "iterations": [int(n) for n in results.iterations],
+            "times": [float(s.time) for s in states[len(states) - len(results.iterations) :]],
+            "u": states[-1].u.numpy(),
+        }
+        verdict = sweep.compare(full, cont, "cpu")
+        self.assertEqual(verdict["result"], "fail")
+        self.assertGreater(verdict["difference"], 1e-7)
 
 
 #: Findings of the restart sweep (docs/design/restart.md, section 13), held
@@ -204,7 +245,7 @@ KNOWN = {
 
 def _add_tests():
     for name in TERMS:
-        cls = RestartSlow if name in SLOW else Restart
+        cls = RestartSlow if name in LATER else Restart
         test = lambda self, name=name: self.check(name)
         if name in KNOWN:
             test = unittest.expectedFailure(test)
