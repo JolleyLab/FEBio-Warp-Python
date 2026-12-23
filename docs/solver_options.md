@@ -47,7 +47,7 @@ value of its own ([run_path.md](design/run_path.md), section 2; `tests/test_runf
 | --- | --- | --- |
 | `dtol` (`--dtol`), `etol` (`--etol`), `rtol` (`--rtol`) | The solver's tolerance; 0 switches the test off | Below 0 |
 | `dtmax` (`--dtmax`) | The time stepper's largest step | Not above 0; no time stepper, or `fixed_grid`; `dtmax` is on a load curve |
-| `dtmin`, `max_retries` | The time stepper's smallest step and its retries | Below 0; no time stepper, or `fixed_grid` |
+| `dtmin`, `max_retries` | The time stepper's smallest step and its retries | Below 0; no time stepper, or `fixed_grid`; a `dtmin` above `dtmax` or with `dtforce`, which limits nothing |
 | `first_step` (`--first-step`) | `step_size`, with `time_steps` so that the step keeps its length | Not above 0; below `dtmin`; not the size the time stepper starts with (above `dtmax` or its load curve, `dtforce`, a must point before its end); the length is not a whole number of them; the run starts inside the step |
 
 A table is refused too for an `id` the run does not have, or a step that ends at or before the
