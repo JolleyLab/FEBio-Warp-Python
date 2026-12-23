@@ -2053,6 +2053,11 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
             data = term.restart_data()
             if data is not None:
                 keep(term, data)
+    # And the prestrain constraints, which are not terms and act in every step.
+    for constraint in getattr(system, "augmentations", ()):
+        data = constraint.restart_data()
+        if data is not None:
+            keep(constraint, data)
     return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
 
 
@@ -2229,7 +2234,9 @@ def run(
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
-    model's steps, and the Results and the States hold what follows it.
+    model's steps, and the Results and the States hold what follows it: the
+    start is not in the list, and a gradient over the continued run takes
+    [start, *states] (sensitivity/over_steps.py).
     FEBio counterpart: a restart
     (FEBioRestart, `febio4 -r`), for which FEModel::Solve starts at the
     current step and does not activate it again, and FEAnalysis::Solve asks
@@ -2299,12 +2306,18 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
     state = None
     time = 0.0
     linear_solver = asked_solver
+    # Of a continued run: where it started, until a State of it is kept.
+    follows = None if start is None else (start.step, start.time)
     plot_stride = PlotStride()
 
     def converged(state, kept):
         """A converged State with its restart record: the last one, kept if
         asked for, and handed to the callback."""
+        nonlocal follows
         run_state["last"] = state
+        state.follows = follows
+        if kept:
+            follows = None
         if kept and states is not None:
             states.append(state)
         if on_state is not None:
@@ -2351,7 +2364,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             say(f"continuing step {step.id} from time {time:.6g}")
             # The history of the terms, as it was at the start state.
             keys = system.restart_keys()
-            for term in system.all_terms:
+            for term in system.history_holders():
                 term.set_restart_data(resumed.terms.get(keys[id(term)]), state)
             # And the offsets of the step's `relative` conditions, which
             # were taken where the step started.
@@ -2371,7 +2384,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 # what the terms hold (the spin of a rigid body, multipliers,
                 # attachments), so every term returns to how it was built first.
                 rest = system.state()
-                for term in system.all_terms:
+                for term in system.history_holders():
                     term.set_restart_data(None, rest)
                 # At rest, with FEBio's initial accelerations if a load acts at time 0.
                 state = initial_state(system, linear_solver)
@@ -2385,7 +2398,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             # this is the second time: the rigid system takes its velocities
             # to the State and its angular acceleration from it, and the
             # update above has activated the interfaces with history.
-            for term in system.all_terms:
+            for term in system.history_holders():
                 term.set_restart_data(None, state)
             # A "rigid" boundary condition of the first step takes its nodes
             # in the reference state (FERigidNodeSet::Activate).
