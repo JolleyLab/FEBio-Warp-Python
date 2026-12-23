@@ -19,6 +19,7 @@ import numpy as np
 
 from ..analysis.restart import equilibrate
 from ..analysis.steps import run
+from ..assembly.node_positions import refuse_followed
 from .adjoint import equilibrium_gradient, parameter_gradient
 from .over_steps import run_gradient
 
@@ -55,6 +56,8 @@ def check_parameter_gradients(
     so a quick test checks a few and the comprehensive tier checks every one.
     Returns one GradientRow per scalar parameter checked.
     """
+
+    refuse_followed(system, "check_parameter_gradients")
 
     def states():
         return run(system, linear_solver=linear_solver, keep_states=True)[1]
@@ -126,6 +129,7 @@ def check_equilibrium_gradients(
     Arguments and rows as `check_parameter_gradients`. The system is left
     with its base parameters and at `state`.
     """
+    refuse_followed(system, "check_equilibrium_gradients")
     _, dJ_du = output(state.u.numpy())
     system.set_step(state.step)
     gradient = parameter_gradient if system.time_integration is None else equilibrium_gradient

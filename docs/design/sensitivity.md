@@ -84,7 +84,7 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
 | Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
 | `linear-beam`, fiber beam | None | Refused: point rotations composed from the iterates ([beams.md](beams.md), section 6) |
-| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law`; mass and body force follow the `section` | With a `law`, the sweeps only. `reference_position` is the node's position at zero displacement: L0, the frame and the mass stay as built, so it is no shape gradient. `wire_radius`: static, no body force on the part |
+| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law`; mass and body force follow the `section` | With a `law`, the sweeps only. `reference_position` is the node's position at zero displacement: L0, the frame and the mass stay as built; `node_position` is the shape gradient. `wire_radius`: static, no body force on the part |
 | Prestrain constraints | As the part, with the converged prestrain held fixed | Its fixed-point dependence on p is left out (`constraints/prestrain.py`) |
 | Loads | `pressure` (a map's `values`), traction `traction` and `scale`, body `force`, nodal load `scale`, mass damping `C` | Mass damping acting in a static step after a dynamic one (it reads the velocity left) |
 | Prescribed conditions | `normal displacement` `scale`, adjoint only ([constraints.md](constraints.md), section 4) | Other prescribed values are constants |
@@ -248,9 +248,10 @@ an argument for `set_parameters`.
 ## 9. Reserved
 
 - **Gradients through a change of contact pairs**, piecewise constant in u.
-- **Shape gradients**: node coordinates of solids, shells and beams. The `reference_position` of a
-  truss or an invariant beam moves its zero of displacement only (a truss has `rest_length` beside
-  it); a template through F0 is a parameter.
+- **Shape gradients** of solids, shells and most beams; `node_position` is for static
+  `invariant-beam` parts under nodal loads (`assembly/node_positions.py`; forward, du alone). A
+  truss's `reference_position` moves only its zero of displacement; a template through F0 is a
+  parameter.
 - **Gradients with respect to step sizes** the time stepper chose.
 - **Single-precision reverse passes.**
 

@@ -34,6 +34,7 @@ import dataclasses
 import numpy as np
 import warp as wp
 
+from ..assembly.node_positions import refuse_moved
 from ..assembly.system import SolveError, State, System
 from ..output import rigid_data
 from ..sensitivity.adjoint import hold_corrections, leaves_corrections
@@ -223,6 +224,7 @@ def equilibrate(
     if method not in ("auto", "static", "dynamic"):
         raise ValueError(f'method "{method}": one of "auto", "static", "dynamic"')
     check_linear_solver(system, linear_solver)  # before the system is touched
+    refuse_moved(system, "equilibrate")
     say = log or (lambda *_: None)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
     system.set_step(state.step)

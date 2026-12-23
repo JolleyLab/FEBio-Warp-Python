@@ -127,7 +127,7 @@ are not recorded. The forward sweep carries dq_n by differences (`sensitivity/fo
 | Loads, crimp depth | all | Nothing |
 | Nitinol constants | (c) | Nothing; care at the switches (5.5) |
 | Truss areas, rest lengths, anchors; beam section, wire radius, release factor | (b) | Built: parameter arrays with gradients ([beams.md](beams.md), section 12) |
-| Reference coordinates of a frame, solid or beam | (b) | Not built ([sensitivity.md](sensitivity.md), "Shape gradients", reserved); independent of history (stage 9) |
+| Reference coordinates of a frame, solid or beam | (b) | Built for a static, elastic beam ([sensitivity.md](sensitivity.md), section 9); independent of history (stage 9) |
 
 ### 5.4 What makes the law differentiable
 
@@ -246,7 +246,7 @@ Stages 1 to 3 contain no nitinol and serve any law with history.
 | 6 | The three-dimensional law at a point | Not built |
 | 7 | That law in hex8, then tet4 | Not built; tet4 carries history on the dedicated kernel and waits for a comparison with FEBio |
 | 8 | Use (a) on a generated public example | Built with beams in its smallest form, as B4 |
-| 9 | Shape: reference coordinates of a solid or a beam as a parameter | Not built; independent of 1 to 8 |
+| 9 | Shape: reference coordinates of a solid or a beam as a parameter | Static, elastic beams only; independent of 1 to 8 |
 
 ### 8.1 The order for beams
 
