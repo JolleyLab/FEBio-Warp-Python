@@ -167,6 +167,7 @@ DOMAINS = {
         "test_rigid_lock.py",
         "test_rigid_moved.py",
         "test_rigid_nodes_in_step.py",
+        "test_rigid_output_every_step.py",
         "test_rigid_refusals.py",
         "test_rigid_revolute.py",
         "test_rigid_unknowns.py",
@@ -222,6 +223,7 @@ DOMAINS = {
         "test_kill_restart.py",
         "test_restart_standing.py",
         "test_equilibrate.py",
+        "test_equilibrate_dependent.py",
         "test_activity.py",
         "test_step_fields.py",
         "test_two_step_held_map.py",
@@ -263,6 +265,7 @@ DOMAINS = {
         "test_shell_energy.py",
         "test_clip_outputs.py",
         "test_element_outputs.py",
+        "test_rigid_output_every_step.py",
     ),
     "valve": (
         "test_valve_closure.py",

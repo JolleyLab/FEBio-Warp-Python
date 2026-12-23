@@ -94,6 +94,9 @@ class RestartRecord:
     # step of a run: such a State at time zero is not the one a run begins
     # with (sensitivity/over_steps.py, `begins_the_run`).
     equilibrated: bool = False
+    # The rigid outputs that lean on the time step before, {name: host
+    # array} (output/rigid_data.py, `record`); empty where none is asked for.
+    rigid_outputs: dict = field(default_factory=dict)
 
 
 @dataclass

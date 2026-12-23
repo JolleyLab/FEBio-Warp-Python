@@ -232,7 +232,8 @@ A parameter is a device array in a term's `parameters()`; the tape gives its gra
 per parameter (`contact/enforcement.py` gives `residual_parameter_vjp` in closed form). A prescribed
 condition's parameter moves u_p: with R_f(u_f, u_p) = 0, dJ/du_p = (direct) + lambda . dR/du_p from
 the same reverse pass. An output that reads parameters directly needs its direct part:
-`chord_tension_gradient` (`sensitivity/chord_tension.py`) and `stress_measure_gradient` add it;
+`chord_tension_gradient` (`sensitivity/chord_tension.py`, also through the State before)
+and `stress_measure_gradient` add it;
 `output_jacobian` has it by its difference.
 
 The gradient to a parameter on a load curve is with respect to the value of the input: the array
@@ -264,8 +265,8 @@ A7, A13, A14 and A26 of [beyond_febio.md](beyond_febio.md).
 
 ## 11. Forward sensitivities
 
-A fit of a shape needs thousands of outputs against tens to hundreds of parameters: the Jacobian
-of a Gauss-Newton or Levenberg-Marquardt step. At a static state, per direction dp,
+A shape fit needs the Jacobian of thousands of outputs against tens to hundreds of
+parameters. At a static state, per direction dp,
 
     K du = dR/dp dp,
 
@@ -287,18 +288,18 @@ M da_0 = d(F - M a_0)/dp dp.
 | `unit_directions(system, parameters, entries)` | One direction per scalar |
 
 The right-hand sides go to the solver together (`Factors.back_solve_many`). With `share`,
-directions over a per-element array whose stated entries share no free entry are moved in one
-evaluation (`disjoint_groups`; Curtis, Powell and Reid 1974): chords meeting at a fixed papillary
-tip share, chords meeting at a free junction do not.
+directions over a per-element array whose stated entries share no free entry share one
+evaluation (section 12): chords meeting at a fixed papillary tip share, those at a free junction
+do not. A rest length or anchor differenced across the corner of a chord law warns
+(`warn_at_corner`); a spring's `slack_length` does not.
 
 **Refused:** besides what section 3 says of it, alpha_f below 1, a static step after a dynamic one, dependent
 entries, States across a restart; `parameter_sensitivity` at a dynamic state or with history.
 
 **Cost.** Per state the reverse sweep costs a factorization, one substitution and one tape pass for
 one output against all parameters; the forward sweep a factorization, k substitutions and 2k
-residual evaluations (fewer with `share`) for all displacements against k directions. The forward
-sweep wins when k is well below the number of outputs; for one scalar the reverse one does. On the
-mitral closure 100 directions cost 1.2 to 1.6 reverse sweeps
+residual evaluations (fewer with `share`) for all displacements against k directions. It wins
+when k is well below the number of outputs. On the mitral closure 100 directions cost 1.2 to 1.6 reverse sweeps
 ([record](../../findings/2026-11-30_forward-sweep-cost-closure.md)).
 
 **Not built:** reuse of Newton's factors; sharing across arrays; outputs of v or a; second
