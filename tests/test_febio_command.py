@@ -383,6 +383,10 @@ class Arguments(InAFolder):
             (None, ["-p", self.folder]),
             (None, ["-p", feb / "under_a_file.xplt"]),
             (None, ["-p", self.folder / "none" / "x.xplt"]),
+            (None, ["-p", f"{link}/"]),
+            (None, ["-o", f"{link}/."]),
+            (f"{case}.xplt", restart),
+            (None, [*restart, "-o", feb.with_suffix(".xplt")]),
             (None, ["-o", self.folder / "none" / "x.log"]),
             (None, ["--vtkhdf", self.folder / "none" / "x.hdf"]),
             (feb, []),
@@ -424,7 +428,13 @@ class Arguments(InAFolder):
         for path in (folder / "sub", self.folder / "elsewhere"):
             path.mkdir(parents=True)
         there = self.folder / "elsewhere" / "notes.txt"
+        (folder / "link").symlink_to(self.folder / "none" / "notes.txt")
+        (folder / "loop").symlink_to("loop")
         for name, file in (
+            ("notes.txt/", None),
+            ("", None),
+            ("link", None),
+            ("loop", None),
             (there, there),
             ("../elsewhere/notes.txt", there),
             ("sub/notes.txt", folder / "sub" / "notes.txt"),
@@ -467,8 +477,24 @@ class Arguments(InAFolder):
         self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 0)
         self.assertIn("FAILED CREATING DATA FILE", log.read_text())
         self.assertEqual(data.read_text(), "earlier")
-        # An input that cannot be read, where no log can be made.
+        # The plot file is renamed into place, which needs its folder; a
+        # folder that cannot be entered is no traceback either.
+        (self.folder / "plots").mkdir()
+        (self.folder / "plots" / "a.xplt").write_text("earlier")
+        for mode in (0o555, 0):
+            (self.folder / "plots").chmod(mode)
+            for option in ("-p", "-o") if mode == 0 else ("-p",):
+                with self.subTest(mode=mode, option=option):
+                    code, printed = self.call("-i", feb, option, self.folder / "plots" / "a.xplt", "--device", DEVICE)
+                    self.assertEqual((code, len(printed.strip().splitlines()[1:])), (1, 1), printed)
+                    what = {"-p": "the plot file", "-o": "the log"}[option]
+                    self.assertIn(f"{what} cannot be written", printed)
+        (self.folder / "plots").chmod(0o755)
+        # An input that cannot be read, where no log can be made: no folder is.
         feb.write_text('<febio_spec version="2.5"/>')
+        code, printed = self.call("-i", feb, "-o", self.folder / "none" / "new.log")
+        self.assertEqual((code, (self.folder / "none").exists()), (1, False))
+        self.assertIn("its log cannot be written", printed)
         self.folder.chmod(0o555)
         self.addCleanup(self.folder.chmod, 0o755)
         code, printed = self.call("-i", feb, "-o", self.folder / "new.log")
@@ -490,6 +516,19 @@ class Arguments(InAFolder):
             self.assertEqual(len(said), 2, said)
             self.assertIn("heat flux", said[0])
             self.assertIn("volume", said[1])
+
+    def test_the_name_of_a_folder_in_the_input(self):
+        """`file="keep/"` of the log and the plot file: `keep` is not written over."""
+        keep = self.folder / "keep"
+        keep.write_text("unrelated")
+        for tag in ('<plotfile type="febio">', "<logfile>"):
+            with self.subTest(tag):
+                feb = self.input("bk_levels_mixed", (tag, f'{tag[:-1]} file="{keep}/">'))
+                code, printed = self.call("-i", feb, "--device", DEVICE)
+                self.assertEqual(code, 1)
+                self.assertIn(f"cannot be written: {keep}/ (the name of a folder)", printed)
+                self.assertEqual({p.name for p in self.folder.iterdir()}, {feb.name, "keep"})
+                self.assertEqual(keep.read_text(), "unrelated")
 
     def test_the_names_in_the_input(self):
         """`file=` comes over -o and -p (FEBioModel::Input), and the log says so."""

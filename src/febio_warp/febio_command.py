@@ -84,9 +84,20 @@ class NotRun(Exception):
 RENAMED = ("the plot file", "the State of a run that fails", "the State of --dump")
 
 
+def names_a_folder(name) -> bool:
+    """Whether the name ends in a slash (or `/.`), which `Path` drops."""
+    return re.search(r"/(\./?)*$", str(name)) is not None
+
+
 def unwritable(path: Path, renamed: bool = False) -> str:
     """Why the file cannot be written, or "". Like FEBio's fopen, no folder is
-    made. renamed: its writer needs the folder as well."""
+    made and a link is followed. renamed: its writer needs the folder as well,
+    and puts the file in the place of a link."""
+    links = 0
+    while not renamed and os.path.islink(path):
+        path, links = path.parent / os.readlink(path), links + 1
+        if links > 40:
+            return "a link that leads to itself"
     if os.path.isdir(path):
         return "it is a folder"
     if os.path.exists(path):
@@ -169,6 +180,10 @@ class FebioLog:
         else the input's. A restart keeps the files of the run before: the
         name given comes first there, and the others get `.restarted`."""
         given = self.given[tag]
+        name = given if given and (self.restart or not named) else named
+        if name and names_a_folder(name):
+            what = {"logfile": "log", "plotfile": "plot file"}[tag]
+            raise NotRun(f"the {what} cannot be written: {name} (the name of a folder)")
         if given and (self.restart or not named):
             return Path(given)
         if named:
@@ -202,10 +217,10 @@ class FebioLog:
         # (row 8z). FEBio writes the rows of a file it cannot open to the log.
         self.data_files, data = {}, {}
         for record in log_records(model):
-            if record.problem or not record.file:
+            if record.problem or record.file is None:
                 continue
             path = self.input_path.parent / record.file
-            reason = unwritable(path)
+            reason = "the name of a folder" if names_a_folder(record.file) else unwritable(path)
             if reason:
                 self.write(
                     f"FAILED CREATING DATA FILE {path} ({reason}): "
@@ -218,7 +233,7 @@ class FebioLog:
             "the log": self.log_path,
             "the plot file": self.plot_path,
         }
-        if self.plot_path.is_file() or not self.plot_path.exists():  # no name beside a device
+        if os.path.isfile(self.plot_path) or not os.path.exists(self.plot_path):  # no name beside a device
             written["the State of a run that fails"] = self.plot_path.with_suffix(".failed.npz")
         if self.dump is not None:
             written["the State of --dump"] = self.plot_path.with_suffix(".dump.npz")
@@ -235,7 +250,12 @@ class FebioLog:
         # A file the input includes is not read, and such an input is refused.
         read = {"the input": self.input_path}
         if self.restart:
+            from .__main__ import earlier_plot_file
+
             read["the State of --restart"] = self.restart
+            earlier = earlier_plot_file(self.restart)
+            if earlier is not None:
+                read["the plot file of the run before"] = earlier
         check_files(written, read)
         return self.plot_path
 
