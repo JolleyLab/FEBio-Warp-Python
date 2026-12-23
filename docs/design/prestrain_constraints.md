@@ -57,7 +57,9 @@ For the valve and patch work this split is the useful one: the prestrain is foun
 - A prestrain material inside a mixture (FEBio looks at the properties of a part's material as well).
 - A ramp other than 1 with a constraint.
 - Parts on shell domains, and parts on the `warp.fem` route of hex8 and tet4 (`solids="warp.fem"`), whose geometry is by element: the build refuses the constraint there by name. tet4 on the dedicated kernels is built since December 2, 2026 (`ps_gpa_tet4_block`, `ps_in_situ_constraint_tet4_block`: FEBio's 13 and 27 iterations, stress to 4e-12 of the largest value; [elements.md](elements.md), section 6).
-- The density of a prestrained part divided by det Fp per point.
+- The density of a prestrained part divided by det Fp per point: with inertia or a body force on
+  the part it is refused with `prestrain`, and with `in-situ stretch` if `isochoric` is 0
+  ([materials.md](materials.md)).
 
 ## 6. Decision points
 

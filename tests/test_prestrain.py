@@ -71,6 +71,7 @@ from febio_warp.materials.conformance import check_model, sample_states
 from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
 from febio_warp.materials.prestrain import prestrain_elastic
 from febio_warp.model import Record
+from febio_warp.model.activity import records_and_steps
 from febio_warp.sensitivity.adjoint import (
     accumulate_parameter_gradients,
     adjoint_solve,
@@ -304,6 +305,58 @@ class BindingTests(unittest.TestCase):
         bound, issues = bind_material(material("prestrain elastic", bad))
         self.assertIsNone(bound)
         self.assertTrue(any("out of range" in i.note for i in issues))
+
+    def test_a_volume_changing_prestrain_is_refused_where_the_density_is_used(self):
+        """FEPrestrainElastic::Density divides by det Fp, and the mass here
+        does not: refused with inertia or a body force, runnable without."""
+        isochoric = np.diag([1.25, 0.8, 1.0])
+        shear = np.eye(3) + 0.3 * np.eye(3, k=1)
+
+        def in_situ(isochoric):
+            _, model = load("ps_in_situ_constraint_block")
+            constraint = next(r for r, _ in records_and_steps(model, "constraint") if r.type == "in-situ stretch")
+            constraint.set("isochoric", isochoric)
+            return model
+
+        def constant(F, ramp=1.0, lc=None):
+            _, model = load("ps_neo_hookean_point")
+            prestrain = model.materials[0].params.child("prestrain")
+            prestrain.set("F0", np.asarray(F).ravel())
+            prestrain.set("ramp", ramp)
+            if lc:
+                prestrain.child("ramp").attrs["lc"] = str(model.load_controllers[0].id)
+            return model
+
+        def mapped(scale):
+            """F0 per element, of determinant 1 in the input, times `scale`."""
+            _, model = load("ps_block_held")
+            model.materials[0].params.child("prestrain").child("ramp").attrs.pop("lc")
+            data = next(r for r in model.mesh_data if r.attrs.get("name") == "F0_map")
+            data.value = scale * data.value
+            return model
+
+        weight = Record("body_load", {"type": "const"}, None, [Record("z", {}, 1.0)])
+        for name, model, expected in (
+            ("constant", constant(F0), True),
+            ("isochoric", constant(isochoric), False),
+            ("isochoric, part of the ramp", constant(isochoric, ramp=0.5), True),
+            ("isochoric, ramp on a curve", constant(isochoric, lc=True), True),
+            ("constant, ramp on a curve", constant(F0, lc=True), True),
+            ("simple shear, ramp on a curve", constant(shear, lc=True), False),
+            ("isochoric map", mapped(1.0), False),
+            ("map", mapped(1.05), True),
+            ("prestrain constraint", load("ps_gpa_block")[1], True),
+            ("in-situ constraint, isochoric", in_situ(1), False),
+            ("in-situ constraint, not isochoric", in_situ(0), True),
+        ):
+            with self.subTest(prestrain=name):
+                self.assertTrue(inspect_model(model).runnable)
+                model.loads.append(weight)
+                self.assertEqual(inspect_model(model).runnable, not expected)
+                model.loads.remove(weight)
+                model.steps[0].control.set("analysis", "DYNAMIC")
+                missing = inspect_model(model).missing()
+                self.assertEqual([e.febio_name for e in missing], ["density"] * expected)
 
     def test_a_map_needs_a_row_for_every_element(self):
         _, model = load("ps_block_held")
@@ -730,6 +783,13 @@ class ConstraintAcrossARestart(unittest.TestCase):
         np.testing.assert_allclose(system.augmentations[0].correction(), correction, rtol=0, atol=1e-9)
 
 
+def mass_of_the_input():
+    """Runs a dynamic prestrained part with the density of the input. It is
+    refused, since FEBio divides it by det Fp; the tests here hold this code
+    against itself, for which the mass only has to be the same."""
+    return unittest.mock.patch("febio_warp.compiled.prestrain_changes_volume", return_value=False)
+
+
 class GradientsThroughAConstraint(unittest.TestCase):
     """Gradients where the States of a run have different corrections, each
     held as its State has it (constraints/prestrain.py, "Gradients"):
@@ -766,7 +826,8 @@ class GradientsThroughAConstraint(unittest.TestCase):
 
     @classmethod
     def system(cls, time_steps, dynamic=False):
-        return build_system(cls.model(time_steps, dynamic), device=DEVICE)
+        with mass_of_the_input():
+            return build_system(cls.model(time_steps, dynamic), device=DEVICE)
 
     def rerun(self, states, at, change, dynamic, cut=None):
         """(system, State `at`) of a run of a fresh system to that State at
@@ -928,7 +989,8 @@ class GradientsThroughAConstraint(unittest.TestCase):
         later = copy.deepcopy(model.steps[0])
         later.control.set("analysis", "DYNAMIC")
         model.steps.append(later)
-        system = build_system(model, device=DEVICE)
+        with mass_of_the_input():
+            system = build_system(model, device=DEVICE)
         _, states = run(system, keep_states=True)
         self.assertEqual([s.step for s in states], [0, 0, 0, 1, 1])
         found = system.augmentations[0].correction().copy()

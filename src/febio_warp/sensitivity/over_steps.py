@@ -118,10 +118,13 @@ from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
 from .adjoint import (
+    VELOCITY_READ,
     add_prescribed_parameter_gradients,
     adjoint_solve,
+    current_weights_reason,
     hold_history,
     leaves_corrections,
+    step_refusals,
     update_holding,
 )
 
@@ -146,6 +149,79 @@ def _predictor_constants(system: System, step: int) -> tuple:
 
 def _history_terms(system: System) -> list:
     return [term for term in system.terms if getattr(term, "history", False)]
+
+
+def _damped(system: System, step: int) -> bool:
+    """Whether a mass damping load acts in the analysis step."""
+    return any(d.steps is None or step in d.steps for d in system.all_damping_loads)
+
+
+def first_step_left(start) -> int:
+    """The place of the first analysis step a run from the State `start`
+    solves a time step of: the one the State is in, unless it is its end.
+    0 for a run from the beginning (None)."""
+    if start is None:
+        return 0
+    end = start.restart.step_end
+    return start.step + (end - start.time <= 1e-12 * max(1.0, abs(end)))
+
+
+def run_refusals(system: System, start: State | None = None, solved: bool = False) -> list:
+    """Why there is no gradient of an output at the end of a run of the
+    system, from the State `start` if any, one reason each: those of the
+    adjoint solve (adjoint.py, `step_refusals`) in the analysis steps that
+    the gradient goes back through, and those of `run_gradient` itself.
+
+    Of a static run whose materials have no history and that has no
+    `relative` condition of a later step that is the last step alone
+    (`parameter_gradient`). In any other run `run_gradient` goes back from
+    the last step through each that reads the one before it: a dynamic step,
+    every step where a material has history, and one with a `relative`
+    condition of its own. The system is left in the step it was set to.
+
+    solved: The run is over and the system at its last State. Then a contact
+    law with the weights of FEBio 4.13.0 is asked for too, which is refused
+    at a State with pairs (`refuse_current_weights`): at the last State for
+    one adjoint solve, and in a sweep over steps wherever the law acts, since
+    whether another State had pairs is not kept. Before the run it is left
+    to the gradient functions."""
+    in_use, count = system.step, len(system.model.steps)
+    first, last = first_step_left(start), count - 1
+    if first > last:
+        return []
+    per_step = system.step_time_integration or [system.time_integration] * count
+    dynamic = [ti is not None for ti in per_step]
+    history = any(getattr(term, "history", False) for term in system.all_terms)
+    declared = lambda i: any(p.relative and p.declared == i for p in system.fields.steps[i].prescribed) and i > 0
+    through = history or any(dynamic[first:]) or system.fields.relative_in_a_step()
+    through = through or (start is not None and start.v is not None)
+    why = []
+    try:
+        for i in range(last, first - 1, -1):
+            system.set_step(i)
+            why += [text for text in step_refusals(system, through) if text not in why]
+            for term in system.terms if solved else ():
+                if getattr(term, "tier", None) == "febio-4.13" and (through or term.pairs):
+                    text = current_weights_reason(term)
+                    text += " (said without a look at which States have pairs)" if through and not term.pairs else ""
+                    why += [text] if text not in why else []
+            between = any(dynamic[:i]) and any(dynamic[i + 1 :])  # passes a velocity back through a static step
+            if not (through and (history or dynamic[i] or declared(i) or between)):
+                break
+        else:
+            if start is not None and start.step == first and start.restart.completed > 0 and declared(first):
+                why.append(
+                    "the run starts inside a step with a relative condition; the state its offset was read at is not "
+                    "among its states, so that path of the gradient cannot be followed"
+                )
+    finally:
+        system.set_step(in_use)
+    # run_gradient refuses a list with such a step anywhere in it, the start's included.
+    velocity = any(not dynamic[i] and any(dynamic[:i]) and _damped(system, i) for i in range(first, count))
+    velocity = velocity or (start is not None and start.v_material is not None and _damped(system, start.step))
+    if through and velocity and VELOCITY_READ not in why:
+        why.append(VELOCITY_READ)
+    return why
 
 
 def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
@@ -462,13 +538,9 @@ def run_gradient(
         )
     # A static step after a dynamic one is followed (below), but for a mass
     # damping load acting in it, which reads the velocity the dynamic step left.
-    acting = lambda step: any(d.steps is None or step in d.steps for d in system.all_damping_loads)
     for s in states:
-        if s.v_material is not None and acting(s.step):
-            raise NotImplementedError(
-                "gradients through a static step that follows a dynamic one with a mass damping load acting in "
-                "it are not built: the load reads the velocity the dynamic step left (State.v_material)"
-            )
+        if s.v_material is not None and _damped(system, s.step):
+            raise NotImplementedError(VELOCITY_READ)
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)

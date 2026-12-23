@@ -267,7 +267,7 @@ adjoint refuses the rigid system.
 FEBio writes each state as it converges, so a failed run leaves the states before the failure.
 Here, on any exit that is not a normal end, the run attaches the states to the exception
 (`err.results`) with the last converged State (`err.state`); the command line writes the plot file,
-the log data and `<output stem>.failed.npz`, says so, and raises ([run_path.md](run_path.md),
+the log data, `<output stem>.failed.npz` and, for a run file, the run's record, says so, and raises ([run_path.md](run_path.md),
 section 3, "What a run hands back"). No VTKHDF or axial force file then
 (`tests/test_run_path.py`, `FailedRun`; `tests/test_run_handback.py`, `CommandLine`).
 

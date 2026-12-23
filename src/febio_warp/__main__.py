@@ -34,6 +34,10 @@ With `--dtol`, `--etol`, `--rtol`, `--dtmax` or `--first-step`, `run` sets that
 value in every analysis step it solves, over the input and over a run file's
 [control] and [step.N] (runfile.py, `apply`).
 
+A run of a run file also writes its record, `<output stem>.run.json`: the files,
+the settings as written and as run, the counts, and whether a gradient may be
+taken with them (run_record.py). An input given by itself has none.
+
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
 beside the plot file, and to a cell array of the VTKHDF file if one is written
@@ -91,34 +95,65 @@ def unused_areas(model) -> tuple:
     return tuple(unused)
 
 
-def write_partial(model, err, out, log_path, system=None, source=None, say=print, data_files=None) -> None:
+def write_partial(model, err, out, log_path, system=None, source=None, say=print, data_files=None, record=None) -> None:
     """What a run that did not end normally had: the plot file and the log
     data of its states, and its last converged State beside them as
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
-    to continue the run. Said in one line. The error that stopped the run
+    to continue the run; and the record of a run file's run (`record`,
+    run_record.py, or None). Said in one line. The error that stopped the run
     goes on whatever happens here: a write that fails is said, not raised."""
     from .io import write_xplt
     from .io.state_file import write_state
     from .output.logdata import write_logfile
 
-    written = []
+    written, failed = [], None
     results = getattr(err, "results", None)
     state = getattr(err, "state", None)
     try:
         if results is not None and results.states:
             write_xplt(model, results, out)
+            if record is not None:
+                record.output = out
             written.append(f"{out} with the {len(results.plotted)} states before it")
         if results is not None and log_path is not None:
             written += [str(path) for path in write_logfile(model, results, log_path, True, data_files)]
         if state is not None:
-            failed = Path(out).with_suffix(".failed.npz")
-            write_state(failed, state, system, source=source, failed=True)
+            path = Path(out).with_suffix(".failed.npz")
+            failed = write_state(path, state, system, source=source, failed=True)
             written.append(f"{failed} with the last converged State, at time {state.time:g}")
     except Exception as failure:
         # The error of the run is the one that goes on; this one is said.
         written.append(f"nothing more: {failure!r}")
+    if record is not None:
+        try:
+            written.append(str(record.write(results, err, failed)))
+        except Exception as failure:
+            written.append(f"no record: {failure!r}")
     what = type(err).__name__
     say(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
+
+
+def write_record(record, results, say, quiet=False) -> bool:
+    """Write the record of a run that completed (run_record.py); whether it
+    was written. A failure is said and not raised: the plot file and the
+    log data are still to be written, or are."""
+    try:
+        path = record.write(results)
+    except Exception as failure:
+        say(f"no record: {failure!r}")
+        return False
+    if not quiet:
+        say(f"wrote {path}")
+    return True
+
+
+def given_options(args) -> dict:
+    """The options of `run` that were given, by name, for the run's record."""
+    switches = ("overwrite_log", "axial_force", "febio")
+    left_out = lambda name, value: value is None or name in ("command", "input") or (name in switches and not value)
+    # A file as a path from the root, for the record to shorten (run_record.py, `shareable`).
+    given = {name: value for name, value in vars(args).items() if not left_out(name, value)}
+    return {k: Path(v).absolute() if k in ("output", "vtkhdf", "restart") else v for k, v in given.items()}
 
 
 def command_parser() -> argparse.ArgumentParser:
@@ -348,7 +383,7 @@ def main(argv=None, log=None):
     from .io import read_feb, write_vtkhdf, write_xplt
     from .runfile import STEP_FLAGS, RunFileError, apply, load
 
-    run_file = None
+    run_file, before = None, None
     if args.input.lower().endswith(".toml"):
         try:
             run_file = load(args.input)
@@ -357,6 +392,10 @@ def main(argv=None, log=None):
             return 2
         model = read_feb(str(run_file.input))
         print(f"Run file {run_file.path}: input {run_file.input}")
+        if args.command == "run":
+            from .run_record import step_values
+
+            before = step_values(model)
     else:
         model = read_feb(args.input)
     try:
@@ -558,6 +597,8 @@ def main(argv=None, log=None):
             read["the reference"] = run_file.reference
         for t in run_file.keep:
             written[f"the State kept at time {t:g}"] = KeptStates.path(out, t)
+        if "the State of a run that fails" in written:  # no record beside a device either
+            written["the record"] = Path(out).with_suffix(".run.json")
     there = []
     for what, path in written.items() if restart is not None else ():
         if Path(path).is_file():
@@ -612,7 +653,7 @@ def main(argv=None, log=None):
     from .results import Results
 
     results = Results(log_states=[])
-    on_state = None
+    on_state, record = None, None
     if dump is not None:
         from .io.state_file import write_state
 
@@ -631,6 +672,8 @@ def main(argv=None, log=None):
             write_state(dump_path, state, system, source=source)
             if results.states:
                 write_xplt(model, results, out)
+                if record is not None:
+                    record.output = out
             if write_log:
                 write_logfile(model, results, log_path, True, data_files)
             say(f"dump: wrote {dump_path} at time {state.time:g}")
@@ -642,6 +685,14 @@ def main(argv=None, log=None):
         kept = on_state = KeptStates(
             run_file.keep, out, lambda path, state: write_kept(path, state, system, source=source), then=on_state
         )
+
+    if "the record" in written:
+        from .run_record import RunRecord
+
+        record = RunRecord(run_file, given_options(args), before, system, settings, preset, out, restart)
+        if kept is not None:
+            record.kept = kept.written
+        record.begin(start)
 
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
@@ -659,15 +710,26 @@ def main(argv=None, log=None):
         # plot file of the states before the failure. Here they are written
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
-        write_partial(model, err, out, log_path if write_log else None, system, source, say, data_files)
+        if record is not None:
+            record.end()
+        write_partial(model, err, out, log_path if write_log else None, system, source, say, data_files, record)
         for line in kept.missing(getattr(err, "converged_time", None) or 0.0) if kept is not None else ():
             say(line)
         raise
     finally:
         if on_main:
             signal.signal(signal.SIGTERM, previous)
+    if record is not None:
+        record.end()
+        # Before the files, so that one that cannot be written leaves the record
+        # of a completed run; again with the plot file.
+        write_record(record, results, say, quiet=True)
     write_xplt(model, results, out)
     say(f"wrote {out}")
+    recorded = True
+    if record is not None:
+        record.output = out
+        recorded = write_record(record, results, say)
     if write_log:
         for written in write_logfile(model, results, log_path, True, data_files):
             say(f"wrote {written}")
@@ -687,7 +749,7 @@ def main(argv=None, log=None):
     if kept is not None and kept.missing():
         say("\n".join(kept.missing()))
         return FILE_MISSING
-    return COMPLETED
+    return COMPLETED if recorded else FILE_MISSING
 
 
 if __name__ == "__main__":

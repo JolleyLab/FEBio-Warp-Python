@@ -6,8 +6,8 @@ sweep.
 
 The input is the one of mitral_closure.py and closure_gradient.py (FEBio
 model repository, project 134): 7,200 quad4 shells, 100 chord springs,
-pressure, mass damping, leaflet self-contact, dynamic; run here with the
-smooth contact tier. Then:
+pressure, mass damping, leaflet self-contact, dynamic; run here on the
+`febio_warp` preset (analysis/choices.py), with its smooth contact tier. Then:
 
 1. One reverse sweep (sensitivity/over_steps.py) for one scalar output, a
    random weight on every displacement component at the end of the run: its
@@ -21,7 +21,9 @@ smooth contact tier. Then:
    against the gradient of the reverse sweep), and the singular values of
    the Jacobian are printed.
 
-findings/2026-11-30_forward-sweep-cost-closure.md records these numbers.
+findings/2026-11-30_forward-sweep-cost-closure.md records an earlier run. On
+this preset the closure takes 254 steps, and the columns agree with the reverse
+sweep to 6e-12 of the largest gradient entry.
 
     uv run examples/valve/closure_jacobian.py [device] [largest number of directions]
 
@@ -36,6 +38,7 @@ import time
 import numpy as np
 import warp as wp
 
+from febio_warp.analysis.choices import FEBIO_WARP
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.sensitivity import forward
@@ -49,7 +52,7 @@ CASE = ROOT / "references" / "febio" / "originals" / "cardiofem" / "valve_pressu
 
 def main(device="cuda:0", most=None, log=print):
     wp.config.quiet = True
-    system = build_system(read_feb(CASE / "mitral_p2prolapse.feb"), device=device, contact="smooth")
+    system = build_system(read_feb(CASE / "mitral_p2prolapse.feb"), device=device, **FEBIO_WARP)
     start = time.perf_counter()
     _, states = run(system, linear_solver="cudss", keep_states=True)
     log(f"{3 * system.n} unknowns; closure: {len(states) - 1} steps, {time.perf_counter() - start:.1f} s")

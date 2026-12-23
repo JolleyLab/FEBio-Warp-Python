@@ -56,7 +56,7 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 - Run the GPU comprehensive tier locally with the `gpu` extra installed (`uv sync --extra dev --extra gpu`; see `tests/README.md`, "GPU runs"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
 - Verify that a regression test fails without the fix before committing.
 - Code that implements mechanics also found in FEBio is tested against an FEBio reference from the same input. Record the quantity compared, the tolerance and the FEBio version.
-- Code meant to be differentiable includes a gradient check (for example `wp.Tape` against finite differences).
+- Code meant to be differentiable includes a gradient check (for example `wp.Tape` against finite differences). A reverse pass applies each term under the same conditions as the forward code it differentiates (step type, start time, restart from a saved State).
 - Use `np.testing.assert_allclose()` instead of `np.allclose()` so failures report the difference.
 - Skip tests that cannot run in an environment (no CUDA device, missing optional dependency) with a `unittest` skip decorator. Do not leave them out silently.
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` in test files.
