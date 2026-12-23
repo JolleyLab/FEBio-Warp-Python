@@ -83,7 +83,10 @@ def chord_tension_gradient(
         weights: {truss part name: one weight per truss, or one number}.
         linear_solver: As for the forward run.
         start_fixed: As for `run_gradient`, for a run with a dynamic step
-            continued from a saved State.
+            continued from a saved State: that State counts as not depending
+            on the parameters, so the result is not the gradient of the
+            whole run. With a single State only the direct part is left,
+            what the tension itself reads of the parameters.
 
     Returns:
         (J, gradients), the gradients keyed like `system.parameters()`.

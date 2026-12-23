@@ -172,6 +172,25 @@ class FromASavedState(Sweeps):
         jacobian = displacement_jacobian(system, states, directions, linear_solver="direct", start_fixed=True)
         self.assertEqual(jacobian.shape, (3 * system.n, 3))
 
+    def test_a_single_state_leaves_the_direct_part(self):
+        """What the message and the docstrings say of it: nothing of the run
+        is left, only what the tension reads of the area at fixed nodes."""
+        system = trusses()
+        last = states_of(system)[-1]
+        weights = {"Chords": np.array([1.0, -0.5, 2.0])}
+        with self.assertRaisesRegex(ValueError, "not the gradient of the whole run(.|\n)*only the direct part"):
+            chord_tension_gradient(system, [last], weights, "direct")
+        _, gradients = chord_tension_gradient(system, [last], weights, "direct", start_fixed=True)
+        area = system.parameters()["Chords.area"]
+        base, ends = area.numpy().copy(), []
+        for factor in (1.0 + 1e-4, 1.0 - 1e-4):
+            area.assign(base * np.array([1.0, factor, 1.0]))
+            ends.append(chord_tension(system, last, weights))
+        area.assign(base)
+        np.testing.assert_allclose(gradients["Chords.area"][1], (ends[0] - ends[1]) / (2e-4 * base[1]), rtol=TOLERANCE)
+        alone = run_gradient(system, [last], {-1: np.ones((system.n, 3))}, "direct", start_fixed=True)
+        self.assertEqual(max(abs(g).max() for g in alone.values()), 0.0)
+
 
 class WhatIsRefused(unittest.TestCase):
     def refused(self, system, states, message, **options):

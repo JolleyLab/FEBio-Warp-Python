@@ -847,9 +847,11 @@ def run_sensitivity(
         steps: As for `parameter_sensitivity`.
         share: As for `parameter_sensitivity`.
         say: Optional callable for one line per step.
-        start_fixed: As for `run_gradient`: hold the first State fixed.
-            Required for a list that begins at a saved State the rest
-            depends on (`start_matters`).
+        start_fixed: As for `run_gradient`: count the first State as not
+            depending on the parameters. The columns are then those of the
+            run from that State on, not of the whole run, and with a single
+            State they are zero. Required for a list that begins at a saved
+            State the rest depends on (`start_matters`).
 
     Returns:
         A dict from each index of `at`, as given, to a host array
@@ -1081,7 +1083,8 @@ def displacement_jacobian(
         at: Index of the state the outputs are read at.
         linear_solver: As for the forward run.
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
-            `parameter_sensitivity`; `start_fixed` of `run_sensitivity`.
+            `parameter_sensitivity`; `start_fixed` of `run_sensitivity`,
+            with which the result is not that of the whole run.
 
     Returns:
         A host array (3 * n_outputs, n_directions): row 3 e + c is component
@@ -1135,7 +1138,8 @@ def output_jacobian(
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
             `parameter_sensitivity`; `rel_step`, `stencil` and `steps` are
             also those of the difference of the output; `start_fixed` of
-            `run_sensitivity`.
+            `run_sensitivity`, with which the result is not that of the
+            whole run, and with a single State the direct part alone.
 
     Returns:
         A host array (n_outputs, n_directions), the outputs flattened.

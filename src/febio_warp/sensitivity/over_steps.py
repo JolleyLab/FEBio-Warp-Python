@@ -241,8 +241,10 @@ def check_beginning(system: System, states: list, start_fixed: bool, sweep: str,
     if not start_fixed:
         raise ValueError(
             f"{sweep}: the States begin at a saved State (time {first.time:g}) and not at the beginning of the run, so "
-            "the derivative leaves out what the parameter did before it: pass start_fixed=True for the derivative "
-            "with that State held fixed, or every State of the whole run"
+            "the derivative leaves out what the parameter did before it. For the gradient of the whole run, pass every "
+            "State of the whole run. start_fixed=True counts the saved State as not depending on the parameters: the "
+            "result is the derivative of the run from there on, not the gradient of the whole run, and with a single "
+            "State only the direct part is left, what the output itself reads of the parameters"
         )
     return False
 
@@ -419,9 +421,13 @@ def run_gradient(
             a dict from the index of a state to {term name: (points, state
             size) host array}, the derivative with respect to the history
             that state ended with.
-        start_fixed: Hold the first State fixed: the derivative of the run
-            continued from it, without what the parameter did before it.
-            Required for a list that begins at a saved State the rest
+        start_fixed: Count the first State as not depending on the
+            parameters. The result is then the derivative of the run from
+            that State on and not the gradient of the whole run, which needs
+            every State of it. With a single State nothing of the run is
+            left: the result is zero, and a function that adds the direct
+            part of its output (`chord_tension_gradient`) returns that part
+            alone. Required for a list that begins at a saved State the rest
             depends on (`start_matters`). With a list that begins at time
             zero it holds the initial accelerations.
 
