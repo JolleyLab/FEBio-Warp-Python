@@ -125,13 +125,18 @@ class Fields(unittest.TestCase):
     def test_a_rigid_body_after_a_dynamic_step(self):
         self.stays(self.RIGID)
 
-    # `equilibrate` drops `rotation_total`, the rotations the next time step
-    # composes with. With nothing changed, the nodal rotations of a run
-    # continued from its State end 6e-2 away on this input, of 0.75; the
-    # displacements do not. Remove the mark with the fix.
-    @unittest.expectedFailure
     def test_beams_after_a_dynamic_step(self):
         self.stays(self.BEAMS)
+        # The rotations stay as they are, and as the next time step composes
+        # with: returned as given, and solved again (`balanced` 0). At the
+        # first static State, where the two are 7e-2 apart.
+        system, _ = last_static(self.BEAMS)
+        state = next(s for s in run(system, keep_states=True)[1] if s.a_mass is None)
+        self.assertGreater(np.abs(state.u.numpy() - state.rotation_total.numpy()).max(), 1e-2)
+        for solved in (equilibrate(system, state, balanced=1e-6)[0], equilibrate(system, state, balanced=0.0)[0]):
+            for name in ("u", "rotation_total"):
+                one, two = (getattr(s, name).numpy() for s in (state, solved))
+                np.testing.assert_allclose(two, one, rtol=0, atol=SAME * np.abs(one).max(), err_msg=name)
 
     def test_a_relative_condition(self):
         self.stays(self.RELATIVE)

@@ -260,7 +260,7 @@ def equilibrate(
     if method == "static":
         # What a static step after a dynamic one holds of the motion: the
         # load of `mass damping`, and what the next time step starts from.
-        names = () if dynamic_state else ("v", "a", "v_material", "a_material")
+        names = ("rotation_total",) if dynamic_state else ("rotation_total", "v", "a", "v_material", "a_material")
         kept = {name: wp.clone(x) for name in names if (x := getattr(state, name)) is not None}
         say(
             f"equilibrate at time {state.time:.6g}: static, imbalance {before['imbalance']:.3e}, "
