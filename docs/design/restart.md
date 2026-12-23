@@ -19,7 +19,7 @@ are in [README.md](README.md#the-form-of-a-note).
   hands back its last converged State (section 11).
 - **Refused:** a State without a record, of another mesh, or whose term history does not fit
   (section 12); gradients across a restart where a material has history (section 5); `equilibrate`
-  with a material with history. **Not carried:** the prestrain constraints' corrections (R6).
+  with a material with history.
 
 ## 2. What FEBio does, by our reading
 
@@ -82,6 +82,8 @@ adds:
 | `controller` | `dtp`, `ddt`, `next_must`, `at_must` (`CONTROLLER_STATE`, analysis/steps.py) | `m_dtp`, `m_ddt`, `m_next_must` |
 | `offsets` | Where each `relative` condition of the step started | `m_rval` |
 | `terms` | Each term's `restart_data()`, by restart key | The term's `Serialize` |
+| `equilibrated` | Solved again by `equilibrate` | None |
+| `rigid_outputs` | If the output asks: pose, rates and Euler angles of the rigid bodies, last connector forces (`output/rigid_data.py`). Without them a run warns and starts from rest | `FERigidBody::Serialize`, `FERigidConnector::Serialize` |
 
 Recomputed at a restart, as in FEBio: point data and stresses, the contact pairing of terms without
 history, the tangent and its factors, quasi-Newton updates.
@@ -92,7 +94,8 @@ with augmentation; a truss, and the strain-invariant beam, with a law with histo
 section; the rigid system; the rigid lock; the revolute joint; the linear constraint set; node
 distance; the slide line; `sliding-elastic`, plain or augmented; the sliding pair, with or without
 friction (the projection of each point); `sticky`; `tied-elastic`; `tied-node-on-facet`; the
-edge-to-surface sliding contact.
+edge-to-surface sliding contact; and the corrections Fc of the two
+prestrain constraints (`System.history_holders`).
 
 **Restart keys.** `System.restart_keys()` keys a record by the term's name, with " #2", " #3" and on
 for a repeat, in the order a build of the same input repeats. A key taken twice is refused (R7).
@@ -111,31 +114,31 @@ flowchart LR
 
 1. **The record is made at every converged time step**, where FEBio writes its dump
    (`restart_record` in [analysis/steps.py](../../src/febio_warp/analysis/steps.py)). It also keeps
-   a term that does not act in the State's step but acted before and acts again later.
+   a term that acts again only in a later step.
 2. **`run(system, start=state)`** (`check_start`, then the resume branch of `_run_steps`) sets the
    State's step without activating it again, restores every term's history, the `relative` offsets,
    the `rigid` nodes and the controller, keeps the record's end time, and asks the controller for the
    next step size with the record's `iterations`. A dynamic system that has not run is first updated
    at the State (R13). A run from the start returns every term to how it was built,
-   before the initial accelerations are solved for and again after.
+   before and after the initial accelerations.
 3. **On a term**: `restart_data()` gives host arrays by key, or None; `set_restart_data(data, state)`
    puts them back; `has_history()` and `history_shapes()` say what a State read onto it must hold.
 4. **`equilibrate(system, state, method="auto")`** ([analysis/restart.py](../../src/febio_warp/analysis/restart.py))
    solves at the time of `state` with the system as it now is, from `state`, and returns a State
    with the same record.
    - `"static"`: Newton on the static equations with the step's settings; a dynamic state comes back
-     at rest.
+     at rest, a static one after a dynamic step with the velocities it holds.
    - `"dynamic"`: the step goes on past its end in time steps of the State's `dt`, loads following
      their curves, until the static imbalance has fallen to `rest_tol` times its value at the start,
      or `max_time_steps`. Relative, since an absolute level stopped after one time step
      ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)).
-   - `"auto"`: static for a static state or a dynamic one at rest (`motion` of `rest_measures`, the
-     inertial and damping forces over the internal forces, below `rest_tol`), else dynamic.
+   - `"auto"`: static for a static state or a dynamic one at rest (`motion` of
+     `rest_measures` below `rest_tol`), else dynamic.
    - A state in balance is returned as it is. A failed solve rolls back and raises; no retry.
 5. **What a restart may change.** Editing `system.model` between two runs does what FEBio's
    `Control` and `LoadData` do. As in FEBio, `time_steps` does not move a continued step's end; a
    new `step_size` applies at once without a time stepper, while with one the restored controller
-   decides. Steps may be added (section 12).
+   decides.
 
 The differences from FEBio are rows 25, 26 and 27 of [deviations.md](deviations.md); `equilibrate`
 is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
@@ -151,21 +154,21 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
   wrong for an equilibrium. Valid where the run is at rest, the static stiffness is not singular, and
   the end state does not depend on the path. `Gradient` holds it against the sweep.
 - **A sweep over a continued run without history** goes through the States before and after the
-  start as one run, if the parameters were the same. Joining a sweep over the continuation alone to
-  a static adjoint at the start is not built.
+  start as one run, if the parameters were the same; from the start on, see
+  [sensitivity.md](sensitivity.md), section 5. Joining that to a static adjoint is not built.
 - **Across a restart with history: refused.** A continued run restores history by value, a new array
   the sweep cannot differentiate through, and a State read from a file holds no `State.history`.
   `_check_history_passes` ([sensitivity/over_steps.py](../../src/febio_warp/sensitivity/over_steps.py))
-  raises `NotImplementedError`, naming the term and saying to run again from the start with
-  `keep_states=True`, for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
+  raises `NotImplementedError` for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
   `AcrossARestart`, `ForwardAcrossARestart`).
-- Terms whose `adjoint_ready` is False (sticky and the other anchored terms, among others) stay
-  refused in any gradient.
+- **With a prestrain constraint**, a gradient holds each State's own corrections: not the derivative of a run that updates them (`GradientsThroughAConstraint`).
+- Terms whose `adjoint_ready` is False are refused, but for those the reverse sweep holds
+  ([sensitivity.md](sensitivity.md), section 14).
 
 ## 6. Path dependence
 
 `equilibrate` and a run from the start find the same state where the changed model has one
-equilibrium at that load, and can find different converged states where it has several:
+equilibrium at that load and the run comes to rest, and can differ where it has several:
 
 - **Sticky contact.** A node that attached stays attached; `equilibrate` keeps the given state's
   attachments, a run from the start may attach others. `tests/test_equilibrate.py`,
@@ -174,7 +177,9 @@ equilibrium at that load, and can find different converged states where it has s
   run from the start follows the load history.
 - **A slack member has no stiffness**, so a static solve can fail where the dynamic run, with mass,
   passes. The run names the cause (`slack_junction_note`).
-- **Dynamics.** A dynamic end state is an equilibrium only if the run came to rest.
+- **Mass damping in a static step after a dynamic one** ([steps.md](steps.md), section 13).
+  `equilibrate` keeps the given state's velocity; a run from the start ends its dynamic step with
+  another.
 
 ## 7. Decision points
 
@@ -193,15 +198,13 @@ equilibrium at that load, and can find different converged states where it has s
 
 ## 8. Tests
 
-The reference is this code's own uninterrupted run; FEBio's restart is not compared. Tolerances are
-in the tests. `tests/test_restart.py` continues runs of every kind of step, contact and element
-from kept States and files; `tests/test_equilibrate.py` holds `equilibrate`, path dependence and the
+The reference is this code's own uninterrupted run. `tests/test_restart.py` continues every kind of
+step, contact and element from States and files; `tests/test_equilibrate.py` holds `equilibrate`, path dependence and the
 gradients. The others are named in sections 10 to 13.
 
 ## 9. What is built
 
-Everything in sections 3 to 5 and 10 to 13, in the files they name, held by the tests of section 8.
-**Not built:** FEBio's dump as a format; the prestrain constraints over a restart (R6); a static
+Sections 3 to 5 and 10 to 13. **Not built:** FEBio's dump as a format; a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
 with a material with history; a retry inside `equilibrate`; a rest test by displacement; gradients
@@ -220,8 +223,7 @@ constraints (`System.augmentations`), which keep their corrections at a converge
 failed attempt left: the points of a `linear-beam` with `beam_retry="febio"`, the default
 ([deviations.md](deviations.md), row 8l); the penalties `auto_penalty` raised in a rigid lock or
 revolute joint (parameters: `FEParamContainer::Serialize`); the facet of an edge node of
-edge-to-surface sliding contact. The rigid lock's and revolute joint's multipliers, which FEBio's
-dump restores, are kept too: D2, open.
+edge-to-surface sliding contact. The multipliers of D2, which FEBio's dump restores, are kept too.
 
 **The test**, `tests/test_retry_path.py`: `system.fault = Fault(...)`
 ([solvers/nonlinear/newton.py](../../src/febio_warp/solvers/nonlinear/newton.py); for tests only)
@@ -252,18 +254,19 @@ bit, but for D2's terms (`HELD`).
 Every exit of `run` that is not a normal end hands back the last converged State with its record
 (`err.state`, from which `run(system, start=err.state)` continues), the counts and the Results so
 far; the command line writes them, with `<output stem>.failed.npz`. Detail in
-[run_path.md](run_path.md), section 3, "What a run hands back"; held by `tests/test_run_handback.py`.
+[run_path.md](run_path.md), section 3; held by `tests/test_run_handback.py`.
 
 ## 12. The state file, and restart from the command line
 
 **Format.** `write_state` writes a NumPy `.npz`, read with `allow_pickle` off: a JSON `meta` (format
 `febio-warp state`, version 2; time, `dt`, step; provenance; structure; the record's values and the
 keys of its arrays) and arrays (`u`, the State's other arrays it has, `offset{k}`,
-`term{k}.{key}`). Versions 1 and 2 are read, 1 with a warning that it has no fingerprint; others are
-refused. `.npz` is added only to a name without a suffix; the path written is returned.
+`term{k}.{key}`, `rigid_output{k}`). Versions 1 and 2 are read, 1 with a warning that it has no
+fingerprint; others are refused. `.npz` is added only to a name without a suffix; the path written
+is returned.
 
 **Whole or not at all** ([io/atomic.py](../../src/febio_warp/io/atomic.py)): a temporary file in
-the same folder, synced, given the permissions a plain write would, and renamed over the target
+the same folder, synced, given a plain write's permissions, and renamed over the target
 (`os.replace`); on any error it is removed and the target left as it was. The plot file and log data
 a dump rewrites go the same way (`replace_file`).
 
@@ -305,7 +308,7 @@ tables (`references/febio_suite/restart_sweep_cpu.json`, `_gpu.json`) are a reco
 | Id | What | Status | Held by |
 | --- | --- | --- | --- |
 | F1 | `sliding-elastic` kept each point's projection over time steps without rollback or record; FEBio's dump has it | Fixed; an older State file of it is refused | "sliding-elastic" in `TERMS`; `tests/test_sliding_elastic_auglag.py` |
-| R6 | The prestrain constraints have no restart data: a continued run starts from the input's corrections | Open: the record and the file take terms only | `test_restart_standing.KNOWN`, an expected failure |
+| R6 | The prestrain constraints had no restart data: a continued run started from the input's corrections | Fixed; an older State file of such a model is refused | Both in `TERMS`; `test_prestrain.ConstraintAcrossARestart` |
 | R7 | Keyed by name, connectors of one kind (named for their class) all got the last one's multipliers | Fixed by restart keys; an older file of such a model is refused | "two revolute joints" in `TERMS`; `Keys`; `tests/test_name_keys.py` |
 | R8 | The mitral closure ended 3.5e-5 mm off after a restart | Closed by R7's fix (two revolute joints) | R7's tests |
 | R9 | GPU restarts of some edge-to-surface inputs ended elsewhere | Not a restart fault: the cuDSS analysis (below) | The GPU rule |

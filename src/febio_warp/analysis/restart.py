@@ -22,8 +22,9 @@ Not in FEBio
 Path dependence
     `equilibrate` and a run from the start agree where the changed model has
     one equilibrium at that load. With sticky contact, members that go
-    slack, or surfaces that may or may not touch, they can converge to
-    different states (docs/design/restart.md, section 6).
+    slack, surfaces that may or may not touch, or mass damping in a static
+    step after a dynamic one, they can converge to different states
+    (docs/design/restart.md, section 6).
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ import warp as wp
 
 from ..assembly.node_positions import refuse_moved
 from ..assembly.system import SolveError, State, System
+from ..output import rigid_data
+from ..sensitivity.adjoint import hold_corrections, leaves_corrections
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
 from .steps import check_linear_solver, chosen_linear_solver, newton_strategy, roll_back
 
@@ -45,6 +48,7 @@ def _norm(x: wp.array) -> float:
     return float(np.sqrt(wp.utils.array_inner(x, x)))
 
 
+@leaves_corrections
 def rest_measures(system: System, state: State) -> dict:
     """How far `state` is from static equilibrium of the system as it now
     is, and how fast it moves.
@@ -52,69 +56,98 @@ def rest_measures(system: System, state: State) -> dict:
     Returns a dict with
 
         imbalance         the norm of the static residual (loads less internal
-                          forces, on the free components) over the norm of
-                          the internal forces. For a converged static state
+                          forces, on the free components, with what acts on
+                          a node of a rigid body or of a linear constraint
+                          carried to what it follows) over the norm of the
+                          internal forces. For a converged static state
                           it is the convergence error, until a parameter is
                           changed; then it is the size of the change in
-                          terms of force
+                          terms of force. In a static step after a dynamic
+                          one, `mass damping` acts on the velocity kept
+                          (`State.v_material`) as a load, as in FEBio
         motion            the norm of the inertial and mass damping forces
-                          (on the free components) over the norm of the
-                          internal forces: how far a state of a dynamic step
-                          is from rest. 0 for a static state. For a
-                          converged state of a dynamic step whose parameters
-                          were not changed since, the same as `imbalance`
+                          (likewise, those of a rigid body included) over
+                          the norm of the internal forces: how far a state
+                          of a dynamic step is from rest. 0 for a static
+                          state. For a converged state of a dynamic step whose
+                          parameters were not changed since, the same as
+                          `imbalance`; with a rigid body only where alpha_m
+                          is 1 (`rhoi` 0 has 2), since the rate of its
+                          angular momentum one time step before is not kept
         internal_force    the norm of the internal forces
         max_velocity      the largest nodal velocity, 0 for a static state
         max_acceleration  the largest nodal acceleration, likewise
 
     The system is set to the step of the state and its terms are brought to
-    the state.
+    the state, which is not changed. A prestrain constraint is read at the
+    corrections of the state, where its record has them.
     """
+    given = state
+    if state.v is not None:
+        # In a static step the rigid bodies write their velocities to the
+        # state they are updated at: to a copy here.
+        state = dataclasses.replace(state, v=wp.clone(state.v), a=wp.clone(state.a))
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
     system.set_step(state.step)
+    _restore_terms(system, state, system.all_terms)
+    hold_corrections(system, state)
     system.update(state)
-    internal, R = zeros(), zeros()
-    for term in system.terms:
-        if term.internal:
-            term.residual(state, None, internal)
-        term.residual(state, None, R)
+    internal = zeros()
+    time_integration = system.time_integration
+    try:
+        # The forces of a static step: no inertia, that of a body or of the
+        # sections of a beam included.
+        system.time_integration = None
+        for term in system.terms:
+            if term.internal:
+                term.residual(state, None, internal)
+        R = system.residual(state)
+    finally:
+        system.time_integration = time_integration
     system.mask(R)
     scale = _norm(internal)
     relative = lambda x: _norm(x) / scale if scale > 0.0 else _norm(x)
     motion = 0.0
-    if system.time_integration is not None and state.a_mass is not None:
-        moving = zeros()
-        system._dynamic_residual(state, moving)
+    if time_integration is not None and state.a_mass is not None:
+        if (rigid := getattr(system, "rigid", None)) is not None:
+            # `update` took the state for the next time step of the bodies,
+            # with no turn: the rate of the angular momentum is that of the
+            # last converged state.
+            rigid.dh = rigid.dhp.copy()
+        moving = system.residual(state)
         system.mask(moving)
-        motion = relative(moving)
+        motion = relative(wp.array(moving.numpy() - R.numpy(), dtype=vec3d, device=system.device))
     largest = lambda x: 0.0 if x is None else float(np.sqrt((x.numpy() ** 2).sum(axis=1).max()))
     return {
         "imbalance": relative(R),
         "motion": motion,
         "internal_force": scale,
-        "max_velocity": largest(state.v),
-        "max_acceleration": largest(state.a),
+        "max_velocity": largest(given.v),
+        "max_acceleration": largest(given.a),
     }
 
 
-def _restore_terms(system: System, state: State) -> None:
+def _restore_terms(system: System, state: State, holders=None) -> None:
     if state.restart is not None:
         keys = system.restart_keys()
-        for term in system.all_terms:
+        for term in system.history_holders() if holders is None else holders:
             term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
 def _with_record(system: System, state: State, source: State) -> State:
     """Give `state` the restart record of `source`, with the history of the
-    terms as they now are, so a run can continue from it."""
+    terms and the rigid outputs as they now are, so a run can continue from
+    it."""
     if source.restart is not None:
         # By restart key, as `_restore_terms` reads it: by name, two
         # revolute joints gave one entry, with the second joint's history,
         # and a run continued from the result gave the first joint the
         # second's multipliers and the second none.
         keys = system.restart_keys()
-        terms = {keys[id(t)]: d for t in system.terms if (d := t.restart_data()) is not None}
-        state.restart = dataclasses.replace(source.restart, terms=terms)
+        acting = [*system.terms, *getattr(system, "augmentations", ())]
+        terms = {keys[id(t)]: d for t in acting if (d := t.restart_data()) is not None}
+        state.restart = dataclasses.replace(source.restart, terms=terms, equilibrated=True)
+        state.restart.rigid_outputs = rigid_data.record(system)
     return state
 
 
@@ -147,7 +180,11 @@ def equilibrate(
         method: "static": Newton on the static equations at the time of
             `state`, with the solver settings of its step. For a state of a
             dynamic step, inertia and mass damping are left out and the
-            result is at rest (zero velocity and acceleration).
+            result is at rest (zero velocity and acceleration). A state of
+            a static step after a dynamic one keeps its velocities, and
+            `mass damping` acts on them as it did in that step: the result is
+            that of the static step run again with the system as it now is,
+            from the end of the dynamic step before the change.
             "dynamic": for a state of a dynamic step. The step goes on from
             `state` in time steps of the size that led to it, with the loads
             following their load curves (which hold their last value past
@@ -207,6 +244,9 @@ def equilibrate(
                 "(run(system, start=state))"
             )
     _restore_terms(system, state)
+    rigid_data.clear(system)
+    if state.restart is not None:
+        rigid_data.restore(system, state, state.restart.rigid_outputs)
     before = rest_measures(system, state)
     if method == "auto":
         method = "dynamic" if dynamic_state and before["motion"] > rest_tol else "static"
@@ -218,18 +258,22 @@ def equilibrate(
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
 
     if method == "static":
+        # What a static step after a dynamic one holds of the motion: the
+        # load of `mass damping`, and what the next time step starts from.
+        names = () if dynamic_state else ("v", "a", "v_material", "a_material")
+        kept = {name: wp.clone(x) for name in names if (x := getattr(state, name)) is not None}
         say(
             f"equilibrate at time {state.time:.6g}: static, imbalance {before['imbalance']:.3e}, "
             f"motion {before['motion']:.3e}"
         )
         if before["imbalance"] < balanced:
-            new = State(state.time, wp.clone(state.u), dt=state.dt, step=state.step)
+            new = State(state.time, wp.clone(state.u), dt=state.dt, step=state.step, **kept)
         else:
             try:
                 # Without time integration the system is that of a static
                 # step: no mass in the residual or the tangent.
                 system.time_integration = None
-                start = State(state.time, state.u, step=state.step)
+                start = State(state.time, state.u, step=state.step, **kept)
                 new, info["iterations"] = solve_step(system, start, state.time, settings, linear_solver, say, strategy)
             except SolveError:
                 roll_back(system)
@@ -237,8 +281,14 @@ def equilibrate(
             finally:
                 system.time_integration = time_integration
             new.dt, new.step = state.dt, state.step
+        # What a term keeps of the motion besides State.v and State.a (the
+        # spin of a rigid body) goes to the restart record too.
+        for term in system.terms:
+            if hasattr(term, "equilibrated"):
+                term.equilibrated(new, at_rest=dynamic_state)
         if dynamic_state:
             new.v, new.a, new.a_mass = zeros(), zeros(), zeros()
+        rigid_data.place(system, new, at_rest=dynamic_state)
         info["after"] = rest_measures(system, new)
         return _with_record(system, new, state), info
 
@@ -257,6 +307,7 @@ def equilibrate(
             roll_back(system)
             raise
         new.step = state.step
+        rigid_data.advance(system, new)
         info["iterations"] += iterations
         info["time_steps"] += 1
         # The terms are at `new` after a converged step, and stay there.

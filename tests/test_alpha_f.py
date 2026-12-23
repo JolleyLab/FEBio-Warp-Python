@@ -48,6 +48,7 @@ from febio_warp.assembly.coloring import check_tangent
 from febio_warp.discretization.fields import FREE
 from febio_warp.io import read_feb
 from febio_warp.sensitivity.check import check_parameter_gradients
+from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
 from febio_warp.sensitivity.forward import run_sensitivity
 from febio_warp.sensitivity.over_steps import run_gradient
 
@@ -423,6 +424,40 @@ class Gradients(unittest.TestCase):
         hex8 with a pressure stepped on at time zero and mass damping."""
         rows = self.check("bk_mass_damping_rhoi05", 5)
         self.assertEqual({r.parameter for r in rows}, {"Part1.material", "pull.pressure", "mass damping.C"})
+
+    def test_chord_tension_is_that_of_the_run(self):
+        """A truss is evaluated at alpha_f x + (1 - alpha_f) x_n, and so is
+        its axial force in the results, as FEBio's truss stress. The gradient
+        is of that force, and reads the displacement before as well."""
+        system = system_of("ch_truss_chords_rhoi05", steps=5, dtol=1e-11)
+        weights = {"Chords": np.array([1.0, 0.5, -0.5, 0.25])}
+        results, states = run(system, keep_states=True)
+        J, gradients = chord_tension_gradient(system, states, weights)
+        of_the_run = results.states[-1].axial_force["Chords"] @ weights["Chords"]
+        np.testing.assert_allclose([J, chord_tension(system, states[-1], weights)], of_the_run, rtol=1e-12)
+        # The force of the same trusses at the end of the time step is another number.
+        self.assertGreater(abs(chord_tension(system, states[-1].at(states[-1].u), weights) / J - 1.0), 1e-3)
+        start = states[2]
+        continued = run(system, keep_states=True, start=start)[1]
+        # The last State alone lacks the one its tension reads; from a saved
+        # State the derivative is that of the continued run.
+        with self.assertRaisesRegex(ValueError, "the State before the last one"):
+            chord_tension_gradient(system, states[-1:], weights)
+        _, from_start = chord_tension_gradient(system, [start, *continued], weights, start_fixed=True)
+        wanted = (("Chords.rest_length", (0,)), ("Chords.area", (1,)), ("Block.material", (0, 0)))
+        for name, begin, found in (("time zero", None, gradients), ("a saved State", start, from_start)):
+            for key, index in wanted:
+                array = system.parameters()[key]
+                base, values = array.numpy().copy(), []
+                for sign in (1.0, -1.0):
+                    moved = base.copy()
+                    moved[index] *= 1.0 + sign * 1e-5
+                    array.assign(moved)
+                    values.append(chord_tension(system, run(system, keep_states=True, start=begin)[1][-1], weights))
+                array.assign(base)
+                expected = (values[0] - values[1]) / (2e-5 * base[index])
+                with self.subTest(begins_at=name, parameter=key):
+                    self.assertLess(abs(found[key][index] - expected), 1e-5 * abs(expected))
 
     def test_reverse_sweep_through_a_material_with_history(self):
         """FEBio's viscoelastic material at alpha_f = 2/3. The update of its

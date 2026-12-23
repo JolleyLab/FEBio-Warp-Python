@@ -91,6 +91,13 @@ class RestartRecord:
     # (FieldTable.offsets; FEBio: m_rval of FEPrescribedNodeSet and
     # FEPrescribedSurface, which it serializes).
     offsets: dict = field(default_factory=dict)
+    # Solved again by `equilibrate` (analysis/restart.py) and not by a time
+    # step of a run: such a State at time zero is not the one a run begins
+    # with (sensitivity/over_steps.py, `begins_the_run`).
+    equilibrated: bool = False
+    # The rigid outputs that lean on the time step before, {name: host
+    # array} (output/rigid_data.py, `record`); empty where none is asked for.
+    rigid_outputs: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -181,6 +188,11 @@ class State:
     # not reset by an augmentation). Set by the Newton loop; read by the
     # edge contact's `seg_up`.
     newton_iteration: int = 0
+    # The first State a continued run keeps (`run(system, start=...)`): the
+    # step and the time of the State it was started from, which is not in the
+    # run's list. The sweeps over a run refuse a list that begins here: its
+    # first time step is missing (sensitivity/over_steps.py). None elsewhere.
+    follows: tuple | None = None
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
@@ -764,15 +776,23 @@ class System:
             self.node_positions = NodePositions(self)
         return self.node_positions
 
+    def history_holders(self) -> list:
+        """What can keep something from one converged state to the next: the
+        terms, and after them the prestrain constraints (`augmentations`,
+        which `build_system` sets), which are not terms but answer the same
+        calls (`restart_data`, `set_restart_data`, `has_history`,
+        `history_shapes`, `steps`)."""
+        return [*self.all_terms, *getattr(self, "augmentations", ())]
+
     def restart_keys(self) -> dict:
-        """The key of each term in a restart record, by the term's id: its
+        """The key of each history holder in a restart record, by its id: its
         name, and for the second and later terms of one name (two rigid
         revolute joints, whose name is that of their class) the name with
-        " #2", " #3" and so on, in the order of `all_terms`, which a system
+        " #2", " #3" and so on, in the order of `history_holders`, which a system
         built from the same input repeats. A record keyed by name alone gave
         both joints the last one's multipliers (Handoff BG, part BG4, R7)."""
         keys, count = {}, {}
-        for term in self.all_terms:
+        for term in self.history_holders():
             count[term.name] = count.get(term.name, 0) + 1
             key = term.name if count[term.name] == 1 else f"{term.name} #{count[term.name]}"
             if key in keys.values():

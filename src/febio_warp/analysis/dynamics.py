@@ -318,20 +318,26 @@ def static_predictor(system: System, state: State, state0: State) -> None:
 
     The formulas are those of `_kinematics` with the displacement of the
     start of the time step, which is how they are evaluated.
+
+    A solve at the time of `state0` (`equilibrate`) is no time step: the
+    nodes keep what they hold.
     """
     n, device = system.n, system.device
     solver = system.model.steps[system.step].control.child("solver")
     beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
     gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device)
-    state.v, state.a = zeros(), zeros()
-    wp.launch(
-        _kinematics,
-        dim=n,
-        inputs=[state0.u, state0.u, state0.v, state0.a, state.dt, beta, gamma, 1.0],
-        outputs=[state.v, state.a, zeros()],
-        device=device,
-    )
+    if state.dt == 0.0:
+        state.v, state.a = wp.clone(state0.v), wp.clone(state0.a)
+    else:
+        state.v, state.a = zeros(), zeros()
+        wp.launch(
+            _kinematics,
+            dim=n,
+            inputs=[state0.u, state0.u, state0.v, state0.a, state.dt, beta, gamma, 1.0],
+            outputs=[state.v, state.a, zeros()],
+            device=device,
+        )
     # The velocity FEBio's solid and shell material points keep: that of
     # the last dynamic update, carried through the static step. With alpha_f
     # below 1 it is the interpolated one (State.domain_v), which is what
