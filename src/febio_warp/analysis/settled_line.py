@@ -13,7 +13,7 @@ them. A check that cannot be made is a line too, never an error.
 from __future__ import annotations
 
 from ..assembly.system import RestartRecord, State
-from .settle import SETTLE_TOL, SettledCheck, _interval, settled
+from .settle import MAX_JUMP, SETTLE_TOL, SettledCheck, _interval, settled
 
 #: How to get an input that ends settled; there is no command for it.
 ASK = 'For an input that ends settled: febio_warp.analysis.settle.write("in.feb", "out.feb")'
@@ -97,6 +97,9 @@ def line(check: SettledCheck) -> str:
         if part.displacement > check.nothing
         else f"in {of}, which has no displacement to compare with"
     )
+    # First order: on a mitral closure 6.6 where the equilibrium was 1.1 away.
+    if part.displacement > check.nothing and part.relative > MAX_JUMP:
+        share += "; from this far a rough figure"
     limit = f"the limit of {100.0 * SETTLE_TOL:g} %"
     said = f"settled: the end, time {check.time:.6g}, is about {part.distance:.2g} from static equilibrium ({share}), "
     if check.within():

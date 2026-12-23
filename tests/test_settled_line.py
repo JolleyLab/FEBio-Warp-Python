@@ -103,6 +103,10 @@ class Words(unittest.TestCase):
         self.assertIn(ASK, line)
         self.assertIn("whether it still moves is not known", self.line(1e-6, None))
 
+    def test_a_distance_from_far_away_is_called_rough(self):
+        self.assertIn("rough figure), over", self.line(0.26, 0.0))
+        self.assertNotIn("rough", self.line(0.01, 0.0))
+
     def test_a_part_with_no_displacement(self):
         self.assertIn("no displacement to compare with), over", self.line(1e-3, 0.0, displacement=0.0))
 
