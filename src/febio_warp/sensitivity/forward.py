@@ -898,6 +898,11 @@ def run_sensitivity(
     # the sweep, or its part after the restart, from virgin material (R12 of
     # docs/design/restart.md). Gradients across a restart are not built.
     _check_history_passes(system, states, with_history, "run_sensitivity")
+    # What is not built is said before `start_fixed` is asked for, which would
+    # not help there.
+    for state in {s.step: s for s in states}.values():
+        with step_of(system, state):
+            _check_terms(system)
     from_rest = check_beginning(system, states, start_fixed, "run_sensitivity", 0 in wanted)
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
