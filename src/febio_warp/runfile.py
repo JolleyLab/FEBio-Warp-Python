@@ -529,6 +529,11 @@ def _why_not(model, index: int, name: str, value, start: dict | None) -> str | N
     return None
 
 
+def _bounds(stepper) -> tuple[float, float]:
+    """dtmin and dtmax of a time stepper, or zeros without one."""
+    return (float(stepper.get("dtmin", 0.0)), float(stepper.get("dtmax", 0.1))) if stepper is not None else (0.0, 0.0)
+
+
 def _above_dtmax(model, step, dtmin: float) -> str | None:
     """Why this dtmin limits no size of the step, or None: TimeStepController
     holds a size at dtmin first and at dtmax after. A dtmax of 0 is no limit."""
@@ -602,7 +607,7 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
     """
     said, asked = [], {}
     steppers = [step.control.child("time_stepper") for step in model.steps]
-    dtmax_read = [float(stepper.get("dtmax", 0.1)) if stepper is not None else 0.0 for stepper in steppers]
+    bounds_read = [_bounds(stepper) for stepper in steppers]
     place = start_of(start) if start is not None else None
     if run_file is not None:
         said += [f"Run file [control]: {line}" for line in apply_control(model, run_file.control)]
@@ -652,8 +657,8 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
             )
     for i, step in enumerate(model.steps):
         stepper = step.control.child("time_stepper")
-        dtmin = float(stepper.get("dtmin", 0.0)) if stepper is not None else 0.0
-        if dtmin > 0 and float(stepper.get("dtmax", 0.1)) != dtmax_read[i] and not stepper.get("dtforce", 0):
+        dtmin, _ = _bounds(stepper)
+        if dtmin > 0 and _bounds(stepper) != bounds_read[i] and not stepper.get("dtforce", 0):
             why = _above_dtmax(model, step, dtmin)
             if why is not None:
                 said.append(f"step {step.id}: its dtmin {dtmin:g} has no effect: {why}")
