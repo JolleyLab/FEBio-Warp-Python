@@ -195,6 +195,7 @@ DOMAINS = {
         "test_cudss_failure.py",
         "test_cudss_guard.py",
         "test_cudss_scaling.py",
+        "test_inertia.py",
         "test_cudss_settings.py",
         "test_cudss_precision.py",
         "test_cudss_refine_auto.py",
@@ -224,6 +225,7 @@ DOMAINS = {
         "test_kill_restart.py",
         "test_restart_standing.py",
         "test_equilibrate.py",
+        "test_settled_state.py",
         "test_equilibrate_dependent.py",
         "test_activity.py",
         "test_step_fields.py",
@@ -248,6 +250,7 @@ DOMAINS = {
         "test_truss_design_gradients.py",
         "test_truss_gradient_table.py",
         "test_equilibrate.py",
+        "test_settled_state.py",
         "test_template_gradient.py",
         "test_valve_gradient.py",
     ),
@@ -358,6 +361,7 @@ CI = (
     "test_cudss_run_options.Eviction",
     # analysis
     "test_dynamics.FebioAgreementTests.test_solid_with_mass_damping",
+    "test_settled_state.AgainstFebio.test_the_block",
     # sensitivity
     "test_sensitivity_over_steps.RunGradientTests.test_load_at_time_zero_and_mass_damping",
     "test_equilibrate.Gradient.test_static_adjoint_at_a_re_equilibrated_state",

@@ -1,0 +1,70 @@
+{
+ "case": "truss_static",
+ "input": "truss_static.feb",
+ "input_sha256": "bd5f400a8c090f53ec208bff6e4e36bbdee78a0072c88b15331194e28158ea80",
+ "febio": {
+  "version": "4.13.0.a2a2bdacd",
+  "build": "source build, Linux, MKL Pardiso, one thread"
+ },
+ "records": [
+  {
+   "data": [
+    "ux",
+    "uy",
+    "uz"
+   ],
+   "items": [
+    3
+   ],
+   "times": [
+    14.9
+   ],
+   "values": [
+    [
+     [
+      0.0,
+      0.0,
+      -2.40592586092
+     ]
+    ]
+   ]
+  },
+  {
+   "data": [
+    "sx",
+    "sy",
+    "sz",
+    "sxy",
+    "syz",
+    "sxz"
+   ],
+   "items": [
+    1,
+    2
+   ],
+   "times": [
+    14.9
+   ],
+   "values": [
+    [
+     [
+      0.707745136408,
+      0.0,
+      0.0139894851829,
+      0.0,
+      0.0,
+      -0.0995037190213
+     ],
+     [
+      0.707745136408,
+      0.0,
+      0.0139894851829,
+      0.0,
+      0.0,
+      0.0995037190213
+     ]
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,61 @@
+{
+ "case": "block_dynamic",
+ "input": "block_dynamic.feb",
+ "input_sha256": "a53af0d003ea51f45681f817bcced11e4bca806fa76d6e9e2dd92e06ffa426ee",
+ "febio": {
+  "version": "4.13.0.a2a2bdacd",
+  "build": "source build, Linux, MKL Pardiso, one thread"
+ },
+ "records": [
+  {
+   "data": [
+    "ux",
+    "uy",
+    "uz"
+   ],
+   "items": [
+    8
+   ],
+   "times": [
+    9.5
+   ],
+   "values": [
+    [
+     [
+      -0.0147280483138,
+      -0.0147280483138,
+      0.0503948584962
+     ]
+    ]
+   ]
+  },
+  {
+   "data": [
+    "sx",
+    "sy",
+    "sz",
+    "sxy",
+    "syz",
+    "sxz"
+   ],
+   "items": [
+    1
+   ],
+   "times": [
+    9.5
+   ],
+   "values": [
+    [
+     [
+      -1.02065110105e-06,
+      -1.02065110167e-06,
+      0.050002697587,
+      3.64270702127e-12,
+      -8.11116710229e-12,
+      -8.11141792045e-12
+     ]
+    ]
+   ]
+  }
+ ]
+}
