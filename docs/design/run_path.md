@@ -160,9 +160,9 @@ and the error; `gradients`; the seconds of the solve, with the dumps written in 
 own with `add_block`. The cuDSS counts are sums over the run, without the maxima, which are the
 process's. It warns of nothing: what count of cut-backs is too many is the reader's to say.
 
-Records are shared with results, so none has an absolute path (`shareable`): a file in the record's
+Records are shared, so none has an absolute path (`shareable`): a file in the record's
 folder or below has its path from there, any other its name alone, in options and error texts too.
-It tells file names, the device (`cuda:0`) and versions; no user or host. What `add_block` adds is as given. Beside
+It tells file names, device (`cuda:0`) and versions, no user or host. What `add_block` adds is as given. Beside
 `/dev/null` there is no record.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
