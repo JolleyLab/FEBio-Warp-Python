@@ -113,7 +113,7 @@ flowchart LR
 
 1. **The record is made at every converged time step**, where FEBio writes its dump
    (`restart_record` in [analysis/steps.py](../../src/febio_warp/analysis/steps.py)). It also keeps
-   a term that does not act in the State's step but acted before and acts again later.
+   a term that acts again only in a later step.
 2. **`run(system, start=state)`** (`check_start`, then the resume branch of `_run_steps`) sets the
    State's step without activating it again, restores every term's history, the `relative` offsets,
    the `rigid` nodes and the controller, keeps the record's end time, and asks the controller for the
@@ -126,13 +126,13 @@ flowchart LR
    solves at the time of `state` with the system as it now is, from `state`, and returns a State
    with the same record.
    - `"static"`: Newton on the static equations with the step's settings; a dynamic state comes back
-     at rest.
+     at rest, a static one after a dynamic step with the velocities it holds.
    - `"dynamic"`: the step goes on past its end in time steps of the State's `dt`, loads following
      their curves, until the static imbalance has fallen to `rest_tol` times its value at the start,
      or `max_time_steps`. Relative, since an absolute level stopped after one time step
      ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)).
-   - `"auto"`: static for a static state or a dynamic one at rest (`motion` of `rest_measures`, the
-     inertial and damping forces over the internal forces, below `rest_tol`), else dynamic.
+   - `"auto"`: static for a static state or a dynamic one at rest (`motion` of
+     `rest_measures` below `rest_tol`), else dynamic.
    - A state in balance is returned as it is. A failed solve rolls back and raises; no retry.
 5. **What a restart may change.** Editing `system.model` between two runs does what FEBio's
    `Control` and `LoadData` do. As in FEBio, `time_steps` does not move a continued step's end; a
@@ -158,17 +158,16 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
 - **Across a restart with history: refused.** A continued run restores history by value, a new array
   the sweep cannot differentiate through, and a State read from a file holds no `State.history`.
   `_check_history_passes` ([sensitivity/over_steps.py](../../src/febio_warp/sensitivity/over_steps.py))
-  raises `NotImplementedError`, naming the term and saying to run again from the start with
-  `keep_states=True`, for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
+  raises `NotImplementedError` for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
   `AcrossARestart`, `ForwardAcrossARestart`).
 - **With a prestrain constraint**, a gradient holds each State's own corrections: not the derivative of a run that updates them (`GradientsThroughAConstraint`).
-- Terms whose `adjoint_ready` is False (sticky and the other anchored terms, among others) stay
-  refused in any gradient.
+- Terms whose `adjoint_ready` is False are refused, but for those the reverse sweep holds
+  ([sensitivity.md](sensitivity.md), section 14).
 
 ## 6. Path dependence
 
 `equilibrate` and a run from the start find the same state where the changed model has one
-equilibrium at that load, and can find different converged states where it has several:
+equilibrium at that load, and can differ where it has several:
 
 - **Sticky contact.** A node that attached stays attached; `equilibrate` keeps the given state's
   attachments, a run from the start may attach others. `tests/test_equilibrate.py`,
@@ -178,6 +177,9 @@ equilibrium at that load, and can find different converged states where it has s
 - **A slack member has no stiffness**, so a static solve can fail where the dynamic run, with mass,
   passes. The run names the cause (`slack_junction_note`).
 - **Dynamics.** A dynamic end state is an equilibrium only if the run came to rest.
+- **Mass damping in a static step after a dynamic one** ([steps.md](steps.md), section 13).
+  `equilibrate` keeps the given state's velocity; a run from the start ends its dynamic step with
+  another.
 
 ## 7. Decision points
 
@@ -221,8 +223,7 @@ constraints (`System.augmentations`), which keep their corrections at a converge
 failed attempt left: the points of a `linear-beam` with `beam_retry="febio"`, the default
 ([deviations.md](deviations.md), row 8l); the penalties `auto_penalty` raised in a rigid lock or
 revolute joint (parameters: `FEParamContainer::Serialize`); the facet of an edge node of
-edge-to-surface sliding contact. The rigid lock's and revolute joint's multipliers, which FEBio's
-dump restores, are kept too: D2, open.
+edge-to-surface sliding contact. The multipliers of D2, which FEBio's dump restores, are kept too.
 
 **The test**, `tests/test_retry_path.py`: `system.fault = Fault(...)`
 ([solvers/nonlinear/newton.py](../../src/febio_warp/solvers/nonlinear/newton.py); for tests only)
@@ -253,7 +254,7 @@ bit, but for D2's terms (`HELD`).
 Every exit of `run` that is not a normal end hands back the last converged State with its record
 (`err.state`, from which `run(system, start=err.state)` continues), the counts and the Results so
 far; the command line writes them, with `<output stem>.failed.npz`. Detail in
-[run_path.md](run_path.md), section 3, "What a run hands back"; held by `tests/test_run_handback.py`.
+[run_path.md](run_path.md), section 3; held by `tests/test_run_handback.py`.
 
 ## 12. The state file, and restart from the command line
 

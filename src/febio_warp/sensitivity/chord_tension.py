@@ -110,7 +110,10 @@ def chord_tension_gradient(
     dJ_du = u.grad.numpy().copy()
     direct = {key: array.grad.numpy().copy() for key, array in params.items()}
     tape.zero()
-    if any(s.v is not None for s in states):
+    # One State of a static step after a dynamic one reads no State before it,
+    # though it keeps velocities. (With mass damping it does: refused.)
+    alone = len(states) == 1 and last.v_material is not None
+    if any(s.v is not None for s in states) and not alone:
         gradients = run_gradient(system, states, {-1: dJ_du}, linear_solver, start_fixed=start_fixed)
     else:
         gradients, _ = parameter_gradient(system, last, dJ_du, linear_solver)

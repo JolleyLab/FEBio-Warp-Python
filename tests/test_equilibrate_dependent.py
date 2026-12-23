@@ -5,7 +5,8 @@ with unknowns, a linear constraint (docs/design/restart.md, section 4).
 
 What acts on a node that follows a body counts at the body, and a body keeps
 its velocities and its spin in the restart record, not in the State alone.
-Also `rest_measures` with linear beams, and with mass damping in a static step.
+Also `rest_measures` with linear beams, and both with mass damping in a static
+step after a dynamic one.
 
 No FEBio reference (row A15 of docs/design/beyond_febio.md). The references
 are the balance of forces, a State at rest in equilibrium that must stay
@@ -20,10 +21,12 @@ inputs of references/small_problems, edited here:
     rl_lock_auglag          two bodies joined by a lock, augmented
     sh_two_step_suture_ring_linear   linear constraints, no body
     bm_static_after_dynamic          linear beams, no body
-    oe_three_field_dynamic_static    mass damping, no body
+    ch_truss_dynamic_static_dynamic, oe_three_field_dynamic_static
+                            mass damping, no body
 """
 
 import pathlib
+import re
 import unittest
 
 import numpy as np
@@ -34,6 +37,8 @@ from febio_warp.analysis.restart import equilibrate, rest_measures
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import State
 from febio_warp.io import read_feb_string
+from febio_warp.sensitivity.adjoint import equilibrium_gradient
+from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
 
 wp.config.quiet = True
 
@@ -94,8 +99,8 @@ def states_of(system, **settings):
     return run(system, keep_states=True, **settings)[1]
 
 
-def stiffen(system, factor=1.2):
-    array = system.parameters()["Part1.material"]
+def stiffen(system, factor=1.2, part="Part1"):
+    array = system.parameters()[f"{part}.material"]
     values = array.numpy().copy()
     values.flat[0] *= factor
     array.assign(values)
@@ -143,17 +148,6 @@ class Imbalance(unittest.TestCase):
         # The multipliers and rotations are those of the State asked for.
         system = built(text_of("rl_lock_auglag"))
         self.assertLess(rest_measures(system, states_of(system)[10])["imbalance"], BALANCED)
-
-    def test_a_static_step_after_a_dynamic_one(self):
-        # The mass damping of the velocity kept from the dynamic step is not
-        # in the static equations `equilibrate` solves, so not in the measure.
-        system = built(text_of("oe_three_field_dynamic_static"))
-        end = states_of(system)[-1]
-        self.assertGreater(np.abs(end.v_material.numpy()).max(), 0.0)
-        measure = rest_measures(system, end)["imbalance"]
-        self.assertGreater(measure, 1e-2)
-        still = rest_measures(system, State(end.time, end.u, step=end.step))["imbalance"]
-        np.testing.assert_allclose(measure, still, rtol=1e-10)
 
 
 class ChangedParameter(unittest.TestCase):
@@ -223,6 +217,64 @@ class BodyState(unittest.TestCase):
         equilibrate(system, state, method="static")
         np.testing.assert_array_equal(state.v.numpy(), v)
         np.testing.assert_array_equal(state.a.numpy(), a)
+
+
+class StaticAfterDynamic(unittest.TestCase):
+    """A static step after a dynamic one: `mass damping` acts in it on the
+    velocity the dynamic step left, a load of that step (docs/design/steps.md,
+    section 13), here on a block (`State.v_material`) and on trusses
+    (`State.v`)."""
+
+    def test_the_static_step_again(self):
+        system = built(text_of("ch_truss_dynamic_static_dynamic"))
+        states = states_of(system)
+        before = [s for s in states if s.step == 0][-1]
+        # The third static time step: the nodal velocity has changed sign, and
+        # the one the block keeps has not.
+        end = [s for s in states if s.step == 1][2]
+        close = {"rtol": 0, "atol": 1e-5 * np.abs(end.u.numpy()).max()}  # 4e-7, Newton's convergence
+        # Nothing changed: the State stays, and so does a run from it.
+        same, info = equilibrate(system, end)
+        self.assertLess(info["before"]["imbalance"], BALANCED)
+        np.testing.assert_allclose(same.u.numpy(), end.u.numpy(), **close)
+        continued = states_of(system, start=same)[-1]
+        np.testing.assert_allclose(continued.u.numpy(), states[-1].u.numpy(), **close)
+        # A stiffer block: the static step again from the same dynamic State.
+        stiffen(system, part="Block")
+        new, _ = equilibrate(system, end)
+        expected = states_of(system, start=before)[2].u.numpy()
+        self.assertGreater(np.abs(expected - end.u.numpy()).max(), 1e-2 * np.abs(expected).max())
+        np.testing.assert_allclose(new.u.numpy(), expected, **close)
+
+    def test_its_gradient_is_refused(self):
+        # The velocity depends on the parameters through the dynamic step.
+        system = built(text_of("oe_three_field_dynamic_static"))
+        end = states_of(system)[-1]
+        with self.assertRaisesRegex(NotImplementedError, "mass damping"):
+            equilibrium_gradient(system, end, np.ones((system.n, 3)))
+
+    def test_the_tension_gradient_without_damping(self):
+        # Such a State reads none before it, though it keeps velocities: its
+        # chord tension has the gradient of a static State.
+        text = text_of("ch_truss_dynamic_static_dynamic")
+        text, removed = re.subn(r'<body_load[^>]*type="mass damping">.*?</body_load>', "", text, flags=re.S)
+        self.assertEqual(removed, 2)
+        system = built(text)
+        end = [s for s in states_of(system) if s.step == 1][-1]
+        weights, h = {"Chords": 1.0}, 1e-4
+        array = system.parameters()["Block.material"]
+        values = array.numpy().copy()
+        tensions = []
+        for factor in (1.0 + h, 1.0 - h, 1.0):
+            array.assign(values)
+            stiffen(system, factor, part="Block")
+            state, _ = equilibrate(system, end)
+            tensions.append(chord_tension(system, state, weights))
+        expected = (tensions[0] - tensions[1]) / (2.0 * h * values.flat[0])
+        self.assertIsNotNone(state.v)
+        for one in (state, end):
+            gradient = chord_tension_gradient(system, [one], weights)[1]["Block.material"].flat[0]
+            np.testing.assert_allclose(gradient, expected, rtol=1e-4)
 
 
 if __name__ == "__main__":

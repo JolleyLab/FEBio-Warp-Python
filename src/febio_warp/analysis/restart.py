@@ -22,8 +22,9 @@ Not in FEBio
 Path dependence
     `equilibrate` and a run from the start agree where the changed model has
     one equilibrium at that load. With sticky contact, members that go
-    slack, or surfaces that may or may not touch, they can converge to
-    different states (docs/design/restart.md, section 6).
+    slack, surfaces that may or may not touch, or mass damping in a static
+    step after a dynamic one, they can converge to different states
+    (docs/design/restart.md, section 6).
 """
 
 from __future__ import annotations
@@ -59,9 +60,9 @@ def rest_measures(system: System, state: State) -> dict:
                           internal forces. For a converged static state
                           it is the convergence error, until a parameter is
                           changed; then it is the size of the change in
-                          terms of force. The mass damping a static step
-                          after a dynamic one takes from the velocity kept
-                          is not counted, as `equilibrate` leaves it out
+                          terms of force. In a static step after a dynamic
+                          one, `mass damping` acts on the velocity kept
+                          (`State.v_material`) as a load, as in FEBio
         motion            the norm of the inertial and mass damping forces
                           (likewise, those of a rigid body included) over
                           the norm of the internal forces: how far a state
@@ -98,9 +99,7 @@ def rest_measures(system: System, state: State) -> dict:
         for term in system.terms:
             if term.internal:
                 term.residual(state, None, internal)
-        # Nor the mass damping of the velocity kept from a dynamic step
-        # before (`State.v_material`), which a static solve here leaves out.
-        R = system.residual(dataclasses.replace(state, v_material=None))
+        R = system.residual(state)
     finally:
         system.time_integration = time_integration
     system.mask(R)
@@ -177,7 +176,11 @@ def equilibrate(
         method: "static": Newton on the static equations at the time of
             `state`, with the solver settings of its step. For a state of a
             dynamic step, inertia and mass damping are left out and the
-            result is at rest (zero velocity and acceleration).
+            result is at rest (zero velocity and acceleration). A state of
+            a static step after a dynamic one keeps its velocities, and
+            `mass damping` acts on them as it did in that step: the result is
+            that of the static step run again with the system as it now is,
+            from the end of the dynamic step before the change.
             "dynamic": for a state of a dynamic step. The step goes on from
             `state` in time steps of the size that led to it, with the loads
             following their load curves (which hold their last value past
@@ -247,18 +250,22 @@ def equilibrate(
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
 
     if method == "static":
+        # What a static step after a dynamic one holds of the motion: the
+        # load of `mass damping`, and what the next time step starts from.
+        names = () if dynamic_state else ("v", "a", "v_material", "a_material")
+        kept = {name: wp.clone(x) for name in names if (x := getattr(state, name)) is not None}
         say(
             f"equilibrate at time {state.time:.6g}: static, imbalance {before['imbalance']:.3e}, "
             f"motion {before['motion']:.3e}"
         )
         if before["imbalance"] < balanced:
-            new = State(state.time, wp.clone(state.u), dt=state.dt, step=state.step)
+            new = State(state.time, wp.clone(state.u), dt=state.dt, step=state.step, **kept)
         else:
             try:
                 # Without time integration the system is that of a static
                 # step: no mass in the residual or the tangent.
                 system.time_integration = None
-                start = State(state.time, state.u, step=state.step)
+                start = State(state.time, state.u, step=state.step, **kept)
                 new, info["iterations"] = solve_step(system, start, state.time, settings, linear_solver, say, strategy)
             except SolveError:
                 roll_back(system)
