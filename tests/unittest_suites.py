@@ -46,6 +46,7 @@ DOMAINS = {
         "test_template_prestrain.py",
         "test_template_prestrain_shapes.py",
         "test_template_gradient.py",
+        "test_stress_measure_alpha_f.py",
         "test_viscoelastic.py",
         "test_tangent_scale.py",
         "test_superelastic_against_paper.py",

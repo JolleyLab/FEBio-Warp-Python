@@ -60,12 +60,16 @@ Not built here
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import warp as wp
 
+from ..analysis.dynamics import interpolate
 from ..assembly.system import State, System
 from ..materials.template_prestrain import check_triangles, template_prestrain_kernel
-from .adjoint import hold_corrections, leaves_corrections, parameter_gradient
+from .adjoint import hold_corrections, leaves_corrections, parameter_gradient, step_of
+from .over_steps import check_configuration
 
 vec2d = wp.vec2d
 vec3d = wp.vec3d
@@ -109,6 +113,7 @@ def stress_measure(system: System, state: State, part: str, weights) -> float:
         weights: (E, 3, 3) A_e, one per element of the part, in its order.
     """
     domain = _domain(system, part)
+    check_configuration(system, state)
     A = wp.array(np.asarray(weights, dtype=np.float64), dtype=mat33d, device=system.device)
     total = wp.zeros(1, dtype=wp.float64, device=system.device)
     hold_corrections(system, state)
@@ -124,15 +129,46 @@ def stress_measure(system: System, state: State, part: str, weights) -> float:
 
 
 @leaves_corrections
-def stress_measure_gradient(system: System, state: State, part: str, weights):
+def stress_measure_gradient(system: System, state: State, part: str, weights, before: State | None = None):
     """`stress_measure` and its two partial derivatives at `state`.
 
     Returns (J, dJ_du, direct): dJ_du the (n_entries, 3) derivative with
     respect to the solution, for the adjoint; direct the derivative with
     respect to every parameter array at fixed u (the material constants,
     and F0 where it is a parameter), keyed like `system.parameters()`.
+
+    In a dynamic step with alpha_f below 1 the stress is that of alpha_f u +
+    (1 - alpha_f) u_n, so J reads the State before too: pass it as `before`.
+    With `before`, dJ_du is a dict, the seeds of `run_gradient` for a run that
+    ends at `state`: {-1: with respect to its u} and, where alpha_f is below
+    1, {-2: with respect to that of `before`}.
+    At a state at rest their sum is the seed of `equilibrium_gradient`.
+
+    Raises:
+        ValueError: With alpha_f below 1, without `before` or with a State
+            that is not the one `state` was stepped from.
+        NotImplementedError: For a part whose material has history, whose
+            stress reads the history the time step started from, and for the
+            midpoint rule's stress correction (alpha_f = 1/2).
     """
     domain = _domain(system, part)
+    if getattr(domain, "history", False):
+        raise NotImplementedError(
+            f"stress_measure_gradient: the material of {part!r} has history, and its stress reads the history the time "
+            "step started from; that part of the derivative is not built. Difference whole runs"
+        )
+    check_configuration(system, state)
+    between = state.u_alpha is not None
+    if between and before is None:
+        raise ValueError(
+            "stress_measure_gradient: with alpha_f below 1 the stress reads the State before this one too: pass it as "
+            "`before`, and give the dJ_du returned to run_gradient with every state of the run (`equilibrate` does not "
+            'return it: use method="static")'
+        )
+    if between and state.alpha_f == 0.5 and getattr(domain, "midpoint_correction", False):
+        raise NotImplementedError(
+            "stress_measure_gradient: the derivative of FEBio's stress correction at alpha_f = 1/2 (rhoi = 1) is not built"
+        )
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
@@ -140,9 +176,14 @@ def stress_measure_gradient(system: System, state: State, part: str, weights):
     total = wp.zeros(1, dtype=wp.float64, device=system.device, requires_grad=True)
     u = wp.clone(state.u, requires_grad=True)
     hold_corrections(system, state)
+    trial = state.at(u)
     tape = wp.Tape()
-    with tape:
-        domain.update(state.at(u))
+    with step_of(system, state), tape:
+        if between:
+            start = dataclasses.replace(before, u=wp.clone(before.u, requires_grad=True))
+            trial.v = state.v
+            interpolate(system, trial, start)
+        domain.update(trial)
         wp.launch(
             _projected_stress,
             dim=(domain.count, domain.points),
@@ -150,9 +191,17 @@ def stress_measure_gradient(system: System, state: State, part: str, weights):
             outputs=[total],
             device=system.device,
         )
+    if between:
+        u_alpha = state.u_alpha.numpy()
+        if abs(trial.u_alpha.numpy() - u_alpha).max() > 1e-12 * abs(u_alpha).max():
+            raise ValueError("stress_measure_gradient: `before` is not the State that `state` was stepped from")
     tape.backward(total)
     J = float(total.numpy()[0])
     dJ_du = u.grad.numpy().copy()
+    if before is not None:
+        dJ_du = {-1: dJ_du}
+        if between:
+            dJ_du[-2] = start.u.grad.numpy().copy()
     direct = {key: array.grad.numpy().copy() for key, array in params.items()}
     tape.zero()
     for array in params.values():

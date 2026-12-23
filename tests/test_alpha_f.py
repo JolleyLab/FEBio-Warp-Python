@@ -35,6 +35,7 @@ import json
 import os
 import pathlib
 import re
+import tempfile
 import unittest
 
 import numpy as np
@@ -47,6 +48,7 @@ from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.coloring import check_tangent
 from febio_warp.discretization.fields import FREE
 from febio_warp.io import read_feb
+from febio_warp.io.state_file import read_state, write_state
 from febio_warp.sensitivity.check import check_parameter_gradients
 from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
 from febio_warp.sensitivity.forward import run_sensitivity
@@ -443,6 +445,13 @@ class Gradients(unittest.TestCase):
         # State the derivative is that of the continued run.
         with self.assertRaisesRegex(ValueError, "the State before the last one"):
             chord_tension_gradient(system, states[-1:], weights)
+        # A State from a file does not have the configuration in between.
+        with tempfile.TemporaryDirectory() as folder:
+            read = read_state(write_state(pathlib.Path(folder) / "s.npz", states[-1], system), system)
+        with self.assertRaisesRegex(ValueError, "u_alpha"):
+            chord_tension(system, read, weights)
+        with self.assertRaisesRegex(ValueError, "u_alpha"):
+            chord_tension_gradient(system, [read], weights, start_fixed=True)
         _, from_start = chord_tension_gradient(system, [start, *continued], weights, start_fixed=True)
         wanted = (("Chords.rest_length", (0,)), ("Chords.area", (1,)), ("Block.material", (0, 0)))
         for name, begin, found in (("time zero", None, gradients), ("a saved State", start, from_start)):
