@@ -418,7 +418,7 @@ the template.
 | --- | --- |
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
-| `test_gradient_from_a_start.py`, `test_valve_gradient.py` (a closing), `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
+| `test_gradient_from_a_start.py`, `test_valve_gradient.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
