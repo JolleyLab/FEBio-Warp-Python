@@ -24,7 +24,8 @@ beside its source in tests/test_superelastic_against_paper.py.
                     of each part, areas, rest lengths, anchors, the load)
                     by the reverse sweep against central differences of the
                     run, and the forward sweep against the reverse one;
-                    static and dynamic
+                    static and dynamic; and of the tension of a bar, which
+                    reads the history the last time step started from
     the switches    where the law is one-sided (docs/design/nitinol.md,
                     section 5.5), which branch its tangent is that of
 """
@@ -44,6 +45,7 @@ from febio_warp.materials.models.nitinol import NITINOL_SUPERELASTIC_TWO_MODULI 
 from febio_warp.materials.models.nitinol import NITINOL_SUPERELASTIC_UNIAXIAL as LAW
 from febio_warp.materials.models.nitinol import asymmetry_from_alpha
 from febio_warp.materials.uniaxial import integrate, make_update_kernel
+from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
 from febio_warp.sensitivity.forward import run_sensitivity, unit_directions
 from febio_warp.sensitivity.over_steps import run_gradient
 
@@ -300,7 +302,8 @@ class Gradients(unittest.TestCase):
     def seeds(self):
         return {-1: self.weights, MIDDLE: 0.5 * self.weights}
 
-    def difference(self, system, key, index):
+    def difference(self, system, key, index, output=None):
+        output = output or self.output
         array = system.parameters()[key]
         base = array.numpy().copy()
         h = 1e-6 * max(abs(base[index]), 1e-3)
@@ -310,7 +313,7 @@ class Gradients(unittest.TestCase):
                 moved = base.copy()
                 moved[index] += sign * h
                 array.assign(moved)
-                values.append(self.output(run(system, keep_states=True)[1]))
+                values.append(output(run(system, keep_states=True)[1]))
         finally:
             array.assign(base)
         return (values[0] - values[1]) / (2.0 * h)
@@ -377,6 +380,26 @@ class Gradients(unittest.TestCase):
         self.assertTrue(all(s.v is not None for s in states[1:]))
         gradients = run_gradient(system, states, self.seeds())
         self.against_differences(system, gradients, ("Thin.material", "pull.scale"))
+
+    def test_the_tension_of_a_bar_on_the_way_back(self):
+        """The tension reads the martensite fraction the last time step
+        started from, so every step before passes into its gradient beside
+        the displacements: static, dynamic, and at alpha_f = 2/3."""
+        weights = {"Thin": 1.0}
+        for analysis, rhoi in (("STATIC", None), ("DYNAMIC", None), ("DYNAMIC", 0.5)):
+            with self.subTest(analysis=analysis, rhoi=rhoi):
+                text = three_bars(analysis)
+                if rhoi is not None:
+                    text = text.replace('<solver type="solid">', f'<solver type="solid"><rhoi>{rhoi}</rhoi>')
+                system = build(text)
+                states = run(system, keep_states=True)[1]
+                J, gradients = chord_tension_gradient(system, states, weights)
+                output = lambda states, system=system: chord_tension(system, states[-1], weights)
+                self.assertAlmostEqual(J / output(states), 1.0, places=11)
+                for key, index in (("Thin.material", (0, 4)), ("Thin.rest_length", (0,)), ("pull.scale", (0,))):
+                    expected = self.difference(system, key, index, output)
+                    self.assertNotEqual(expected, 0.0)
+                    self.assertLess(abs(gradients[key][index] - expected), 2e-5 * abs(expected), key)
 
     @comprehensive_tier("rest lengths and anchor positions of every bar against differences of runs")
     def test_lengths_and_anchors(self):

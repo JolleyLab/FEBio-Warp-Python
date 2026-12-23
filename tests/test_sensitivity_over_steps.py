@@ -10,6 +10,7 @@ steps, so the perturbed runs take the steps of the base run.
     sh_lee_sacks_pressure   a quad4 shell patch under pressure, from rest.
     bk_mass_damping         a hex8 block with mass damping and a load that
                             acts at time zero (initial accelerations).
+    ti_blocks               two tied hex8 blocks, dynamic, with a load of zero.
     sh_self_contact_fold    a shell folded onto itself, run here as a
                             dynamic step series with the smooth contact tier.
 """
@@ -24,7 +25,7 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.objectives import coaptation_measures
-from febio_warp.io import read_feb
+from febio_warp.io import read_feb, read_feb_string
 from febio_warp.sensitivity.check import check_parameter_gradients
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.nonlinear import newton
@@ -117,6 +118,45 @@ class RunGradientTests(unittest.TestCase):
         system = system_of("bk_mass_damping", 5)
         states, _ = self.check(system)
         self.assertGreater(abs(states[0].a.numpy()).max(), 0.0)
+
+    def test_a_load_of_zero_at_time_zero_on_tied_blocks(self):
+        """M a_0 = F(0, p) depends on the load where the load, and with it
+        a_0, is zero, also with a tied interface acting at time zero. The
+        forward sweep refuses the interface."""
+        text = (CASES / "inputs" / "ti_blocks.feb").read_text()
+        start, end = text.index('<bc name="move_x"'), text.index("</Boundary>")
+        load = (
+            '<Loads><nodal_load name="pull" node_set="upper_top" type="nodal_load"><dof>x</dof>'
+            '<scale lc="1">1</scale></nodal_load></Loads>'
+        )
+        text = text[:start] + "</Boundary>" + load + text[end + len("</Boundary>") :]
+        model = read_feb_string(text.replace("<pt>0,0</pt>", "<pt>0,1</pt>"))
+        control = model.steps[0].control
+        control.set("analysis", "DYNAMIC")
+        control.set("time_steps", 3)
+        control.child("solver").set("dtol", 1e-11)
+        # The faces in touch, or the tie pulls at time zero, and the upper
+        # nodes at quarters of the facets, where the gap is zero to the last digit.
+        mesh = model.mesh
+        across = np.arange(4) * 0.5 + 0.25
+        mesh.nodes[mesh.node_index(list(range(19, 35)))] = [(x, y, 1.0) for y in across for x in across]
+        system = build_system(model, device=DEVICE)
+        load = system.parameters()["pull.scale"]
+        weights = np.random.default_rng(0).normal(size=(system.n, 3)) * system.fields.free
+        values = []
+        for value in (1e-4, -1e-4):
+            load.fill_(value)
+            values.append(float((weights * run(system, keep_states=True)[1][-1].u.numpy()).sum()))
+        load.zero_()
+        expected = (values[0] - values[1]) / 2e-4
+        self.assertNotEqual(expected, 0.0)
+        # A second run of the system has the gradient of the first.
+        for which in ("first", "second"):
+            with self.subTest(run=which):
+                states = run(system, keep_states=True)[1]
+                self.assertEqual(abs(states[0].a.numpy()).max(), 0.0)
+                found = run_gradient(system, states, {-1: weights})["pull.scale"].sum()
+                self.assertLess(abs(found - expected), 1e-6 * abs(expected))
 
     def test_an_output_that_reads_two_states(self):
         """J = u_z of a node at step 3 plus the same at the end, against a
