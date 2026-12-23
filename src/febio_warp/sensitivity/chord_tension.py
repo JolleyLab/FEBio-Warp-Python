@@ -41,7 +41,7 @@ from ..analysis.dynamics import interpolate
 from ..assembly.system import State, System
 from ..elements.truss_domain import TrussDomain
 from .adjoint import parameter_gradient, step_of
-from .over_steps import _history_terms, run_gradient
+from .over_steps import _history_terms, check_configuration, run_gradient
 
 
 @wp.kernel
@@ -76,6 +76,7 @@ def chord_tension(system: System, state: State, weights: dict) -> float:
         state: A converged State.
         weights: {truss part name: one weight per truss, or one number}.
     """
+    check_configuration(system, state)
     return sum(float(np.dot(w.numpy(), term.axial_force(state).numpy())) for term, w in _weights(system, weights))
 
 
@@ -111,6 +112,7 @@ def chord_tension_gradient(
     """
     last = states[-1]
     terms = _weights(system, weights)
+    check_configuration(system, last)
     if last.u_alpha is not None and len(states) < 2:
         raise ValueError(
             "chord_tension_gradient: with alpha_f below 1 the tension reads the State before the last one too: pass "

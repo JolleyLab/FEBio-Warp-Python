@@ -232,8 +232,8 @@ A parameter is a device array in a term's `parameters()`; the tape gives its gra
 per parameter (`contact/enforcement.py` gives `residual_parameter_vjp` in closed form). A prescribed
 condition's parameter moves u_p: with R_f(u_f, u_p) = 0, dJ/du_p = (direct) + lambda . dR/du_p from
 the same reverse pass. An output that reads parameters directly needs its direct part:
-`chord_tension_gradient` (`sensitivity/chord_tension.py`, also through the State before)
-and `stress_measure_gradient` add it;
+`chord_tension_gradient` (`sensitivity/chord_tension.py`) and `stress_measure_gradient` add it, also
+through the State before;
 `output_jacobian` has it by its difference.
 
 The gradient to a parameter on a load curve is with respect to the value of the input: the array

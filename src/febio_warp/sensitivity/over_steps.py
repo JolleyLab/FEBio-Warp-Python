@@ -261,6 +261,20 @@ def _time_integration(system: System, step: int):
     return system.time_integration if system.step_time_integration is None else system.step_time_integration[step]
 
 
+def check_configuration(system: System, state: State) -> None:
+    """For an output that reads the stress of a State. Refuse a State in
+    motion of a step with alpha_f below 1 that has lost the configuration its
+    stress was evaluated at (one read from a file)."""
+    ti = _time_integration(system, state.step)
+    if ti is None or ti.alpha_f == 1.0 or state.u_alpha is not None or state.v is None or state.dt <= 0.0:
+        return
+    if state.v.numpy().any():  # at rest (`equilibrate`) the two configurations are one
+        raise ValueError(
+            "the stress or tension of a dynamic step with alpha_f below 1 is that of the configuration between its two "
+            "ends (State.u_alpha), which this State does not have: take the State from run(system, keep_states=True)"
+        )
+
+
 def start_matters(system: System, start: State, steps=None) -> bool:
     """Whether what follows `start` in a run depends on it: whether the
     derivative of a run continued from it leaves something out.
