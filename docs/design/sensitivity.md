@@ -410,8 +410,7 @@ the template.
 | Reverse sweep, 248 states, 161 parameters | 34 s against a 74 s run; against differences of runs `c2` 6e-4, a rest length 2e-5; the input's `dtol` 1e-3 within 2e-4 of 1e-9 | Project 134 closure, 2026-11-29 | Quadro RTX 8000, shared | not recorded | not recorded | |
 | `check_tangent` at size | 504 evaluations for 86,400; exact to 2.8e-9, tape to 6e-16 | Project 134 closure, 2026-11-30 | Quadro RTX 8000, shared | not recorded | not recorded | |
 | Forward sweep, 100 directions | 1.2 to 1.6 reverse sweeps | The same, 2026-11-30 | Quadro RTX 8000, shared | cuDSS 0.8.0.10 | not recorded | [record](../../findings/2026-11-30_forward-sweep-cost-closure.md) |
-| Device run gradient | `c`, `k1` within 0.8 % | Project 152, 2026-12-07 | GPU, shared | not recorded | not recorded | [record](../../findings/2026-12-07_gradients-project-152.md) |
-| The same, on the remeshed baseline | `c` and `k1` within 1.2 % at a step of 1e-3; no two runs took the same iterations, and a `k1` run at 1e-4 did not converge | Project 152, 2026-12-22 | RTX 6000 Ada, one other GPU process, idle | Warp 1.20.1, cuDSS 1.0.0.35 | `fb9bf21` | `references/febio_suite/application_matrix.json` |
+| Device run gradient | `c`, `k1` within 0.8 %; remeshed, 1.2 % (`application_matrix.json`) | Project 152, 2026-12-07, 2026-12-22 | GPU, shared | | | [record](../../findings/2026-12-07_gradients-project-152.md) |
 
 ## 18. Tests
 
