@@ -121,6 +121,7 @@ from ..elements.truss_domain import TrussDomain
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
 from .adjoint import (
+    VELOCITY_READ,
     at_step_of_state,
     hold_corrections,
     leaves_corrections,
@@ -855,7 +856,10 @@ def parameter_sensitivity(
         system: The system that was run. It is set to the analysis step of
             the State (`State.step`), and back to its own at the end.
         state: A converged State of a static step. One made by hand carries
-            the index of its analysis step (`State.step`).
+            the index of its analysis step (`State.step`). One of a static
+            step after a dynamic one is taken as any other, unless a mass
+            damping load acts in it: that reads the velocity the dynamic
+            step left, and is refused.
         directions: A list of dicts {key of `system.parameters()`: array of
             the parameter's shape}, each one direction dp; one dict for one
             direction. `unit_directions` makes one per scalar.
@@ -884,8 +888,13 @@ def parameter_sensitivity(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("parameter_sensitivity")
-    if state.v is not None or (system.time_integration is not None and state.dt > 0.0):
+    # A static step after a dynamic one keeps velocities too (State.v_material).
+    carried = system.time_integration is None and state.v_material is not None
+    if (state.v is not None and not carried) or (system.time_integration is not None and state.dt > 0.0):
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
+    if carried and system.damping_loads:
+        # Only a mass damping load reads them; as `step_refusals` for the adjoint.
+        raise NotImplementedError(VELOCITY_READ)
     _check_terms(system)
     for term in system.terms:
         if getattr(term, "history", False):
