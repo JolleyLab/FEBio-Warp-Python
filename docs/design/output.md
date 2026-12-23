@@ -53,9 +53,16 @@ zero and the must points.
 `tools/suite_scoreboard.py`. `tests/test_output_levels.py` compares the `bk_levels_*` cases of
 `generate_tpvr_readers.py` (readers for the model repository's project 152 inputs) with FEBio.
 
-FEBio applies `plot_range` (`FEBioModel::Write`) only to a step without a time stepper. All states
-are kept here, so the coverage report marks a range as without effect beside a time stepper and
-refuses one FEBio would apply (`tests/test_plot_range.py`).
+`plot_stride` is followed where the plot file is written (`results.py`, `PlotStride`;
+`Results.plotted`): with `PLOT_MAJOR_ITRS`, converged time step n of an analysis step is written when
+`(n - nmin) % plot_stride` is 0, `nmin` the first number of `plot_range`, or when it is a must point;
+the last state of a run is always written, the end of an earlier step only by the rule (a run that
+fails: [deviations.md](deviations.md), row 8u).
+`Results.states`, the VTKHDF file and the log keep every state (`tests/test_plot_stride.py`).
+
+FEBio applies `plot_range` (`FEBioModel::WritePlot`) only to a step without a time stepper. The
+coverage report marks a range as without effect beside a time stepper and refuses one FEBio would
+apply (`tests/test_plot_range.py`).
 
 ### 3.1 Plot variables
 
@@ -117,7 +124,7 @@ FEBio's `logfile` section as `FEBioOutputSection::ParseLogfile` and `DataRecord:
 
 - **Where rows go**: with `file=`, to that file under `*Step`, `*Time`, `*Data`; without, to the
   log file under `Data Record #n`. Files go in the log file's folder; a name that would leave it is
-  reduced to its last part, where FEBio follows it.
+  reduced to its last part, where FEBio, and the FEBio-style command, follow it.
 - **Numbers**: `delim`, 12 significant digits; with `format`, `%i`, `%l`, `%g` (6 digits), `%t`, and
   `%n`, which FEBio prints as the two characters `%s` and a line break in place of the text before
   it (`DataRecord::printToFormatString`).
@@ -125,7 +132,8 @@ FEBio's `logfile` section as `FEBioOutputSection::ParseLogfile` and `DataRecord:
   row per surface. Except a `node_data` set whose ids do not run from 1 to N
   ([deviations.md](deviations.md), row 8m) and the item of a `surface_data` row (row 8q).
 - **Step number**: time steps completed in the analysis step. **When**: section 3.0; written after
-  the run from `Results.log_states`. The log file holds the records only, not FEBio's solution log.
+  the run from `Results.log_states`. The log file of `run` holds
+  the records only; that of the FEBio-style command, the course of the run too (section 3.11).
 
 The names are FEBio's log classes (`FEBioMech/FEBioMechData.cpp`), and several differ from the plot
 names:
@@ -319,6 +327,15 @@ at `state`, and for `SlidingElasticAugmented` the force of the last residual. It
 primary surface is `contact force` (`tests/test_sliding_elastic_outputs.py`, with FEBio's plot
 files of the inputs of [shape_enforcement.md](shape_enforcement.md), section 7).
 
+### 3.11 The log of the FEBio-style command
+
+`febio_command.py` runs an input as FEBio is called (`-i`, `-o`, `-p`), over `run`, and writes one log
+file as FEBio does: each data record after the line of its time step, as the run goes. The lines
+other tools read have FEBio's words, written from the events of the run (`results.py`,
+`TimeStepConverged`, `TimeStepFailed`); the module lists them. It writes over an existing log, as
+FEBio does, once the first analysis step begins; `run` keeps a log it did not write
+(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8z).
+
 ## 4. How it is built
 
 - **Producers.** A term computes on the device (`plot`, `surface_data`); the run path copies once
@@ -352,7 +369,7 @@ separately converged solutions for log data.
 | `test_output_registry.py` | Types and formats; `vo_fold_with_chords` |
 | `test_valve_outputs.py` | Mesh section and the closure's variables on `vo_fold_with_chords`; `truss stretch`; `co62` (needs the suite); VTKHDF |
 | `test_log_data.py` | Data files, log records, formats, the command line |
-| `test_output_levels.py`, `test_plot_range.py` | Section 3.0 |
+| `test_output_levels.py`, `test_plot_range.py`, `test_plot_stride.py` | Section 3.0 |
 | `test_surface_reaction_force.py` | `bk_surface_reaction_force` |
 | `test_shell_energy.py` | Section 3.6 |
 | `test_clip_outputs.py` | Section 3.7 |

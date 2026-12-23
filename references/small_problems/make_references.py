@@ -3,10 +3,10 @@
 Usage::
 
     FEBIO_BIN=/path/to/febio4 python references/small_problems/make_references.py \
-        --build "official 4.x release, Linux, Pardiso"
+        --only CASE --out febio_dev --build "source build, Linux, MKL Pardiso"
 
 For each input file in ``inputs/`` this runs FEBio once and writes
-``febio/<case>.json``: the data records FEBio wrote to its log file, with the
+``<out>/<case>.json``: the data records FEBio wrote to its log file, with the
 FEBio version, the build description given on the command line, and the hash
 of the input file the reference came from. A reference is valid only for the
 input with that hash.
@@ -22,13 +22,12 @@ reference can be no tighter than about 1e-11 relative.
 others as they are. For a case in ``KEEP_FILES``, whose subject is the output
 itself, FEBio's plot file (single precision) and the data files its log
 records name with ``file=`` are stored beside the reference, as
-``febio/<case>.xplt`` and ``febio/<case>.files/``.
+``<case>.xplt`` and ``<case>.files/``.
 
-``--out FOLDER`` writes the references to ``FOLDER/`` in place of
-``febio/``: the references of another FEBio build beside those of the pin,
-not in place of them. ``febio_dev/`` holds those of FEBio develop at the
-commit each names, for the contact potential of FEBio's commit 95d1998a
-(``contact="febio-dev"``; docs/design/contact_in_run.md, decision K7).
+``--out FOLDER`` is required: a reference is written over one of the same
+case that is there. New references are made with the pinned commit of FEBio
+develop and go in ``febio_dev/``; ``febio/`` holds those of FEBio 4.13.0
+(docs/design/verification.md, section 4).
 ``--threads`` sets OMP_NUM_THREADS of the run (1 by default).
 """
 
@@ -79,6 +78,7 @@ KEEP_FILES = (
     "bk_levels_step_final_zero1",
     "bk_levels_mixed",
     "bk_levels_final",
+    "bk_plot_stride",
     # The element and nodal outputs of the material points (generate_element_outputs.py).
     "oe_block_rhoi05",
     "oe_truss_chords_rhoi05",
@@ -165,7 +165,7 @@ def main() -> None:
     parser.add_argument("--build", required=True, help="description of the FEBio build")
     parser.add_argument("--work", type=Path, default=HERE / "outputs")
     parser.add_argument("--only", nargs="+", default=None, help="make the references of these cases only")
-    parser.add_argument("--out", default="febio", help="folder beside this script for the references (febio)")
+    parser.add_argument("--out", required=True, help="folder beside this script: febio_dev (develop) or febio (4.13.0)")
     parser.add_argument("--threads", type=int, default=1, help="OMP_NUM_THREADS of the FEBio runs (1)")
     args = parser.parse_args()
     febio = os.environ.get("FEBIO_BIN")

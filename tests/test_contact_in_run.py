@@ -20,6 +20,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import warp as wp
@@ -29,6 +30,7 @@ from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
+from febio_warp.sensitivity import adjoint
 from febio_warp.solvers.nonlinear.newton import NewtonSettings, solve_step
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
@@ -394,7 +396,10 @@ class GradientThroughContactTests(unittest.TestCase):
         """Not a defect of FEBio, which has no adjoint: its contact tangent
         is a Newton tangent. The point is that this code's adjoint must not
         be built on it (decision K7)."""
-        self.assertGreater(self.gradients("febio-4.13"), 1e-2)  # 7e-2 when this was written
+        with self.assertRaisesRegex(NotImplementedError, "febio-dev"):
+            self.gradients("febio-4.13", quick=True)
+        with mock.patch.object(adjoint, "refuse_current_weights", lambda system: None):
+            self.assertGreater(self.gradients("febio-4.13"), 1e-2)  # 7e-2 when this was written
 
 
 class OneSurfaceUnderTwoNamesTests(unittest.TestCase):

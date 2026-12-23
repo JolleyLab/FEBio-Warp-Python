@@ -22,7 +22,7 @@ Uses only the standard library and NumPy.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -497,8 +497,9 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     Follows FEBioPlotFile::WriteMeshSection: one domain per part with the
     material ID as its part ID, the surfaces of the mesh both as surfaces and
     as facet sets, node sets and element sets by name, and one "part" entry
-    per material.
+    per material. The states are those `plot_stride` keeps (Results.plotted).
     """
+    results = replace(results, states=results.plotted)
     mesh = model.mesh
     pf = PlotFile(software=results.software)
     # The requested variables that have a producer (output/registry.py), in
