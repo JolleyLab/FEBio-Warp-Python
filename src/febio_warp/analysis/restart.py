@@ -53,57 +53,83 @@ def rest_measures(system: System, state: State) -> dict:
     Returns a dict with
 
         imbalance         the norm of the static residual (loads less internal
-                          forces, on the free components) over the norm of
-                          the internal forces. For a converged static state
+                          forces, on the free components, with what acts on
+                          a node of a rigid body or of a linear constraint
+                          carried to what it follows) over the norm of the
+                          internal forces. For a converged static state
                           it is the convergence error, until a parameter is
                           changed; then it is the size of the change in
-                          terms of force
+                          terms of force. The mass damping a static step
+                          after a dynamic one takes from the velocity kept
+                          is not counted, as `equilibrate` leaves it out
         motion            the norm of the inertial and mass damping forces
-                          (on the free components) over the norm of the
-                          internal forces: how far a state of a dynamic step
-                          is from rest. 0 for a static state. For a
-                          converged state of a dynamic step whose parameters
-                          were not changed since, the same as `imbalance`
+                          (likewise, those of a rigid body included) over
+                          the norm of the internal forces: how far a state
+                          of a dynamic step is from rest. 0 for a static
+                          state. For a converged state of a dynamic step whose
+                          parameters were not changed since, the same as
+                          `imbalance`; with a rigid body only where alpha_m
+                          is 1 (`rhoi` 0 has 2), since the rate of its
+                          angular momentum one time step before is not kept
         internal_force    the norm of the internal forces
         max_velocity      the largest nodal velocity, 0 for a static state
         max_acceleration  the largest nodal acceleration, likewise
 
     The system is set to the step of the state and its terms are brought to
-    the state. A prestrain constraint is read at the corrections of the
-    state, where its record has them.
+    the state, which is not changed. A prestrain constraint is read at the
+    corrections of the state, where its record has them.
     """
+    given = state
+    if state.v is not None:
+        # In a static step the rigid bodies write their velocities to the
+        # state they are updated at: to a copy here.
+        state = dataclasses.replace(state, v=wp.clone(state.v), a=wp.clone(state.a))
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
     system.set_step(state.step)
+    _restore_terms(system, state, system.all_terms)
     hold_corrections(system, state)
     system.update(state)
-    internal, R = zeros(), zeros()
-    for term in system.terms:
-        if term.internal:
-            term.residual(state, None, internal)
-        term.residual(state, None, R)
+    internal = zeros()
+    time_integration = system.time_integration
+    try:
+        # The forces of a static step: no inertia, that of a body or of the
+        # sections of a beam included.
+        system.time_integration = None
+        for term in system.terms:
+            if term.internal:
+                term.residual(state, None, internal)
+        # Nor the mass damping of the velocity kept from a dynamic step
+        # before (`State.v_material`), which a static solve here leaves out.
+        R = system.residual(dataclasses.replace(state, v_material=None))
+    finally:
+        system.time_integration = time_integration
     system.mask(R)
     scale = _norm(internal)
     relative = lambda x: _norm(x) / scale if scale > 0.0 else _norm(x)
     motion = 0.0
-    if system.time_integration is not None and state.a_mass is not None:
-        moving = zeros()
-        system._dynamic_residual(state, moving)
+    if time_integration is not None and state.a_mass is not None:
+        if (rigid := getattr(system, "rigid", None)) is not None:
+            # `update` took the state for the next time step of the bodies,
+            # with no turn: the rate of the angular momentum is that of the
+            # last converged state.
+            rigid.dh = rigid.dhp.copy()
+        moving = system.residual(state)
         system.mask(moving)
-        motion = relative(moving)
+        motion = relative(wp.array(moving.numpy() - R.numpy(), dtype=vec3d, device=system.device))
     largest = lambda x: 0.0 if x is None else float(np.sqrt((x.numpy() ** 2).sum(axis=1).max()))
     return {
         "imbalance": relative(R),
         "motion": motion,
         "internal_force": scale,
-        "max_velocity": largest(state.v),
-        "max_acceleration": largest(state.a),
+        "max_velocity": largest(given.v),
+        "max_acceleration": largest(given.a),
     }
 
 
-def _restore_terms(system: System, state: State) -> None:
+def _restore_terms(system: System, state: State, holders=None) -> None:
     if state.restart is not None:
         keys = system.restart_keys()
-        for term in system.history_holders():
+        for term in system.history_holders() if holders is None else holders:
             term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
@@ -240,6 +266,11 @@ def equilibrate(
             finally:
                 system.time_integration = time_integration
             new.dt, new.step = state.dt, state.step
+        # What a term keeps of the motion besides State.v and State.a (the
+        # spin of a rigid body) goes to the restart record too.
+        for term in system.terms:
+            if hasattr(term, "equilibrated"):
+                term.equilibrated(new, at_rest=dynamic_state)
         if dynamic_state:
             new.v, new.a, new.a_mass = zeros(), zeros(), zeros()
         info["after"] = rest_measures(system, new)
