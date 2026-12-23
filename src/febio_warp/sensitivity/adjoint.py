@@ -61,6 +61,9 @@ History held as found (decision S3, and section 14 of the note)
 
 from __future__ import annotations
 
+import contextlib
+import functools
+
 import numpy as np
 import warp as wp
 import warp.sparse
@@ -78,6 +81,36 @@ from ..solvers.linear.warp_linear import solve
 #: edge-to-surface sliding contact keeps the facet of each edge node, and
 #: its record holds it: the pairing is held as the run found it.
 HISTORY_HELD = (AnchoredPoints, EdgeToSurfaceSliding)
+
+
+@contextlib.contextmanager
+def step_of(system: System, state: State):
+    """The system set to the analysis step `state` was solved in, and back to
+    the caller's step at the end. A run leaves the system at its last step,
+    whose mask, terms and time integration are not those of an earlier State.
+    Nothing is touched where the step is already that of the State, so a time
+    integration a caller has taken out (`equilibrium_gradient`) stays out."""
+    step, time_integration = system.step, system.time_integration
+    if step == state.step:
+        yield
+        return
+    try:
+        system.set_step(state.step)
+        yield
+    finally:
+        system.set_step(step)
+        system.time_integration = time_integration
+
+
+def at_step_of_state(entry):
+    """For an entry f(system, state, ...): called in `step_of`."""
+
+    @functools.wraps(entry)
+    def call(system: System, state: State, *args, **kwargs):
+        with step_of(system, state):
+            return entry(system, state, *args, **kwargs)
+
+    return call
 
 
 def _has_shell_offset(term) -> bool:
@@ -146,6 +179,7 @@ def update_holding(system: System, state: State, record: State | None = None) ->
     hold_history(system, source)
 
 
+@at_step_of_state
 def adjoint_solve(
     system: System,
     state: State,
@@ -251,6 +285,7 @@ def adjoint_solve(
     return lam
 
 
+@at_step_of_state
 def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, dJ_du=None) -> None:
     """Add lambda . dR/dp to the `.grad` of every parameter array.
 
@@ -303,6 +338,7 @@ def add_prescribed_parameter_gradients(system: System, time: float, g: np.ndarra
             array.grad.assign(array.grad.numpy() + value)
 
 
+@at_step_of_state
 def parameter_gradient(
     system: System,
     state: State,
@@ -317,6 +353,9 @@ def parameter_gradient(
     `system.parameters()`, and the adjoint solution on the host.
     exact=False uses the tangent Newton uses; it exists only so a test can
     show that the gradient is then wrong.
+
+    The system is set to the analysis step of the State (`State.step`) and
+    back: a State made by hand for a later step must carry its index.
 
     For a state of a static step. With a state of a dynamic step the tangent
     is that of the time step (with the mass), which serves one step of the
@@ -334,6 +373,7 @@ def parameter_gradient(
     return gradients, lam.numpy()
 
 
+@at_step_of_state
 def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear_solver: str = "auto"):
     """dJ/dp at a state of a dynamic step that is at rest, as the gradient
     of the static equilibrium there: one adjoint solve in place of a reverse
@@ -356,7 +396,6 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
 
     Returns (gradients, lambda), as `parameter_gradient`.
     """
-    system.set_step(state.step)
     time_integration = system.time_integration
     try:
         system.time_integration = None
@@ -391,7 +430,9 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
         tape.backward(loss)                          # gradients everywhere
 
     Call it outside a `with tape:` block, so the forward iterations are not
-    recorded.
+    recorded. A model whose last step is dynamic is refused before it runs:
+    `over_steps.run_gradient` differentiates such a run, and
+    `equilibrium_gradient` its end state where that is at rest.
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("solve_on_tape")
@@ -399,9 +440,21 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
 
     if _active_tape() is not None:
         raise RuntimeError("solve_on_tape must be called outside a `with tape:` block")
+    dynamic = system.step_time_integration or [system.time_integration]
+    if dynamic[-1] is not None:
+        # The State put on the tape has the displacement only, so the reverse
+        # pass would give the gradient of a static equilibrium there, which
+        # is not that of a run still in motion.
+        raise NotImplementedError(
+            "solve_on_tape is for a run whose last step is static: a dynamic end state depends on the steps before it, "
+            "which one adjoint solve does not follow. Use sensitivity.over_steps.run_gradient with every state of the "
+            "run, or, for an end state at rest, sensitivity.adjoint.equilibrium_gradient"
+        )
     _, states = run(system, linear_solver=linear_solver, keep_states=True)
     final = states[-1]
-    out = State(final.time, wp.clone(final.u, requires_grad=True))
+    # With the velocity a dynamic step left, where there is one: the adjoint
+    # refuses a mass damping load that reads it, and must be able to see it.
+    out = State(final.time, wp.clone(final.u, requires_grad=True), step=final.step, v_material=final.v_material)
 
     def backward():
         dJ_du = out.u.grad.numpy().copy()

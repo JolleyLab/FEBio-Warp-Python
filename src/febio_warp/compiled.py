@@ -816,10 +816,19 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             elif stepper:
                 note = "FEBio applies the range only without a time stepper: the plot level selects the states"
                 if float(control.get("plot_stride", 1)) != 1:
-                    note += "; it moves the steps plot_stride counts from, and plot_stride is not followed"
+                    note += "; plot_stride counts from its first number, as in FEBio"
             else:
                 note = "without a time stepper FEBio writes only the steps of the range and the last one: not followed"
             rep.add("control", "plot_range", NO_EFFECT if everything or stepper else NOT_SUPPORTED, where, note)
+        elif c.tag == "plot_stride":
+            # FEBioModel::WritePlot (results.py, PlotStride). FEAnalysis::Init
+            # stops the run for a stride below 1.
+            stride = float(c.value)
+            if stride >= 1:
+                note = "" if stride == 1 else "the plot file only; every state stays in Results.states"
+                rep.add("control", c.tag, IMPLEMENTED, where, note)
+            else:
+                rep.add("control", c.tag, NOT_SUPPORTED, where, "FEBio refuses a stride below 1")
         elif c.tag in CONTROL_IMPLEMENTED:
             rep.add("control", c.tag, IMPLEMENTED, where)
         elif c.tag == "output_level":

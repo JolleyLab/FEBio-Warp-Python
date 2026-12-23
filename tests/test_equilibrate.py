@@ -31,6 +31,7 @@ from febio_warp.analysis.restart import equilibrate, rest_measures
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
+from febio_warp.sensitivity.check import check_equilibrium_gradients
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.nonlinear.newton import STATS, reset_stats
 
@@ -295,6 +296,35 @@ class Gradient(unittest.TestCase):
         # what is left of the motion (measured 8e-10).
         self.assertEqual(float(np.abs(static["mass damping.C"]).max()), 0.0)
         self.assertLess(float(np.abs(sweep["mass damping.C"]).max()), 1e-6)
+
+    def test_the_check_at_a_settled_dynamic_state(self):
+        # `check_equilibrium_gradients` differences the static equilibrium,
+        # so its adjoint must be that of the equilibrium too, and not of the
+        # time step that led to the State (the mass and damping in its tangent).
+        system = system_of("bk_mass_damping")
+        _, states = run(system, keep_states=True)
+        end = states[-1]
+        u = end.u.numpy()
+        entry = np.unravel_index(np.abs(u).argmax(), u.shape)
+
+        def output(u):
+            dJ = np.zeros_like(u)
+            dJ[entry] = 1.0
+            return float(u[entry]), dJ
+
+        keys = ["pull.pressure", "Part1.material"]
+        rows = check_equilibrium_gradients(system, end, output, rel_step=1e-3, parameters=keys)
+        self.assertEqual({r.parameter for r in rows}, set(keys))
+        for key in keys:
+            of_key = [r for r in rows if r.parameter == key]
+            difference = np.array([r.finite_difference for r in of_key])
+            scale = np.abs(difference).max()
+            self.assertGreater(scale, 0.0)
+            # Measured (CPU): 1e-6 of the largest entry. With the tangent of
+            # the time step the pressure's gradient is 0.006 of the difference.
+            np.testing.assert_allclose(
+                [r.adjoint for r in of_key], difference, atol=1e-5 * scale, rtol=0.0, err_msg=key
+            )
 
 
 class Refused(unittest.TestCase):
