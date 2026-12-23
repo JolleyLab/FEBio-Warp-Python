@@ -154,8 +154,9 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
 - **A sweep over a continued run without history** goes through the States before and after the
   start as one run, if the parameters were the same. Over `[start, *states]` it holds the start fixed
   and must be asked to, `start_fixed=True`, where the rest depends on the start; the continued run's
-  own list, which begins after it (`State.follows`), is refused there ([sensitivity.md](sensitivity.md), section 5). Joining a sweep
-  over the continuation alone to a static adjoint at the start is not built.
+  own list, which begins after it (`State.follows`), is refused there
+  ([sensitivity.md](sensitivity.md), section 5). Joining a sweep over the continuation alone to a
+  static adjoint at the start is not built.
 - **Across a restart with history: refused.** A continued run restores history by value, a new array
   the sweep cannot differentiate through, and a State read from a file holds no `State.history`.
   `_check_history_passes` ([sensitivity/over_steps.py](../../src/febio_warp/sensitivity/over_steps.py))
