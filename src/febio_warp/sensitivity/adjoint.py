@@ -91,7 +91,8 @@ def hold_corrections(system: System, state: State) -> None:
     """The prestrain constraints at the corrections `state` was solved with,
     where its restart record has them: they are geometry of the parts, which
     the residual, the tangent and an output of the stress read. For every
-    sweep, reverse and forward, before it evaluates anything at `state`.
+    function that evaluates the terms at a State it is given: the sweeps,
+    reverse and forward, `stress_measure`, `rest_measures`.
     Not committed (constraints/prestrain.py, `hold`)."""
     constraints = getattr(system, "augmentations", ())
     if constraints and state.restart is not None:
@@ -102,18 +103,22 @@ def hold_corrections(system: System, state: State) -> None:
                 constraint.hold(data)
 
 
-def leaves_corrections(gradient):
-    """Decorator of a gradient, whose first argument is the system: on the
-    way out, an exception included, the prestrain constraints return to the
-    corrections the last run or `equilibrate` ended with."""
+def leaves_corrections(reader):
+    """Decorator of a function that holds the corrections of a State, whose
+    first argument is the system: on the way out, an exception included, the
+    prestrain constraints have the corrections they had on the way in. For
+    the caller those are the ones the last run or `equilibrate` ended with;
+    for a sweep that calls another such function, the ones it holds, which
+    its reverse pass still reads."""
 
-    @functools.wraps(gradient)
+    @functools.wraps(reader)
     def wrapped(system, *args, **kwargs):
+        found = [(c, c.in_place()) for c in getattr(system, "augmentations", ())]
         try:
-            return gradient(system, *args, **kwargs)
+            return reader(system, *args, **kwargs)
         finally:
-            for constraint in getattr(system, "augmentations", ()):
-                constraint.release()
+            for constraint, corrections in found:
+                constraint.put_back(corrections)
 
     return wrapped
 
@@ -205,19 +210,6 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
-    return _adjoint_solve(system, state, dJ_du, linear_solver, exact, through_history)
-
-
-def _adjoint_solve(
-    system: System,
-    state: State,
-    dJ_du,
-    linear_solver: str = "auto",
-    exact: bool = True,
-    through_history: bool = False,
-) -> wp.array:
-    """`adjoint_solve` for a sweep, which goes on at the corrections of
-    `state`: its reverse pass of the residual reads them after this solve."""
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("the adjoint solve")
     if system.fields.relative_in_a_step() and not through_history:
@@ -302,6 +294,7 @@ def _adjoint_solve(
     return lam
 
 
+@leaves_corrections
 def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, dJ_du=None) -> None:
     """Add lambda . dR/dp to the `.grad` of every parameter array.
 
@@ -378,7 +371,7 @@ def parameter_gradient(
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
-    lam = _adjoint_solve(system, state, dJ_du, linear_solver, exact)
+    lam = adjoint_solve(system, state, dJ_du, linear_solver, exact)
     accumulate_parameter_gradients(system, state, lam, dJ_du)
     gradients = {key: array.grad.numpy().copy() for key, array in params.items()}
     for array in params.values():
@@ -461,7 +454,7 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
     def reverse(system):
         hold_corrections(system, final)  # `out` has no record
         dJ_du = out.u.grad.numpy().copy()
-        lam = _adjoint_solve(system, out, dJ_du, linear_solver)
+        lam = adjoint_solve(system, out, dJ_du, linear_solver)
         accumulate_parameter_gradients(system, out, lam, dJ_du)
 
     tape.record_func(lambda: reverse(system), arrays=[out.u, *system.parameters().values()])

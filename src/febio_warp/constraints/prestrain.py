@@ -73,9 +73,12 @@ Gradients
     at those its restart record has (sensitivity/adjoint.py,
     `hold_corrections`): also a State a file gave, or one a later time step
     has gone past. It holds them (`hold`) and does not commit them, and gives
-    the constraint back as the last run left it (`release`), so a rerun with
-    the update off after a gradient is at the prestrain that run found. A
-    State without a record is taken at the corrections in place.
+    the constraint back as it found it (`leaves_corrections`), so a rerun
+    with the update off after a gradient is at the prestrain the last run
+    found. `stress_measure` and `rest_measures` read a State the same way. A
+    State without a record is taken at the corrections in place, and so is
+    any State by the calls below these (`System.update`, `residual` and
+    `tangent`, a term's `nodal_force`).
 
 Not carried over
     A prestrain material inside a mixture (FEBio looks at the properties of
@@ -267,8 +270,9 @@ class PrestrainConstraint:
     #: What a reader is told of a State file without the corrections
     #: (io/state_file.py).
     restart_lacking = (
-        "it was written before the corrections of a prestrain constraint were kept, and does not say at which "
-        "prestrain the state was solved, also where the update was off: make the state again with this version"
+        "the file does not say at which prestrain the state was solved: it was written before the corrections of a "
+        "prestrain constraint were kept, also where the update was off, or the model it was written for did not have "
+        "this constraint; make the state again with this version and this model"
     )
 
     def __init__(self, record, domains, device):
@@ -357,11 +361,19 @@ class PrestrainConstraint:
             self._write(part)
 
     def release(self) -> None:
-        """Back to the kept corrections after `hold`. Only the prestrain of
+        """Back to the kept corrections. Only the prestrain of
         the geometry rows is written, not the rows `rollback` copies: a
         gradient does not undo what a caller set in the rest of them."""
-        for part in self.parts:
-            wp.copy(part["Fc"], part["kept"][0])
+        self.put_back([part["kept"][0] for part in self.parts])
+
+    def in_place(self) -> list:
+        """A copy of the corrections the parts have now, for `put_back`."""
+        return [wp.clone(part["Fc"]) for part in self.parts]
+
+    def put_back(self, corrections: list) -> None:
+        """The corrections `in_place` gave, in Fc and in the geometry."""
+        for part, Fc in zip(self.parts, corrections, strict=True):
+            wp.copy(part["Fc"], Fc)
             self._write(part)
 
     def _write(self, part) -> None:

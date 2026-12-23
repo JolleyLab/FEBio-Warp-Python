@@ -60,6 +60,7 @@ import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
+from febio_warp.analysis.restart import rest_measures
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb, read_feb_string
 from febio_warp.io.state_file import read_state, write_state
@@ -68,10 +69,17 @@ from febio_warp.materials.conformance import check_model, sample_states
 from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
 from febio_warp.materials.prestrain import prestrain_elastic
 from febio_warp.model import Record
-from febio_warp.sensitivity.adjoint import adjoint_solve, equilibrium_gradient, parameter_gradient
+from febio_warp.sensitivity.adjoint import (
+    accumulate_parameter_gradients,
+    adjoint_solve,
+    equilibrium_gradient,
+    parameter_gradient,
+)
 from febio_warp.sensitivity.check import check_parameter_gradients
 from febio_warp.sensitivity.forward import output_jacobian, parameter_sensitivity, run_sensitivity
 from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.sweep import residual_at
+from febio_warp.sensitivity.template import stress_measure, stress_measure_gradient
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -692,7 +700,8 @@ class ConstraintAcrossARestart(unittest.TestCase):
         for system in (self.full, off):
             with self.subTest(update=system.augmentations[0].active):
                 with self.assertRaisesRegex(
-                    ValueError, f"'{self.key}' keeps history .* has none of it .*also where the update was off"
+                    ValueError,
+                    f"'{self.key}' keeps history .* has none of it .*also where the update was off, .*did not have this constraint",
                 ):
                     read_state(path, system)
 
@@ -789,10 +798,38 @@ class GradientsThroughAConstraint(unittest.TestCase):
         # Forward first: the system then comes to it from the end of the run.
         self.close(parameter_sensitivity(system, states[1], direction)[0][self.OUT], expected)
         self.close(parameter_gradient(system, states[1], seed)[0][self.KEY][self.INDEX], expected)
-        # The force of the part at a held node.
-        force = lambda system, state: system.terms[0].nodal_force(state)[0, 0]
-        found = output_jacobian(system, states, direction, lambda s: np.array([force(system, s)]), at=1)
-        self.close(found[0, 0], self.difference(states, 1, False, force))
+
+        # A stress of the part, and then the force at a held node: the first
+        # leaves the corrections the sweep holds for the second.
+        def output(system, state):
+            stress = stress_measure(system, state, "Part1", self.weights(system))
+            return np.array([stress, system.terms[0].nodal_force(state)[0, 0]])
+
+        found = output_jacobian(system, states, direction, lambda s: output(system, s), at=1)
+        self.close(found[:, 0], self.difference(states, 1, False, output))
+
+    @staticmethod
+    def weights(system):
+        A = np.zeros((system.terms[0].count, 3, 3))
+        A[:, 2, 2] = 1.0
+        return A
+
+    def test_what_is_read_at_an_earlier_state(self):
+        """The stress measure, its derivatives, the imbalance and the
+        residual at a State are those of a run that ends there."""
+        system, states, _, _ = self.ran(3)
+        ended, last, _, _ = self.ran(1)
+        A = self.weights(system)
+        self.close(stress_measure(system, states[1], "Part1", A), stress_measure(ended, last[-1], "Part1", A))
+        J, dJ_du, direct = stress_measure_gradient(system, states[1], "Part1", A)
+        expected = stress_measure_gradient(ended, last[-1], "Part1", A)
+        self.close(J, expected[0])
+        self.close(dJ_du, expected[1])
+        self.close(direct[self.KEY], expected[2][self.KEY])
+        self.assertLess(rest_measures(system, states[1])["imbalance"], 1e-6)
+        free = np.asarray(system.fields.free, dtype=bool)
+        force = abs(ended.terms[0].nodal_force(last[-1])).max()
+        self.assertLess(residual_at(system, states[1], free)[0], 1e-6 * force)
 
     def test_through_a_dynamic_run(self):
         system, states, seed, direction = self.ran(3, dynamic=True)
@@ -840,6 +877,10 @@ class GradientsThroughAConstraint(unittest.TestCase):
         calls = {
             "reverse": lambda: parameter_gradient(system, states[1], seed),
             "adjoint only": lambda: adjoint_solve(system, states[1], seed),
+            "accumulate": lambda: accumulate_parameter_gradients(system, states[1], wp.zeros_like(states[1].u)),
+            "stress": lambda: stress_measure(system, states[1], "Part1", self.weights(system)),
+            "its derivatives": lambda: stress_measure_gradient(system, states[1], "Part1", self.weights(system)),
+            "imbalance": lambda: rest_measures(system, states[1]),
             "at rest": lambda: equilibrium_gradient(system, states[1], seed),
             "forward": lambda: parameter_sensitivity(system, states[1], direction),
             "stopped": lambda: self.assertRaises(

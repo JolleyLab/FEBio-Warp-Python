@@ -60,7 +60,7 @@ from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.runfile import LINEAR_FILE_KEYS, RunFileError, apply_control, load, resolve_device
-from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.adjoint import hold_corrections, leaves_corrections, parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.linear.cudss import pivot_in_force
 
@@ -104,6 +104,16 @@ def node_rows(model, names, node_sets_file):
         else:
             raise SystemExit(f"no node set {name!r} in the input or in --node-sets")
     return rows
+
+
+@leaves_corrections
+def residual_at(system, state, free):
+    """(largest component, norm) of the free residual at a State of the
+    analysis step the system is in."""
+    hold_corrections(system, state)
+    system.update(state)
+    r = system.residual(state).numpy()[free]
+    return float(np.abs(r).max()), float(np.linalg.norm(r))
 
 
 def main(argv=None):
@@ -260,9 +270,7 @@ def main(argv=None):
         last = [k for k, s in enumerate(states) if s.time > after + 1e-9] or [len(states) - 1]
         residuals = []
         for k in sorted(set(last[:: max(args.residual_every, 1)] + [last[-1]])):
-            system.update(states[k])
-            r = system.residual(states[k]).numpy()[free]
-            residuals.append((float(states[k].time), float(np.abs(r).max()), float(np.linalg.norm(r))))
+            residuals.append((float(states[k].time), *residual_at(system, states[k], free)))
         info["residual (t, max |R| free, |R| free)"] = residuals
         info["gradients"], info["sweep s"] = {}, {}
         for name, rows in sets.items():
