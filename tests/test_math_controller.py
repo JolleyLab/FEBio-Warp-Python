@@ -16,6 +16,7 @@ import numpy as np
 from febio_warp.model import LoadController, Record
 from febio_warp.model.math_expression import (
     MathExpressionError,
+    MathFunction,
     compile_point_function,
     compile_time_function,
     point_function_names,
@@ -57,6 +58,30 @@ class ExpressionTests(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text):
                 self.assertAlmostEqual(compile_time_function(text)(2.0), expected, places=13)
+
+    def test_chained_powers_group_from_the_left(self):
+        """a^b^c is (a^b)^c, as FEBio has it; parentheses are kept. The first
+        expression in FEBio develop (a2a2bdac) at x = 1.7: 24.1376."""
+        self.assertAlmostEqual(compile_time_function("t^2^3")(1.7), 24.1376, places=4)
+        cases = {
+            "x^2^3": lambda x: x**6,
+            "x^(2^3)": lambda x: x**8,
+            "(x^2)^3": lambda x: x**6,
+            "x^(2)^3": lambda x: x**6,
+            "-x^2^3": lambda x: -(x**6),
+            "x^2^-3": lambda x: x**-6,
+            "x^-2^3": lambda x: x**-8,
+            "x^2^3^0.5": lambda x: x**3,
+            "2 - (1 + x^2^3)/2": lambda x: 2 - (1 + x**6) / 2,
+        }
+        x = 1.7
+        for text, expected in cases.items():
+            with self.subTest(text):
+                value = expected(x)
+                self.assertAlmostEqual(compile_time_function(text.replace("x", "t"))(x), value, places=10)
+                on_points = compile_point_function(text.replace("x", "X"))(np.array([x]), 0.0, 0.0, 0.0)
+                self.assertAlmostEqual(on_points[0], value, places=10)
+                self.assertAlmostEqual(MathFunction(text).value(x), value, places=10)
 
     def test_anything_else_is_refused_and_nothing_runs(self):
         for text in (

@@ -551,6 +551,7 @@
   "FSPath::isPath",
   "LinearSolver::BackSolve",
   "LinearSolver::Factor",
+  "MObjBuilder::power",
   "OTnode::RayIntersectsNode",
   "ObjectDataRecord::Evaluate",
   "PointCurve::ExtendValue",

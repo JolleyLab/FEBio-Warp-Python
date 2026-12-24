@@ -429,6 +429,15 @@
   ]
  },
  {
+  "case": "bm_body_force",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "const",
+   "body force"
+  ]
+ },
+ {
   "case": "bm_static_after_dynamic",
   "tier": 2,
   "tags": [
