@@ -1365,16 +1365,16 @@
    "runnable": true,
    "steps": 10,
    "iterations": 60,
-   "norm": 9.165277541861824,
+   "norm": 9.370572711598092,
    "linear_solver": "direct",
-   "seconds": 1.6,
+   "seconds": 2.6,
    "febio": [
     10,
     60,
     9.16527754186
    ],
-   "norm_error": 1.9904672452437597e-13,
-   "result": "counts"
+   "norm_error": 0.022399231098072018,
+   "result": "differs"
   },
   {
    "name": "ma15",
