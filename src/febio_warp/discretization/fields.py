@@ -20,7 +20,7 @@ Different, and why
     3-vector. Every FEBioMech variable the first targets use is a 3-vector, so
     the solution is one `wp.array(dtype=vec3d)` over entries and the global
     matrix has 3x3 blocks throughout (warp.sparse stores fixed-size blocks,
-    and the contact draft already assembles 3x3 blocks). Constrained
+    and contact assembles 3x3 blocks). Constrained
     components stay in the system and are masked, so the sparsity pattern
     depends on the mesh only.
 

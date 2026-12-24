@@ -112,22 +112,7 @@
  },
  "index_row_words": 40,
  "package_history_not_yet_cut": {},
- "long_code_without_comment": [
-  "analysis/static.py::TimeStepController.auto",
-  "compiled.py::_inspect_control",
-  "compiled.py::_inspect_bc",
-  "febio_command.py::command",
-  "io/feb.py::_read_root",
-  "io/feb.py::_read_mesh",
-  "io/feb.py::_mesh_element",
-  "io/vtkhdf.py::write_vtkhdf",
-  "io/xplt.py::read_xplt",
-  "sensitivity/forward.py::_check_terms",
-  "sensitivity/sweep.py::main",
-  "solvers/linear/cudss_reuse.py::LazyCudssSolver._load",
-  "solvers/linear/inertia.py::_on_device",
-  "solvers/nonlinear/newton.py::_solve_step"
- ],
+ "long_code_without_comment": [],
  "headers_without_source": [
   "constraints/rigid.py",
   "contact/edge_friction.py",

@@ -560,6 +560,10 @@ def main(argv=None) -> int:
 
 
 def command(argv) -> int:
+    """Run an input as FEBio's command line does: `-i` and the options that are
+    not FEBio's go to `python -m febio_warp run`; `-o`, `-p` and `-silent` set
+    up the log and the plot file (`FebioLog`). Returns the exit status, 0 or 1;
+    raises NotRun where the options or a file name do not allow a run."""
     febio, others = arguments(argv)
     if importlib.util.find_spec("warp") is None:
         raise NotRun(
