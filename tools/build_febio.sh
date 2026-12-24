@@ -25,7 +25,7 @@
 # Which commit is for what: docs/design/verification.md, section 4.
 set -euo pipefail
 
-DEVELOP=a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4
+DEVELOP=32f11dd163990583f63a352aaf9be32c09ce9f13
 V4_13_0=e4df3f8ea6d1cc3e2128d342778859000bbf5609
 
 die() {

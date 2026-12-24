@@ -86,8 +86,9 @@ not `counts` (`di03`, `mi31`, `sh58`, `sh52`; `sh05` on a GPU) is in section 5 a
 `bt04` differs as far as [beams.md](beams.md), section 9, says it can be held. `ms04` differs on the
 scoreboard only: the suite's norm counts a rigid body's translation from the start of the step, and
 the test compares it so ([rigid_bodies.md](rigid_bodies.md), section 13; [deviations.md](deviations.md),
-row 8r). `ma61` takes 199 iterations against FEBio's 195 with the norm 1.4e-6 from FEBio's; the
-cause is not known.
+row 8r). `ma61` takes 199 iterations against FEBio 4.13.0's 195 with the norm 1.4e-6 from its value:
+4.13.0 has another Yeoh tangent. FEBio develop from `ac168ad` takes 199 and gives our norm
+([deviations.md](deviations.md), row 8i).
 
 The scoreboard is a tool for the working loop; the lists in the tests are the record of what is
 verified (section 6).
@@ -114,7 +115,7 @@ without it, without the file, or on another hash.
 | 136, pulmonary valve deployment | Zelonis et al., arXiv 2507.06337 | Six deployments: two devices in three outflow tracts (`RVOT1_TPV25.feb` and others) | Read; not runnable: the coverage report refuses a part with no rows in the material's `ElementData` `mat_axis` record, whose axes FEBio leaves undefined |
 | 137, FINESSE | Laurence et al., Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3 | `FINESSE_Mitral.feb`, `FINESSE_HLHS.feb`, `FINESSE_CAVC.feb` | Agree with FEBio, whose runs are of copies with `laugon` 0 (section 4; [shape_enforcement.md](shape_enforcement.md)) |
 | 152, pulmonary valve sensitivity and patch positioning | Maheshwari, Wu et al., J Mech Behav Biomed Mater 2026, doi 10.1016/j.jmbbm.2026.107642 (arXiv 2601.05410) | `sensitivity_baseline_sim.feb`, `pericardial_patch_location_1_stiffness_1.feb`, `pericardial_patch_location_2_stiffness_1.feb` | Read; no FEBio reference yet ([references/model_repository](../../references/model_repository/README.md)) |
-| 153, atrioventricular valve chordae branching | Mangine, Laurence et al., Ann Biomed Eng 2026, doi 10.1007/s10439-026-04310-7 | `Parametric_Mitral.feb`, `Parametric_Tricuspid.feb`, `Parametric_Annular_Dilation.feb`, `Patient_Mitral.feb` | All four pass the coverage report and build; `Parametric_Mitral` held against FEBio 4.13.0 (`Project153`) |
+| 153, atrioventricular valve chordae branching | Mangine, Laurence et al., Ann Biomed Eng 2026, doi 10.1007/s10439-026-04310-7 | `Parametric_Mitral.feb`, `Parametric_Tricuspid.feb`, `Parametric_Annular_Dilation.feb`, `Patient_Mitral.feb` | All four pass the coverage report and build; `Parametric_Mitral` held against FEBio 4.13.0 and develop (`Project153`) |
 
 What each valve input asks for is in [valve_workflow.md](valve_workflow.md), section 1, and the
 clip input against FEBio in its section 7.
@@ -127,13 +128,31 @@ iterates and not the problem (`tangent_scale`), and records the edit.
 
 ## 4. References, and what FEBio writes, by our reading
 
-**Builds.** New references and readings of FEBio's source are from FEBio develop at `a2a2bdac`,
+**Builds.** New references and readings of FEBio's source are from FEBio develop at `32f11dd1`,
 built from source with MKL Pardiso, one thread (V1). FEBio 4.13.0 at `e4df3f8`, built the same way,
 is used only for `--preset febio_4_13` and its stored references, in `febio/`, one of which is
 remade with it when its input changes. `tools/build_febio.sh` makes either build, each in its own
-folder. Each stored reference names its build, and those of other builds (`552138d` or `e4df3f8`
-with the skyline solver, `a2a2bdac` with 8 threads) are not remade for the build string alone; a
-reading in a note holds at the commit it names. Where a term's stiffness is not symmetric and the
+folder. The develop pin is interim, until the next FEBio release. Each stored reference names its
+build and is not remade for the build string alone; a reading in a note holds at the commit it names.
+
+| Commit | Solver, threads | Serves | References |
+| --- | --- | --- | --- |
+| `e4df3f8` (4.13.0) | skyline, one | `--preset febio_4_13` | 403, and `Parametric_Mitral` |
+| `552138d` (4.13.0) | skyline, one | the same | 20 |
+| `e4df3f8` (4.13.0) | Pardiso, one | the same | 88 |
+| `e71ed38` (develop) | Pardiso, one | the slide-line tangent | 2 |
+| `a2a2bdac` (develop) | Pardiso, 8 | `--preset febio` | 76, and `Dilation_Mitral` |
+| `a2a2bdac` (develop) | Pardiso, one | the same | 17, and `references/settled_state/` |
+| `2be6e71` (develop) | Pardiso, one | `Arruda-Boyce` | 1 |
+| `32f11dd1` (develop) | Pardiso, one | `R0_min` of the contact potential, `Yeoh` | 4 |
+| `32f11dd1` (develop) | Pardiso, 8 | `Parametric_Mitral` on the preset of this code | that input |
+
+The 100 develop references with log records, against a new run of `32f11dd1` on one thread: 91 agree
+within 1e-10 of a record's largest value and 8, all mini clips, within 3e-7. The other,
+`sa_mc_clip_c`, depends on the order of summation: `a2a2bdac` with one and with two threads differs
+from itself as much as from `32f11dd1`.
+
+Where a term's stiffness is not symmetric and the
 input asks for symmetric storage, Pardiso keeps the lower triangle and skyline the upper, so
 iterations can differ by a few; the references of the rigid cases in that position were remade with
 Pardiso.
@@ -143,7 +162,8 @@ potential integrated over the reference configuration (`95d1998a` and `a2a2bdac`
 mass damping and the sign of the body force stiffness on shells (`95263fa`), the slide-line
 linearization (`e71ed38`, the build of two references), the coefficients of `Arruda-Boyce`
 (`2be6e71`, the build of one reference), the Euler angles of rigid bodies
-(`df85bba`), and the range of Poisson's ratio of `neo-Hookean`, now open at -1 (`ed7c80f`).
+(`df85bba`), `R0_min` of the contact potential per point pair (`f1a2b86`), the Yeoh tangent
+(`ac168ad`), and the ranges of four materials ([deviations.md](deviations.md), row 8ac).
 `make_references.py` records what FEBio produced, with its version, build and the input's hash,
 and checks nothing.
 
@@ -216,9 +236,10 @@ What each compares. The numbers are in the tests, with their reasons.
 | `test_febio_suite.py`: `SuiteProblems` | Steps, iterations and norm: `EXACT` (FEBio ran full Newton), `NORM` (norm only), `FEBIO_STRATEGY` (FEBio's BFGS path, `**FEBIO_4_13`), `ROUND_OFF` | The suite's stored values |
 | Suite problems in area tests (`test_steps.py`, `test_dynamics.py`, `test_truss_and_spring_elements.py`, `test_tied.py`, `test_sliding_pair.py`, `test_sticky.py`, and the others that read `FEBIO_TEST_SUITE`) | The same three values, or FEBio's results stored by `held_reference.py` (`co42`) | The suite's stored values |
 | `test_valve_outputs.py`: `ValveOutputTests` | Plot file layout and every requested variable of `vo_fold_with_chords`, contact gap and pressure facet by facet, suite `co62` | FEBio 4.13.0 plot file and log |
-| `test_contact_febio_dev.py`: `FebioDevAgreementTests`, `SuiteCo62Tests` | The contact potential and edge-to-surface contact potential of the default law: logged values and iterations; `co62`'s 17 steps and its failure at time 0.9, as in FEBio develop | FEBio develop `a2a2bdac` |
+| `test_contact_febio_dev.py`: `FebioDevAgreementTests`, `SuiteCo62Tests` | The contact potential and edge-to-surface contact potential of the default law: logged values and iterations; `co62`'s 17 steps and its failure at time 0.9, as in FEBio develop | FEBio develop `a2a2bdac`; `32f11dd1` for the two `_r0_min` cases of the contact potential |
 | `test_suite_scoreboard.py` | How `tools/suite_scoreboard.py` classifies a row, reads the stored values and lists changes | Made-up rows; three suite inputs |
 | `test_model_repository.py`: `Project153` | The four inputs pass the coverage report; `Parametric_Mitral.feb` with `**FEBIO_4_13` on `"cudss-padded"`: displacement at the reference's nodes and over all nodes, and each chord's force, at the last state (comprehensive tier, GPU with cuDSS) | FEBio 4.13.0, `project_153_Parametric_Mitral.json` |
+| the same: `Project153` on the preset | `Parametric_Mitral.feb` with `**FEBIO_WARP`: displacement and each chord's force at the last state; counts not compared (all tier, GPU with cuDSS) | FEBio develop `32f11dd1`, `project_153_Parametric_Mitral_febio_dev.json` |
 | the same: `Project134` | `Dilation_Mitral.feb` on the preset (`FEBIO_WARP`): displacement in the median at the reference's nodes and over all nodes, the 95th percentiles of `s1` and `E1`, and the contact area as a ratio to FEBio's; counts not compared (all tier, GPU with cuDSS) | FEBio develop `a2a2bdac` on a copy with `tangent_scale` 1, `project_134_Dilation_Mitral.json` |
 
 Each area also has closed-form tests that need no FEBio result, listed in its note.
@@ -237,7 +258,7 @@ Runs no test repeats.
 
 | Id | Question | Decision | Decides |
 | --- | --- | --- | --- |
-| V1 | The FEBio build references are pinned to | FEBio develop from source at `a2a2bdac` with MKL Pardiso, one thread, for new references and source readings; FEBio 4.13.0 at `e4df3f8` for `--preset febio_4_13` and its stored references. Open: whether an official binary release should become the reference of record | Steve |
+| V1 | The FEBio build references are pinned to | FEBio develop from source at `32f11dd1` with MKL Pardiso, one thread, for new references and source readings; FEBio 4.13.0 at `e4df3f8` for `--preset febio_4_13` and its stored references. Open: whether an official binary release should become the reference of record | Steve |
 | V2 | Suite input files | Referenced by commit and read from a checkout, not copied, since the suite repository has no license file ([open_questions.md](open_questions.md), "Suite") | Steve |
 | V3 | Where larger references live | In git as short records: the last state of a model-repository run, and FEBio's plot file beside a few small inputs (`KEEP_FILES` of `make_references.py`). Open: where full fields of large runs go. Wanted: a completed FEBio run of `P2Prolapse_Mitral.feb` to make its reference from ([contact_in_run.md](contact_in_run.md), K9) | Steve, MJ |
 | V4 | How a suite problem is compared | The stored steps, iterations and norm; fields where FEBio's plot file of the unmodified input is kept. See decision O1 of [output.md](output.md#5-decision-points) | Steve |

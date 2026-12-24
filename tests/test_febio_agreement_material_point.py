@@ -20,9 +20,10 @@ tension, and the FEBio-Warp spring is evaluated at the logged elongations.
 A material with materials inside it (a mixture, a fiber material with its
 <fiber> property) is resolved by the binding of the run path
 (materials/febio.py) from the same input. Yeoh is compared in its stress, and
-in its tangent up to the one known difference from FEBio (models/yeoh.py).
-Arruda-Boyce is compared with FEBio develop as it is, and with FEBio 4.13.0 up
-to the coefficients FEBio corrected since (models/arruda_boyce.py).
+in its tangent: directly with FEBio develop, and up to the one known
+difference with FEBio 4.13.0 (models/yeoh.py). Arruda-Boyce is compared with
+FEBio develop as it is, and with FEBio 4.13.0 up to the coefficients FEBio
+corrected since (models/arruda_boyce.py).
 
 These are the comparisons of FEBio-Warp with FEBio that need no input
 reader or solver. It is skipped where the material interface
@@ -164,8 +165,8 @@ def evaluate_model(model, values, geometry, F, pressure_model):
 
 
 def yeoh_tangent_difference(params, F):
-    """FEBio's Yeoh tangent minus the derivative of its stress, as the 21
-    logged entries: FEYeoh::DevTangent has 2 W11 / J where the derivative
+    """The Yeoh tangent of FEBio 4.13.0 minus the derivative of its stress, as
+    the 21 logged entries: FEYeoh::DevTangent had 2 W11 / J where the derivative
     has 4 W11 / J (models/yeoh.py), so the difference is the deviatoric
     projection of -(2 W11 / J) dyad1s(b~)."""
     import febio_closed_forms
@@ -201,8 +202,9 @@ def relative(value, reference):
 class MaterialPointAgreementTest(unittest.TestCase):
     def test_stress_and_tangent_match_febio(self):
         compared = 0
-        references = sorted((CASES / "febio").glob("mp_*.json")) + sorted((CASES / "febio_dev").glob("mp_*.json"))
-        for ref_path in references:
+        paths = [path for folder in ("febio", "febio_dev") for path in sorted((CASES / folder).glob("mp_*.json"))]
+        for ref_path in paths:
+            release = ref_path.parent.name == "febio"
             ref = json.loads(ref_path.read_text())
             deck = CASES / ref["input"]
             with self.subTest(case=ref["case"], folder=ref_path.parent.name):
@@ -225,15 +227,16 @@ class MaterialPointAgreementTest(unittest.TestCase):
                 stress, tangent = result
                 s_febio = np.array(s_rec["values"])[1:, 0, :]
                 c_febio = np.array(c_rec["values"])[1:, 0, :]
-                if febio_type == "Yeoh":
-                    # The one model whose tangent is not FEBio's: FEBio's is
-                    # not the derivative of its stress. What FEBio logged is
-                    # the tangent here plus the known difference, which must
-                    # be there for the comparison to mean anything.
+                if febio_type == "Yeoh" and release:
+                    # The one model whose tangent is not that of FEBio
+                    # 4.13.0, which is not the derivative of its stress. What
+                    # 4.13.0 logged is the tangent here plus the known
+                    # difference, which must be there for the comparison to
+                    # mean anything. FEBio develop has the derivative.
                     difference = yeoh_tangent_difference(params, F)
                     self.assertGreater(relative(tangent + difference, tangent), 1e5 * TOLERANCE)
                     tangent = tangent + difference
-                if febio_type == "Arruda-Boyce" and ref_path.parent.name == "febio":
+                if febio_type == "Arruda-Boyce" and release:
                     ds, dc = arruda_boyce_4_13_difference(params, F)
                     self.assertGreater(relative(stress + ds, stress), 1e5 * TOLERANCE)
                     stress, tangent = stress + ds, tangent + dc

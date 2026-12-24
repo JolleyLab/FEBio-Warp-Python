@@ -59,17 +59,17 @@ flowchart TB
 
 From `FEBioMech/FEContactPotential.cpp`, `FEEdgeToSurfaceContactPotential.cpp`,
 `FESolidSolver2.cpp`, `FECore/FEModel.cpp` and `FEAnalysis.cpp` at `e4df3f8` (4.13.0), and
-develop at `95d1998a` and `a2a2bdac`. This is our reading of the source.
+develop at `95d1998a`, `a2a2bdac` and `32f11dd1`. This is our reading of the source.
 
 | Item | FEBio |
 | --- | --- |
-| Ownership | The interface owns its two surfaces, its search grid and its law |
-| Update | `FEContactPotential::Update` recomputes the surface points, rebuilds the grid with a cell size from `R_out`, derives the constants of the law from the current `kc` (its load curve applied), and rebuilds the list of active element pairs |
-| Gates | Element e2 is active for primary element e1 when one point pair of the two is within `R_out`, at least `R0_min` apart in the reference, and |e · n| ≥ `w_tol`, e its unit vector and n the current normal of the primary point (`FEContactPotential::Update`). Every point pair of an active element pair is then summed with no test of its own (`ElementForce`) |
+| Ownership | The interface owns its two surfaces, its search and its law |
+| Update | `FEContactPotential::Update` recomputes the surface points, rebuilds the search (through `a2a2bdac` a grid with a cell size from `R_out`; since `f1a2b86` bounding volumes grown by `R_out`; the same pairs for quad4 and tri3), derives the constants of the law from the current `kc` (its load curve applied), and rebuilds the list of active element pairs |
+| Gates | Element e2 is active for primary element e1 when one point pair of the two is within `R_out`, at least `R0_min` apart in the reference, and |e · n| ≥ `w_tol`, e its unit vector and n the current normal of the primary point (`FEContactPotential::Update`). Every point pair of an active element pair is then summed (`ElementForce`), through 4.13.0 with no test of its own; develop since `f1a2b86` leaves out one closer than `R0_min` in the reference |
 | Weights | 4.13.0: the current Jacobian `m_Jt w`, not differentiated. Develop since `95d1998a`: the reference `m_J0 w` in force and stiffness, the output traction scaled by `m_J0 / m_Jt` so it stays per current area |
 | Force and stiffness | `ContactForces` and `ContactStiffness` in the solver loop, after the domains and loads. The force is assembled by `FEGlobalVector::Assemble(lm, fe)`, which skips the negative equations of rigid nodes; the stiffness reaches a rigid body through `FERigidSolver::RigidStiffnessSolid` |
 | Matrix profile | `BuildMatrixProfile` adds the active pairs to the global profile |
-| Threads | At `95d1998a` the OpenMP pragma on `LoadVector` is commented out, so the contact force runs on one thread |
+| Threads | Through `a2a2bdac` the OpenMP pragma on `LoadVector` is commented out, so the contact force runs on one thread; since `f1a2b86` it runs on several, and the order of its sums can change from run to run |
 | Activation | An interface declared in a step acts in that step (`FEAnalysis::Activate`, `Deactivate`); one outside the steps acts throughout |
 | Outputs | The gap of a primary point is the distance to the first passing point of each element that no earlier point of its facet has found, the smallest of those (`Update`), so not the smallest pair distance ([output.md](output.md#32-gap-pressure-and-area-of-a-contact-potential)). The traction `m_tc` and its magnitude, the pressure. The contact area sums the current areas of the points whose traction is not zero (`FEContactPotentialSurface::GetContactArea`) |
 The edge-to-surface variant is in section 9a, `laugon` in 9d, `check_intersections` in section 6.
@@ -84,7 +84,7 @@ The open mitral input (`P2Prolapse_Mitral.feb`, project 134) has one self-contac
 | Term | `update` runs the pair search once per iterate; the force is external, FEBio's sign (K1) |
 | Tangent | `contact_matrix(free)`: the pair Hessian, constrained rows and columns zeroed, which `System.constrained_matrix` adds; the block buffer keeps its pattern (K2). Prescribed and rigid nodes: sections 9b and 9c |
 | Activation | At step boundaries ([steps.md](steps.md)); `bk_two_step_contact` holds it |
-| Gates | With FEBio's forms and `w_tol` or `R0_min` above zero, FEBio's element-pair activation: the list holds every point pair in range that topology does not exclude, and `flag_pairs_by_element` (`contact/search.py`) writes how often FEBio sums each, 0 or 1 between two surfaces and 0 to 2 in self-contact (K3) |
+| Gates | With FEBio's forms and `w_tol` or `R0_min` above zero, FEBio's element-pair activation: the list holds every point pair in range that topology does not exclude, and `flag_pairs_by_element` (`contact/search.py`) writes how often FEBio sums each, 0 or 1 between two surfaces and 0 to 2 in self-contact (K3); with `"febio-dev"` 0 for a point pair within `R0_min` |
 | `kc` | A device array of one number, the parameter `"name.kc"`; a load curve is a factor beside it, and `_stiffness_table` writes `max(kc factor, 0) scale / R_out^p` per pair class at each update, on the tape when there is one |
 
 **The forms of the law** (`TIERS`, `tier_of`). A `contact potential` runs FEBio's law as `contact`
@@ -180,7 +180,7 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | --- | --- | --- | --- | --- |
 | K1 | Residual sign of the contact term | FEBio's in a run; the term of the law on its own keeps its own ([contact.md](contact.md) N5) | One convention for all terms of a run | Steve |
 | K2 | Where contact blocks go | Their own matrix, summed with the structural one. Not taken: one matrix with its pattern rebuilt; the two as one operator (not measured) | The structural pattern map stays valid for the run | Warp team, Ryan |
-| K3 | The `w_tol` and `R0_min` gates | Per element pair with FEBio's forms, as FEBio; per point pair for the law on its own; none in the smooth form | FEBio's rule; `bk_contact_potential_w_tol` agrees only with it | Steve |
+| K3 | The `w_tol` and `R0_min` gates | Per element pair with FEBio's forms, and `R0_min` per point pair too with `"febio-dev"`, as FEBio; per point pair for the law on its own; none in the smooth form | FEBio's rule; `bk_contact_potential_w_tol` and `bk_contact_potential_r0_min` agree only with it | Steve |
 | K4 | Contact and gradients | Pairs held at each converged state; the pair search not differentiated | The gates and the list are not differentiable | Warp team, Steve |
 | K5 | Line search | FEBio's, in the Newton step | Without it, and with FEBio's exclusion, the closure stops at time 0.0071 | Steve |
 | K6 | Self-contact exclusion of the smooth form | Neighbors and reference distance 1.5 `R_out`, which do not depend on the solution. Not taken: a smooth weight on the normal | [Record](../../findings/2026-11-28_smooth-contact-exclusion-distance.md); the distance is tied to `R_out`, not to the mesh | Jeff, Steve, Warp team |
@@ -194,7 +194,7 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | Test | What it compares |
 | --- | --- |
 | `test_contact_in_run` | `bk_contact_potential_patch` and `sh_self_contact_fold` against FEBio 4.13.0 (`"febio-4.13"`); the smooth form's settings, force, tangent and gradients; the step rule |
-| `test_contact_febio_dev` | Nine small inputs and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs, and per step on the patch and on `co62` |
+| `test_contact_febio_dev` | Eleven small inputs (two at `32f11dd1`) and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs and the fold with `R0_min`, and per step on the patch and on `co62` |
 | `test_febio_suite` | `co62`: steps, iterations and norm of FEBio 4.13.0 |
 | `test_contact_names` | One surface under two names against FEBio develop, with and without the pairs of neighbors; a setting that is not read is refused by name |
 | `test_contact_element_pairs` | Forces against FEBio's two loops written out; the self-contact count |

@@ -8,7 +8,7 @@ FEBio counterpart
     FEEdgeToSurfaceContactPotential, a surface constraint of the Constraints
     section (FENLConstraint): an edge list against a surface, with the law
     of the contact potential.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEEdgeToSurfaceContactPotential.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEEdgeToSurfaceContactPotential.cpp
     Read at commit e4df3f8 (4.13.0), and at a2a2bdac (develop), which
     changed it as below.
 

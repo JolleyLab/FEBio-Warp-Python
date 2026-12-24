@@ -1,7 +1,7 @@
 """Symmetric fourth-order tensors as 6x6 matrices, in FEBio's tens4ds order.
 
 Index pairs: 0 -> 11, 1 -> 22, 2 -> 33, 3 -> 12, 4 -> 23, 5 -> 13
-(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/tens4d.h).
+(https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/tens4d.h).
 Entry [a, b] is the tensor component c_ijkl itself for pairs a = (i,j),
 b = (k,l). No factors of two are folded in for shear.
 

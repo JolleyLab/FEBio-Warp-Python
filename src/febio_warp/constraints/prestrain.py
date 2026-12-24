@@ -4,8 +4,8 @@
 
 FEBio constraint types : "prestrain"        (FEGPAConstraint)
                          "in-situ stretch"  (FEInSituStretchConstraint)
-FEBio source           : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPreStrainConstraint.cpp
-                         https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPreStrainElastic.h
+FEBio source           : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEPreStrainConstraint.cpp
+                         https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEPreStrainElastic.h
 Used for               : a mesh made from an image of loaded tissue. The
                          prestrain an input gives is a first guess; with it
                          the mesh is not in equilibrium and moves. The

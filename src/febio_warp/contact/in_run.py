@@ -4,10 +4,13 @@ Design note: docs/design/contact_in_run.md.
 
 FEBio counterpart
     FEContactPotential as FESolidSolver2 drives it: Update (surface points,
-    search grid, active pairs), ContactForces and ContactStiffness after the
+    search, active pairs), ContactForces and ContactStiffness after the
     domains and loads, and BuildMatrixProfile, which adds the active pairs to
     the matrix profile.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactPotential.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEContactPotential.cpp
+
+    Its search is a uniform grid through a2a2bdac and a hierarchy of
+    bounding volumes since f1a2b86; for quad4 and tri3 the pairs are the same.
 
 Same as FEBio
     The interface owns its two surfaces, its search and its law. The pairs
@@ -36,7 +39,11 @@ What is connected here
     configuration, and the unit vector between them has a component of at
     least w_tol along the current normal at the point of e1
     (FEContactPotential::Update). Every point pair of an active element
-    pair is then summed, with no test of its own (ElementForce). The pair
+    pair is then summed (ElementForce), with no normal test of its own.
+    R0_min is a test of the element pair only with "febio-4.13"; with
+    "febio-dev" a point pair closer than R0_min in the reference
+    configuration is left out as well, as in FEBio develop since its commit
+    f1a2b86. The pair
     list holds every point pair within R_out that topology does not
     exclude, and the search writes for each how often FEBio sums it
     (contact/search.py, `flag_pairs_by_element`): 0 or 1 between two
@@ -265,6 +272,8 @@ def inspect_contact(record, model):
             "; with FEBio's form of the law, w_tol and R0_min decide which element pairs are active, as in FEBio "
             "(one passing point pair of the primary element activates the pair)"
         )
+        if float(record.get("R0_min", 0.0)) > 0.0:
+            note += '; with contact="febio-dev" R0_min also leaves out each point pair closer than it in the reference configuration'
     # A surface on a rigid body that the input moves: its points follow the
     # body and the force on them is not used. That runs, and no case
     # compares it with FEBio yet.
@@ -389,7 +398,8 @@ class ContactPotentialInRun(Term):
         # FEBio's form with `w_tol` or `R0_min` above zero: the two tests
         # decide which element pairs are active, by the normals of the
         # primary element, and every point pair of an active element pair is
-        # summed (contact/search.py, `flag_pairs_by_element`). Where one
+        # summed, with "febio-dev" but those within R0_min
+        # (contact/search.py, `flag_pairs_by_element`). Where one
         # surface is in contact with itself a point pair is then summed
         # once for each of its two ordered element pairs that is active,
         # which the search counts per pair; without the tests both are
@@ -485,6 +495,7 @@ class ContactPotentialInRun(Term):
             self.surfaces_share_nodes = True
         if self.element_pairs:
             kwargs["element_gate"] = (self._point_facet, facet_points, r0_min_of_input, 0)
+            kwargs["gate_points"] = tier == "febio-dev"
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
         # kc, the parameter, and its load curve. The potential holds
         # kcs = scale kc / R_out^p per pair class; `update` writes it.

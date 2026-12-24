@@ -2,9 +2,9 @@
 
 FEBio material types : "trans iso Mooney-Rivlin"          (FETransIsoMooneyRivlin, uncoupled)
                        "coupled trans-iso Mooney-Rivlin"  (FECoupledTransIsoMooneyRivlin)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETransIsoMooneyRivlin.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEUncoupledFiberExpLinear.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledTransIsoMooneyRivlin.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FETransIsoMooneyRivlin.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEUncoupledFiberExpLinear.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FECoupledTransIsoMooneyRivlin.cpp
 Used for             : a ground substance with one fiber family, the classic
                        model of ligament, tendon and leaflet tissue (Weiss,
                        Maker and Govindjee 1996), and the material of the
@@ -204,7 +204,7 @@ COUPLED_TRANS_ISO_MOONEY_RIVLIN = register(
             ParamRange("k", low=0.0, low_closed=False),
         ),
         param_defaults=_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledTransIsoMooneyRivlin.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FECoupledTransIsoMooneyRivlin.cpp",
     )
 )
 
@@ -279,6 +279,6 @@ TRANS_ISO_MOONEY_RIVLIN = register(
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(ParamRange("k", low=0.0),),
         param_defaults=_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETransIsoMooneyRivlin.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FETransIsoMooneyRivlin.cpp",
     )
 )

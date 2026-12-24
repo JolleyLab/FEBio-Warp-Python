@@ -4,9 +4,9 @@ FEBio counterparts
     FEAnalysis::Solve             the step loop
     FETimeStepController          automatic time stepping and must points
     FESolidSolver2::Quasin        the iteration and its convergence tests
-(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEAnalysis.cpp,
- https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FETimeStepController.cpp,
- https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp)
+(https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEAnalysis.cpp,
+ https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FETimeStepController.cpp,
+ https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FESolidSolver2.cpp)
 
 Same as FEBio
     The residual R = F_external - F_internal; the handling of prescribed

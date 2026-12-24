@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Five hundred and ninety-eight small FEBio 4.0 input files for features the FEBio test suite
+Six hundred and four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -24,14 +24,18 @@ FEBIO_BIN=/path/to/febio4 python references/small_problems/make_references.py --
 The references here are provisional: they come from FEBio built from source, not from an official
 release. Each names its build.
 
-**New references** come from FEBio develop at `a2a2bdac`, MKL Pardiso, one thread, and go in
+**New references** come from FEBio develop at `32f11dd1`, MKL Pardiso, one thread, and go in
 `febio_dev/`. FEBio 4.13.0 (`e4df3f8`, MKL Pardiso, one thread) is for `--preset febio_4_13` and for
 remaking a reference of `febio/` ([verification.md](../../docs/design/verification.md), section 4).
 `tools/build_febio.sh` makes both builds.
 
+`febio/se_al_reports.json`, `febio/se_al_dyn_reports.json`, `febio_dev/sa_reports.json` and
+`febio_dev/sl_al_reports.json` are not references of an input: each holds what FEBio's log reports at every
+augmentation, by case, and the tests of the augmented Lagrangian read it.
+
 **Older builds.** Most references in `febio/` were made without MKL, with FEBio's skyline solver: at
-`e4df3f8` or at `552138d`. Those references are not remade for the build string alone. ("The pinned
-build" in the list below is FEBio 4.13.0 at `e4df3f8`.) Where a term's stiffness is not symmetric and the
+`e4df3f8` or at `552138d`. Those references are not remade for the build string alone. "The pinned
+build" in the list below means FEBio 4.13.0 at `e4df3f8`, skyline or Pardiso as each reference says, never a develop build. Where a term's stiffness is not symmetric and the
 input asks for a symmetric one, Pardiso keeps the lower triangle and the skyline solver the upper, so
 the iterations can differ by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
 `bk_rigid_lid_dynamic`, `bk_rigid_lid_target_dynamic`, `bk_rigid_lid_joint`, `st_grasp_free_arm`
@@ -46,6 +50,8 @@ Five inputs added December 7, 2026 for shape enforcement by augmented Lagrangian
 
 Two inputs added December 8, 2026 for the slide line by augmented Lagrangian (handoff AM, part AM3), written by `generate_slide_line_auglag.py` as `sl_fixed_curve` and `sl_moving_curve` with `laugon` 1 and `tolerance` 0.01: `sl_al_fixed_curve` and `sl_al_moving_curve`, with references of FEBio at `e71ed38` (develop, the commit of the slide-line linearization) built with MKL Pardiso on the GPU workstation (`febio_dev/`) and FEBio's augmentation reports and iterations in `febio_dev/sl_al_reports.json` (`python generate_slide_line_auglag.py <logs>`) (`tests/test_slide_line_auglag.py`; docs/design/shape_enforcement.md, section 7).
 Eleven inputs added December 24, 2026, with references of FEBio develop at `a2a2bdac` (MKL Pardiso, one thread; `febio_dev/`): a slide line whose secondary line is a beam part, `sl_beam_target`, `sl_beam_target_soft`, `sl_beam_target_stiff`, `sl_beam_target_nonsym` and `sl_beam_static`, and a slide line declared in a step, `sl_two_steps_second`, `sl_al_two_steps` (augmented) and `sl_two_steps_first`, written by `generate_slide_line_beam.py` (`tests/test_slide_line_beam.py`; docs/design/shape_enforcement.md, section 7); self-contact of one surface under two names, `cp_fold_two_names`, `cp_fold_neighbors` and `cp_fold_neighbors_two_names`, written by `generate_contact_names.py` (`tests/test_contact_names.py`; docs/design/contact_in_run.md, section 6).
+
+Two inputs and four references of FEBio develop at `32f11dd1` (MKL Pardiso, one thread; `febio_dev/`), added the same day: `bk_contact_potential_r0_min` and `sh_self_contact_fold_r0_min` (`generate.py`; the reference distance of a contact potential as a test of point pairs, between two bodies and, with `w_tol`, in self-contact; `tests/test_contact_febio_dev.py`), and `mp_yeoh_general` and `mp_yeoh_uniaxial`, whose tangent FEBio corrected after 4.13.0 (`tests/test_febio_agreement_material_point.py`; their references in `febio/` stay, for the preset `febio_4_13`).
 
 Three inputs added the same day by `generate_search_radius.py`, with references of the same build: `se_short_radius`, `se_short_radius_quad` and `se_short_radius_flipped`, the patches of `se_patch_to_target` with a `search_radius` of 0.3 mm (0.7 mm for the last), less than the distance to the target.
 

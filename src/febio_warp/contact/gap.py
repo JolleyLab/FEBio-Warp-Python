@@ -8,7 +8,7 @@ FEBio counterpart
     is set while the list of active element pairs is built, and
     FEPlotContactGap / FELogContactGap, which average it over the
     integration points of a facet.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactPotential.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEContactPotential.cpp
 
 FEBio's rule, as its source has it
     For element e1 of the primary surface, its integration points n are

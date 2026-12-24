@@ -2,8 +2,8 @@
 
 FEBio material types : "Veronda-Westmann"          (FEVerondaWestmann, uncoupled)
                        "coupled Veronda-Westmann"  (FECoupledVerondaWestmann)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEVerondaWestmann.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledVerondaWestmann.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEVerondaWestmann.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FECoupledVerondaWestmann.cpp
 Used for             : soft tissue with an exponential stiffening in I1
                        (Veronda and Westmann 1970, skin), as an isotropic
                        alternative to Mooney-Rivlin for leaflets and patches.
@@ -86,7 +86,7 @@ VERONDA_WESTMANN = register(
             ParamRange("c2", low=0.0, low_closed=False),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEVerondaWestmann.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEVerondaWestmann.cpp",
     )
 )
 
@@ -160,11 +160,13 @@ COUPLED_VERONDA_WESTMANN = register(
         cauchy=cauchy,
         spatial_tangent_action=spatial_tangent_action,
         stress_and_tangent=stress_and_tangent,
-        # FECoupledVerondaWestmann.cpp: c1 and k use FE_RANGE_GREATER(0); c2 is unchecked.
+        # FECoupledVerondaWestmann.cpp: c1, c2 and k use FE_RANGE_GREATER(0)
+        # (c2 is unchecked in FEBio 4.13.0).
         param_ranges=(
             ParamRange("c1", low=0.0, low_closed=False),
+            ParamRange("c2", low=0.0, low_closed=False),
             ParamRange("k", low=0.0, low_closed=False),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledVerondaWestmann.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FECoupledVerondaWestmann.cpp",
     )
 )
