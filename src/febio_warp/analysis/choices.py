@@ -12,7 +12,7 @@ which is the one of the preset of this code.
     build_system(model)                          the defaults below
     build_system(model, contact="smooth")        the smooth contact potential
     build_system(model, **FEBIO)                 FEBio's value in every area
-    build_system(model, **FEBIO_4_13)            the same as FEBio 4.13.0 had it
+    build_system(model, **FEBIO_4_13)            FEBio 4.13.0's form where a choice exists
     build_system(model, **FEBIO_WARP)            the preset of this code
 
 The rule (issue 70, with Steve Maas). An existing FEBio input is run as
@@ -499,9 +499,11 @@ CHOICES = (
 FEBIO = {c.argument: c.febio for c in CHOICES}
 #: FEBio's behavior as of 4.13.0 (the pinned reference build, commit e4df3f8),
 #: where FEBio has changed since: the stiffness of mass damping and of the
-#: slide-line as they were before FEBio's commits 95263fa and e71ed38. A
-#: material's law is the same with every preset: Arruda-Boyce has the coefficients
-#: FEBio corrected in 2be6e71 (docs/design/deviations.md, row 8ab). What a
+#: slide-line as they were before FEBio's commits 95263fa and e71ed38, and
+#: the contact potentials. Not a replica of 4.13.0: a material is the same
+#: with every preset, so Arruda-Boyce, the Yeoh tangent and the ranges of a
+#: few constants are FEBio develop's (docs/design/deviations.md, rows 8ab,
+#: 8i and 8ac). What a
 #: comparison of iteration counts with a stored reference asks for:
 #: build_system(model, **FEBIO_4_13), `--preset febio_4_13`.
 FEBIO_4_13 = {c.argument: c.febio_4_13 or c.febio for c in CHOICES}

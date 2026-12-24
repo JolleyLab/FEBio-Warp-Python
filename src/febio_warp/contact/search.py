@@ -7,8 +7,9 @@ evaluation is what makes the evaluation differentiable (the pair set is
 piecewise constant in the nodal positions) and what lets the whole Newton body
 run without host synchronization.
 
-Mechanics of the search (Kamensky 2018, Section 3.1; FEBio's uniform grid,
-whose cell size is at least R_out):
+Mechanics of the search (Kamensky 2018, Section 3.1; FEBio's uniform grid
+through a2a2bdac, whose cell size is at least R_out; FEBio's own since f1a2b86
+is a hierarchy of bounding volumes):
 
 * ``wp.HashGrid`` in float64 on the points themselves, cell size equal to the
   search radius.

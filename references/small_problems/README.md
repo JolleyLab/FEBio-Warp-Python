@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Six hundred and three small FEBio 4.0 input files for features the FEBio test suite
+Six hundred and four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -29,9 +29,13 @@ release. Each names its build.
 remaking a reference of `febio/` ([verification.md](../../docs/design/verification.md), section 4).
 `tools/build_febio.sh` makes both builds.
 
+`febio/se_al_reports.json`, `febio/se_al_dyn_reports.json`, `febio_dev/sa_reports.json` and
+`febio_dev/sl_al_reports.json` are not references of an input: each holds what FEBio's log reports at every
+augmentation, by case, and the tests of the augmented Lagrangian read it.
+
 **Older builds.** Most references in `febio/` were made without MKL, with FEBio's skyline solver: at
-`e4df3f8` or at `552138d`. Those references are not remade for the build string alone. ("The pinned
-build" in the list below is FEBio 4.13.0 at `e4df3f8`.) Where a term's stiffness is not symmetric and the
+`e4df3f8` or at `552138d`. Those references are not remade for the build string alone. "The pinned
+build" in the list below means FEBio 4.13.0 at `e4df3f8`, skyline or Pardiso as each reference says, never a develop build. Where a term's stiffness is not symmetric and the
 input asks for a symmetric one, Pardiso keeps the lower triangle and the skyline solver the upper, so
 the iterations can differ by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
 `bk_rigid_lid_dynamic`, `bk_rigid_lid_target_dynamic`, `bk_rigid_lid_joint`, `st_grasp_free_arm`

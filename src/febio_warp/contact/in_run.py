@@ -4,10 +4,13 @@ Design note: docs/design/contact_in_run.md.
 
 FEBio counterpart
     FEContactPotential as FESolidSolver2 drives it: Update (surface points,
-    search grid, active pairs), ContactForces and ContactStiffness after the
+    search, active pairs), ContactForces and ContactStiffness after the
     domains and loads, and BuildMatrixProfile, which adds the active pairs to
     the matrix profile.
     https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactPotential.cpp
+
+    Its search is a uniform grid through a2a2bdac and a hierarchy of
+    bounding volumes since f1a2b86; for quad4 and tri3 the pairs are the same.
 
 Same as FEBio
     The interface owns its two surfaces, its search and its law. The pairs

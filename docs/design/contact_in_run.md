@@ -63,13 +63,13 @@ develop at `95d1998a`, `a2a2bdac` and `32f11dd1`. This is our reading of the sou
 
 | Item | FEBio |
 | --- | --- |
-| Ownership | The interface owns its two surfaces, its search grid and its law |
-| Update | `FEContactPotential::Update` recomputes the surface points, rebuilds the grid with a cell size from `R_out`, derives the constants of the law from the current `kc` (its load curve applied), and rebuilds the list of active element pairs |
+| Ownership | The interface owns its two surfaces, its search and its law |
+| Update | `FEContactPotential::Update` recomputes the surface points, rebuilds the search (through `a2a2bdac` a grid with a cell size from `R_out`; since `f1a2b86` bounding volumes grown by `R_out`; the same pairs for quad4 and tri3), derives the constants of the law from the current `kc` (its load curve applied), and rebuilds the list of active element pairs |
 | Gates | Element e2 is active for primary element e1 when one point pair of the two is within `R_out`, at least `R0_min` apart in the reference, and |e · n| ≥ `w_tol`, e its unit vector and n the current normal of the primary point (`FEContactPotential::Update`). Every point pair of an active element pair is then summed (`ElementForce`), through 4.13.0 with no test of its own; develop since `f1a2b86` leaves out one closer than `R0_min` in the reference |
 | Weights | 4.13.0: the current Jacobian `m_Jt w`, not differentiated. Develop since `95d1998a`: the reference `m_J0 w` in force and stiffness, the output traction scaled by `m_J0 / m_Jt` so it stays per current area |
 | Force and stiffness | `ContactForces` and `ContactStiffness` in the solver loop, after the domains and loads. The force is assembled by `FEGlobalVector::Assemble(lm, fe)`, which skips the negative equations of rigid nodes; the stiffness reaches a rigid body through `FERigidSolver::RigidStiffnessSolid` |
 | Matrix profile | `BuildMatrixProfile` adds the active pairs to the global profile |
-| Threads | At `95d1998a` the OpenMP pragma on `LoadVector` is commented out, so the contact force runs on one thread |
+| Threads | Through `a2a2bdac` the OpenMP pragma on `LoadVector` is commented out, so the contact force runs on one thread; since `f1a2b86` it runs on several, and the order of its sums can change from run to run |
 | Activation | An interface declared in a step acts in that step (`FEAnalysis::Activate`, `Deactivate`); one outside the steps acts throughout |
 | Outputs | The gap of a primary point is the distance to the first passing point of each element that no earlier point of its facet has found, the smallest of those (`Update`), so not the smallest pair distance ([output.md](output.md#32-gap-pressure-and-area-of-a-contact-potential)). The traction `m_tc` and its magnitude, the pressure. The contact area sums the current areas of the points whose traction is not zero (`FEContactPotentialSurface::GetContactArea`) |
 The edge-to-surface variant is in section 9a, `laugon` in 9d, `check_intersections` in section 6.
