@@ -15,9 +15,10 @@ FEBio counterpart
 Why
     A `prescribed displacement` holds a node exactly, and its reaction ends
     in one jump when it stops acting. A crimped frame does not survive that
-    jump except by luck. Fading the reaction as a dead load does not solve
-    it: a dead load has no stiffness, and a crimped superelastic frame under
-    dead loads alone snaps. A spring has stiffness until its force is gone.
+    jump except by luck. Fading the reaction as a dead load is less sure: on
+    the ring of the tests a linear fade fails and one by a constant ratio
+    goes through. A dead load has no stiffness; a spring has some until its
+    force is gone.
 
 What it is
     target      `x`, `y`, `z`: the displacement asked of the node, a number
@@ -32,18 +33,33 @@ What it is
                 curve that falls linearly from 1 to 0 divides the
                 stiffness by the same number in every time step, and what is
                 left at the end is penalty 10^-d. A linear fade ends in a
-                jump of its own, from 1/n of the penalty to nothing.
-                The nodes move most in the few steps in which the stiffness
-                passes that of the model: fewer decades per time step make
-                those moves smaller
+                jump of its own, from 1/n of the penalty to nothing
+                (on the ring of the tests, a retry or two at the end).
                 A curve below zero counts as zero in both
     force       -dW/du = eps (t - u); stiffness eps on the diagonal. Linear
                 in u, so there is no other form of the tangent
 
-Choice of the penalty
-    The node misses its target by the force over the penalty. A penalty far
-    above that of the contact makes the convergence tests hard to meet once
-    the tether holds the model nearly still.
+How to use it
+    penalty     the node misses its target by the force over the penalty. On
+                the ring 1e3 to 3e4 end in the same state (1e-4 mm) and 1e5
+                fails in the hold, where the model is nearly at rest
+    fade        the release is not even. Where the force of the model stays
+                nearly the same as it opens (the plateau of a superelastic
+                wire), the distance from the target grows as 1 / eps, and a
+                time step moves a node by about 0.8 ln(ratio of eps over the
+                step) times that distance: 3 mm in one step for the ring with
+                10 decades over 20 steps, 1.3 mm over 80. Read `distance` in
+                the results; use fewer decades or more steps where such a
+                move could carry a node past a wall or a contact's reach
+    end         what is left at the end must be small: the ring is still
+                pulled in by about 35 mm per unit of eps. Once eps is 0
+                nothing here holds a rigid motion; contact or a boundary
+                condition has to
+    two stages  the targets may first be moved back out by their load curves,
+                to short of the wall, and the stiffness faded there: the
+                moves are then even
+    direction   the pull is straight to the target, so a target in z resists
+                the change of length of a frame until it has faded
 
 Results
     Per state, under the name of the constraint: eps, the largest distance
@@ -57,7 +73,10 @@ Limits
 Gradients
     `penalty` and `target` (a vector per node, before its load curves; a
     component that is not given has the gradient zero). The term keeps
-    nothing from one state to the next.
+    nothing from one state to the next. They are exact, but after a release
+    the state hardly depends on the penalty, and what is left is jagged: a
+    difference with a step of 1e-3 or more has another size or sign. Use it to
+    check code, not as a sensitivity.
 """
 
 from __future__ import annotations
@@ -101,12 +120,24 @@ def inspect_constraint(record, model):
     unknown = [t for t in tags if t not in _SETTINGS]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
+    twice = sorted({t for t in tags if tags.count(t) > 1})
+    if twice:
+        return NOT_SUPPORTED, f"setting(s) given twice: {', '.join(twice)}"
+    known = {str(c.id) for c in model.load_controllers}
+    for child in record.children:
+        lc = child.attrs.get("lc")
+        if lc and child.tag == "decades":
+            return NOT_SUPPORTED, "a load curve on decades"
+        if lc and str(lc).strip() not in known:
+            return NOT_SUPPORTED, f"{child.tag}: no load controller with id {lc}"
     try:
         nodes = model.mesh.node_set_indices(str(record.attrs.get("node_set", "")))
     except KeyError:
         nodes = ()
     if len(nodes) == 0:
         return NOT_SUPPORTED, f"node set {record.attrs.get('node_set')!r} not found or empty"
+    if len(np.unique(nodes)) < len(nodes):
+        return NOT_SUPPORTED, "a node listed twice in the node set, which would get two springs"
     penalty = _number(record, "penalty", None)
     if penalty is None or penalty <= 0.0:
         return NOT_SUPPORTED, "no penalty, or one that is not positive"

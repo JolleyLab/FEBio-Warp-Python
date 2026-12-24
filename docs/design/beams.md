@@ -336,7 +336,7 @@ so that a frame follows an opening tool at about the time steps asked (the modul
 
 A frame crimped by `prescribed displacement` lets go in one jump of its reaction, and may fail. The
 `nodal tether` (`constraints/nodal_tether.py`; A40) crimps by geometry too, with springs whose
-stiffness fades (`tests/test_nodal_tether.py`). A fading dead load is no substitute: no stiffness.
+stiffness fades; its docstring says how to choose the fade (`tests/test_nodal_tether.py`).
 
 ### 13.7 The frame's density is a choice of the input: a remesh tool
 

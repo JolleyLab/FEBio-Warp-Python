@@ -17,14 +17,15 @@ What is covered
     wire        a cantilever held at its tip and let go
     refusals    settings that are not read or not valid
     ring        the elastic and the superelastic ring crimped by its geometry
-                and released into a vessel: no time step fails, and it ends
-                where the ring released by the cylinder does, whatever the
-                crimp (all tier); (all tier) the gradient through crimp and
-                release
+                and released into a vessel: no time step fails, and from 4 it
+                ends where the ring released by the cylinder does; let go in
+                one step it fails; (all tier) other crimps; (all tier) the
+                gradient through crimp and release
 
 Tolerances. Force and blocks: closed form, 1e-12. The deployed radius: the
-ring's end depends weakly on its path (martensite and friction-free
-sliding), 0.01 mm against the cylinder's 10.379. Gradients: central
+ring's end depends weakly on its path (martensite, sliding). Against the
+cylinder's: 0.002 mm lower from 4, 0.005 from 6, 0.011 from 8, where the value
+held is the tether's own. Gradients: central
 differences of whole runs, 1e-5.
 """
 
@@ -44,7 +45,7 @@ from test_ring_in_tube import Deployment, ring_in_tube
 
 from febio_warp.analysis.choices import FEBIO_4_13, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.assembly.system import State
+from febio_warp.assembly.system import SolveError, State
 from febio_warp.constraints import nodal_tether
 from febio_warp.io import read_feb_string
 from febio_warp.sensitivity.over_steps import run_gradient
@@ -87,11 +88,11 @@ class TetheredRing(Deployment):
     """The ring crimped by its geometry (time 0 to 1), held while the
     contact comes on (to 2) and released by a fading tether (to 3)."""
 
-    def __init__(self, crimp_to=4.0, **options):
+    def __init__(self, crimp_to=4.0, released_at=3, **options):
         text, self.count, _ = tethered_ring(
             f'<penalty lc="5">10000.0</penalty><decades>10</decades>{TARGETS}',
             crimp_to,
-            curve(4, (0, 0), (1, 1)) + curve(5, (2, 1), (3, 0)),
+            curve(4, (0, 0), (1, 1)) + curve(5, (2, 1), (released_at, 0)),
             tube_E=3.0,
             steps=60,
             **options,
@@ -199,11 +200,21 @@ class RefusalTests(unittest.TestCase):
             ('<penalty lc="5">1</penalty><decades>-1</decades><x>1</x>', "decades"),
             ("<penalty>1</penalty><decades>3</decades><x>1</x>", "without a load curve"),
             ('<penalty>1</penalty><x type="map">nowhere</x>', "no NodeData"),
+            ('<penalty lc="5">1</penalty><decades lc="5">3</decades><x>1</x>', "a load curve on decades"),
+            ('<penalty lc="99">1</penalty><x>1</x>', "no load controller with id 99"),
+            ('<penalty>1</penalty><x lc="abc">1</x>', "no load controller with id abc"),
+            ("<penalty>1</penalty><x>1</x><x>2</x>", "given twice: x"),
         ):
             with self.subTest(settings=settings):
                 report = self.report(settings)
                 self.assertFalse(report.runnable)
                 self.assertIn(text, report.table())
+
+    def test_a_node_listed_twice(self):
+        text, _, _ = tethered_ring("<penalty>1</penalty><x>1</x>", vessel=False)
+        text, n = re.subn(r'(<NodeSet name="ring_nodes">)', r"\g<1>1,", text)
+        self.assertEqual(n, 1)
+        self.assertIn("listed twice", inspect_model(read_feb_string(text)).table())
 
     def test_a_valid_one_is_not(self):
         report = self.report('<penalty lc="5">1</penalty><decades>3</decades><x type="map">to_x</x>')
@@ -213,8 +224,9 @@ class RefusalTests(unittest.TestCase):
 class RingTests(unittest.TestCase):
     def assert_released(self, ring, radius):
         """In about the 60 time steps asked (61 to 63 states: the stepper
-        shortens a few after one of many iterations; none fails)."""
+        shortens a few after one of many iterations), and none fails."""
         self.assertLess(len(ring.states), 70)
+        self.assertEqual(sum(c.retries for c in ring.results.counts), 0)
         self.assertAlmostEqual(ring.states[-1].time, 3.0, places=12)
         self.assertEqual(ring.results.states[-1].contact["crimp"]["force"], 0.0)
         np.testing.assert_allclose(ring.radius(ring.states[-1]), radius, atol=0.01)
@@ -224,6 +236,13 @@ class RingTests(unittest.TestCase):
         ring = TetheredRing(superelastic=True)
         np.testing.assert_allclose(ring.radius(ring.states[ring.at(1.0)]), 4.0, atol=0.02)
         self.assert_released(ring, 10.379)
+
+    @comprehensive_tier("the same let go in one time step, which fails; about 8 s")
+    def test_let_go_in_one_step_it_fails(self):
+        """What the fade is for: the tether gone within the first time step
+        of the release, as a prescribed displacement that ends."""
+        with self.assertRaises(SolveError):
+            TetheredRing(superelastic=True, released_at=2.0001)
 
     @all_tier("four more releases; about 21 s")
     def test_other_crimps_and_the_elastic_ring(self):
