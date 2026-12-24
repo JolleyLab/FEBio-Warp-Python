@@ -113,6 +113,10 @@ def febio_point_gap(
     primary_body: int,
     gap: wp.array(dtype=f64),
 ):
+    """The gap of each primary point by the rule of FEContactPotential::Update
+    (module docstring): the current distance to the first passing point of
+    each facet that this point is the first of its own facet to find, the
+    smallest over those facets. Positive, and 0 where it finds none."""
     n = wp.tid()
     gap[n] = f64(0.0)
     if body[n] != primary_body:

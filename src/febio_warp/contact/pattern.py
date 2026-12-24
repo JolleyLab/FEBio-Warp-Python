@@ -126,6 +126,10 @@ def _fill(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
 ):
+    """The rows and columns of the zero blocks over U x U for each point that
+    presses, U its own nodes, then those of the facets around its facet
+    (module docstring, "neighbours"). A node in both is listed twice; the
+    values of these entries stay zero."""
     p = wp.tid()
     if press[p] == 0:
         return

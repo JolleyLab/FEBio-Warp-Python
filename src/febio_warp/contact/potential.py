@@ -308,8 +308,12 @@ def pair_hessian_blocks(
     c2: wp.array(dtype=f64),
     r_out: wp.array(dtype=f64),
     project: int,
-    H: wp.array(dtype=mat33d),
+    H: wp.array(dtype=mat33d),  # out: zero for a pair that does not act
 ):
+    """The block H = d2E/dx_j dx_j of each pair (module docstring, "Pair
+    Hessian"): +H on (i, i) and (j, j), -H on (i, j) and (j, i). H is C times
+    -M of FEContactPotential::ElementStiffness, which builds M from the force
+    -phi' and applies weights and sign later. `project` 1: no part across n."""
     k = wp.tid()
     if k >= n_pairs[0]:
         return
