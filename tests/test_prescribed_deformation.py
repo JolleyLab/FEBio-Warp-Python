@@ -92,7 +92,12 @@ UNCOUPLED = (
 
 
 def load(case):
-    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    # Of FEBio develop where there is one (Arruda-Boyce, corrected after
+    # 4.13.0; docs/design/deviations.md, row 8ab), else of 4.13.0.
+    path = CASES / "febio_dev" / f"{case}.json"
+    if not path.exists():
+        path = CASES / "febio" / f"{case}.json"
+    ref = json.loads(path.read_text())
     deck = CASES / ref["input"]
     assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
