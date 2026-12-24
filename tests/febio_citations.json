@@ -182,6 +182,7 @@
   "FEConstPrestrainGradient::Prestrain",
   "FEContactInterface::AutoPenalty",
   "FEContactMaterialPoint::m_gap",
+  "FEContactPotential::ElementStiffness",
   "FEContactPotential::LoadVector",
   "FEContactPotential::Update",
   "FEContactPotential::UpdateSurface",

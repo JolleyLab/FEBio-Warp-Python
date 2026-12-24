@@ -1145,6 +1145,10 @@ class SlidingElasticPair(Term):
         return [self.fric_coeff, self.knmult, self.slip_tol, self.offset]
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
+        """out += the contact forces of each pass, as external forces
+        (FESlidingElasticInterface::LoadVector): `_add_forces` without
+        friction, sliding_friction.add_forces with `fric_coeff` or `knmult`.
+        Also sets each pass's contact pressure, positive in compression."""
         wp.copy(self._u_trial, state.u)
         for each in self.passes:
             each.pressure.zero_()
