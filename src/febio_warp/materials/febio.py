@@ -190,7 +190,7 @@ def _with_pressure_model(model, value, issues, where):
 
     FEBio counterpart: FEUncoupledMaterial's enum parameter `pressure_model`
     ("default", "NIKE3D", "Abaqus", "Abaqus (GOH)", indices 0 to 3; the input
-    may also give the index, FEBioImport::parseEnumParam). Its constructor
+    may also give the index, FEFileSection::parseEnumParam). Its constructor
     sets 0, and a class may set another (FEHolzapfelGasserOgden sets 3); the
     input's value replaces it. The option selects code (volumetric.py), so
     a model with another value is a model of its own: the name carries the

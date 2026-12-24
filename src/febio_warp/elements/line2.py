@@ -225,7 +225,7 @@ class ParameterCurves:
         sets it to its value in the input times the curve's value, and
         FESolver::InitStep calls that once per time step, at the time the
         step solves for, before the step's first iteration
-        (FEAnalysis::SolveStep, InitStep(newTime)). The value then holds
+        (FEAnalysis::Solve, InitStep(newTime)). The value then holds
         through the iterations of the step. For a truss's E (an
         FEParamDouble) FEBio sets a scale factor; for a spring's E or
         scale (a plain double) it sets the value. Both are the value of
