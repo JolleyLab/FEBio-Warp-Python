@@ -21,6 +21,8 @@ A material with materials inside it (a mixture, a fiber material with its
 <fiber> property) is resolved by the binding of the run path
 (materials/febio.py) from the same input. Yeoh is compared in its stress, and
 in its tangent up to the one known difference from FEBio (models/yeoh.py).
+Arruda-Boyce is compared with FEBio develop as it is, and with FEBio 4.13.0 up
+to the coefficients FEBio corrected since (models/arruda_boyce.py).
 
 These are the comparisons of FEBio-Warp with FEBio that need no input
 reader or solver. It is skipped where the material interface
@@ -32,6 +34,7 @@ import hashlib
 import json
 import unittest
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -176,6 +179,20 @@ def yeoh_tangent_difference(params, F):
     return np.array(out)
 
 
+def arruda_boyce_4_13_difference(params, F):
+    """Stress and tangent of FEBio 4.13.0's Arruda-Boyce minus those of the
+    corrected coefficients (FEBio commit 2be6e71), as the logged entries."""
+    import febio_closed_forms
+
+    stress, tangent = [], []
+    for f in F:
+        old = febio_closed_forms.arruda_boyce(f, params["mu"], params["N"], params["k"], febio_4_13=True)
+        new = febio_closed_forms.arruda_boyce(f, params["mu"], params["N"], params["k"])
+        stress.append([(old[0] - new[0])[i, j] for i, j in VOIGT])
+        tangent.append([(old[1] - new[1])[a, b] for a, b in C_INDEX])
+    return np.array(stress), np.array(tangent)
+
+
 def relative(value, reference):
     return np.abs(value - reference).max() / np.abs(reference).max()
 
@@ -184,10 +201,11 @@ def relative(value, reference):
 class MaterialPointAgreementTest(unittest.TestCase):
     def test_stress_and_tangent_match_febio(self):
         compared = 0
-        for ref_path in sorted((CASES / "febio").glob("mp_*.json")):
+        references = sorted((CASES / "febio").glob("mp_*.json")) + sorted((CASES / "febio_dev").glob("mp_*.json"))
+        for ref_path in references:
             ref = json.loads(ref_path.read_text())
             deck = CASES / ref["input"]
-            with self.subTest(case=ref["case"]):
+            with self.subTest(case=ref["case"], folder=ref_path.parent.name):
                 self.assertEqual(
                     hashlib.sha256(deck.read_bytes()).hexdigest(),
                     ref["input_sha256"],
@@ -215,10 +233,45 @@ class MaterialPointAgreementTest(unittest.TestCase):
                     difference = yeoh_tangent_difference(params, F)
                     self.assertGreater(relative(tangent + difference, tangent), 1e5 * TOLERANCE)
                     tangent = tangent + difference
+                if febio_type == "Arruda-Boyce" and ref_path.parent.name == "febio":
+                    ds, dc = arruda_boyce_4_13_difference(params, F)
+                    self.assertGreater(relative(stress + ds, stress), 1e5 * TOLERANCE)
+                    stress, tangent = stress + ds, tangent + dc
                 self.assertLess(relative(stress, s_febio), TOLERANCE)
                 self.assertLess(relative(tangent, c_febio), TOLERANCE)
                 compared += 1
         self.assertGreater(compared, 0)
+
+
+@unittest.skipIf(api is None, "FEBio-Warp material interface not present")
+class ArrudaBoyceSeriesTest(unittest.TestCase):
+    def test_coefficients_are_those_of_the_inverse_langevin_function(self):
+        """Without FEBio: the eight-chain model has
+        dW/dI1 = (mu / 6) L^-1(x) / x, x^2 = I1 / (3 N), L(b) = coth b - 1/b.
+        The series of L^-1 comes from that of L, in fractions, and gives
+        i a_i / N^(i-1) as the coefficient of I1^(i-1)."""
+        from febio_warp.materials.models import arruda_boyce
+
+        n = 5  # odd powers 1, 3, 5, 7, 9
+        langevin = [Fraction(1, 3), Fraction(-1, 45), Fraction(2, 945), Fraction(-1, 4725), Fraction(2, 93555)]
+
+        def times(a, b):
+            return [sum((a[j] * b[i - j] for j in range(i + 1)), Fraction(0)) for i in range(n)]
+
+        # L^-1(x) = x g(x^2), with L(L^-1(x)) = x solved power by power.
+        g = [Fraction(0)] * n
+        for i in range(n):
+            power, square = g, times(g, g)
+            total = [Fraction(0)] * n
+            for m in range(n):
+                for j in range(n - m):
+                    total[j + m] += langevin[m] * power[j]
+                power = times(power, square)
+            g[i] += (Fraction(int(i == 0)) - total[i]) / langevin[0]
+        self.assertEqual(g[:3], [3, Fraction(9, 5), Fraction(297, 175)])
+        for i in range(1, n + 1):
+            expected = g[i - 1] / 6 / 3 ** (i - 1) / i
+            self.assertAlmostEqual(getattr(arruda_boyce, f"_A{i}"), float(expected), delta=1e-15)
 
 
 @unittest.skipIf(api is None, "FEBio-Warp material interface not present")
