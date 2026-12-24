@@ -248,9 +248,9 @@ class Deployment:
         x = self.positions(state)
         return float(np.hypot(x[:, 0], x[:, 1]).mean())
 
-    def radius_weights(self):
-        """d(mean radius of the ring at the last state)/du."""
-        x = self.positions(self.states[-1])
+    def radius_weights(self, k=-1):
+        """d(mean radius of the ring at state `k`, by default the last)/du."""
+        x = self.positions(self.states[k])
         r = np.hypot(x[:, 0], x[:, 1])
         weights = np.zeros((self.system.n, 3))
         weights[self.entries, 0] = x[:, 0] / r / self.count

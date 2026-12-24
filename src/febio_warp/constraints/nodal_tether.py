@@ -31,10 +31,11 @@ What it is
                 `decades` d > 0 it is 10^(-d (1 - c)) for c > 1e-9 and 0
                 below (the round-off of an end time is not a stiffness): a
                 curve that falls linearly from 1 to 0 divides the
-                stiffness by the same number in every time step, and what is
-                left at the end is penalty 10^-d. A linear fade ends in a
-                jump of its own, from 1/n of the penalty to nothing
-                (on the ring of the tests, a retry or two at the end).
+                stiffness by the same number in every time step, down to
+                about penalty 10^-d, and the last step drops the rest. A
+                linear fade ends in a jump of its own, from 1/n of the
+                penalty to nothing (on the ring of the tests, a retry or two
+                at the end).
                 A curve below zero counts as zero in both
     force       -dW/du = eps (t - u); stiffness eps on the diagonal. Linear
                 in u, so there is no other form of the tangent
@@ -47,17 +48,18 @@ How to use it
                 nearly the same as it opens (the plateau of a superelastic
                 wire), the distance from the target grows as 1 / eps, and a
                 time step moves a node by about 0.8 ln(ratio of eps over the
-                step) times that distance: 3 mm in one step for the ring with
-                10 decades over 20 steps, 1.3 mm over 80. Read `distance` in
-                the results; use fewer decades or more steps where such a
-                move could carry a node past a wall or a contact's reach
+                step) times that distance before the step: 3 mm in one step
+                for the ring with 10 decades over 20 steps, 1.3 mm over 80.
+                Read `distance` in the results; use fewer decades or more
+                steps where such a move could carry a node past a wall or a
+                contact's reach
     end         what is left at the end must be small: the ring is still
                 pulled in by about 16 to 35 mm per unit of eps (35 near
                 eps 0.1, 16 to 17 below 0.03). Once eps is 0 nothing here
                 holds a rigid motion; contact or a boundary condition has to
     two stages  the targets may first be moved back out by their load curves,
                 to short of the wall, and the stiffness faded there: the
-                moves are then even
+                largest move is then smaller
     direction   the pull is straight to the target, so a target in z resists
                 the change of length of a frame until it has faded
 
@@ -75,8 +77,8 @@ Gradients
     component that is not given has the gradient zero). The term keeps
     nothing from one state to the next. They are exact, but after a release
     the state hardly depends on the penalty, and what is left is jagged: a
-    difference with a step of 1e-3 or more has another size or sign. Use it to
-    check code, not as a sensitivity.
+    difference with a relative step of 1e-3 or more has another size or sign.
+    Use it to check code, not as a sensitivity.
 """
 
 from __future__ import annotations

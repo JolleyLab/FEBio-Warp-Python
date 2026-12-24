@@ -14,19 +14,23 @@ What is covered
     force       force, blocks and results against the formula: a map and a
                 number as targets with a curve each, a component left free
     fade        the factor with and without `decades`, and past its end
-    wire        a cantilever held at its tip and let go
+    wire        a cantilever held at its tip and let go; for a superelastic
+                one, the gradient of the tip half way through the release
+                with respect to `penalty` and `target`
     refusals    settings that are not read or not valid
     ring        the elastic and the superelastic ring crimped by its geometry
                 and released into a vessel: no time step fails, and from 4 it
-                ends where the ring released by the cylinder does; let go in
-                one step it fails; (all tier) other crimps; (all tier) the
-                gradient through crimp and release
+                ends where the ring released by the cylinder does (a stored
+                value); let go in one step it fails; (all tier) other crimps;
+                (all tier) the gradient through crimp and release
 
 Tolerances. Force and blocks: closed form, 1e-12. The deployed radius: the
 ring's end depends weakly on its path (martensite, sliding). Against the
 cylinder's: 0.002 mm lower from 4, 0.005 from 6, 0.011 from 8, where the value
 held is the tether's own. Gradients: central
-differences of whole runs, 1e-5.
+differences of whole runs, 1e-5. That of the penalty is taken during the
+release: at its end it is 2e-10 mm per unit, and a difference of two runs
+would have to agree to the last digits of the radius.
 """
 
 import re
@@ -144,13 +148,55 @@ class ForceTests(unittest.TestCase):
             self.assertAlmostEqual(term.results()[key] / value, 1.0, places=12, msg=key)
 
     def test_the_fade(self):
+        """At a curve value of 1, 1/2, 1e-6, 1e-12 (round-off: the end of a
+        fade by decades), 0 and -1/2."""
         curves = curve(5, (0, 1), (1, 0), (2, -1))
-        for decades, expected in (("", (1.0, 0.5, 0.0, 0.0)), ("<decades>4</decades>", (1.0, 1e-2, 0.0, 0.0))):
+        times = (0.0, 0.5, 1.0 - 1e-6, 1.0 - 1e-12, 1.0, 1.5)
+        for decades, expected in (
+            ("", (1.0, 0.5, 1e-6, 1e-12, 0.0, 0.0)),
+            ("<decades>4</decades>", (1.0, 1e-2, 10 ** (-4 * (1 - 1e-6)), 0.0, 0.0, 0.0)),
+        ):
             system, term, _ = self.case(f'<penalty lc="5">2.0</penalty>{decades}<x>0.1</x>', curves)
-            for time, factor in zip((0.0, 0.5, 1.0, 1.5), expected):
+            for time, factor in zip(times, expected, strict=True):
                 with self.subTest(decades=decades, time=time):
                     _, blocks = self.evaluate(system, term, np.zeros((system.n, 3)), time)
-                    np.testing.assert_allclose(blocks[:, 0, 0], 2.0 * factor, rtol=1e-12)
+                    np.testing.assert_allclose(blocks[:, 0, 0], 2.0 * factor, rtol=1e-12, atol=1e-15)
+
+
+def difference(system, key, index, h, output):
+    """The central difference of `output(states)` over whole runs, for a
+    step `h` of one entry of a parameter."""
+    array = system.parameters()[key]
+    base = array.numpy().copy()
+    values = []
+    try:
+        for sign in (1.0, -1.0):
+            moved = base.copy()
+            moved[index] += sign * h
+            array.assign(moved)
+            values.append(output(run(system, keep_states=True)[1]))
+    finally:
+        array.assign(base)
+    return (values[0] - values[1]) / (2.0 * h)
+
+
+HELD_TIP = (
+    '<constraint name="hold" type="nodal tether" node_set="tip"><penalty lc="4">2000.0</penalty>'
+    '<decades>6</decades><z lc="3">-0.5</z></constraint>'
+)
+
+
+def wire(tether, **options):
+    """A cantilever wire under a small load at its tip that grows to the end
+    (time 2), with a tether on curves that bring the target on (3, to time
+    1) and fade it (4, to time 2). The system and the entry of the tip."""
+    text = wire_over_plate(height=5.0, force=0.02, steps=20, min_residual=1e-20, **options)
+    text = text.replace("<step_size>0.05<", "<step_size>0.1<").replace("<pt>1,1</pt>", "<pt>2,1</pt>")
+    text = text.replace("</Constraints>", tether + "</Constraints>").replace(
+        "</LoadData>", curve(3, (0, 0), (1, 1)) + curve(4, (1, 1), (2, 0)) + "</LoadData>"
+    )
+    system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
+    return system, system.fields.entries_of("displacement", np.arange(11))[-1]
 
 
 class WireTests(unittest.TestCase):
@@ -162,27 +208,35 @@ class WireTests(unittest.TestCase):
         the tether's force over its penalty."""
 
         def tip_path(tether):
-            text = wire_over_plate(height=5.0, force=0.02, steps=20, min_residual=1e-20)
-            text = text.replace("<step_size>0.05<", "<step_size>0.1<").replace("<pt>1,1</pt>", "<pt>2,1</pt>")
-            text = text.replace("</Constraints>", tether + "</Constraints>").replace(
-                "</LoadData>", curve(3, (0, 0), (1, 1)) + curve(4, (1, 1), (2, 0)) + "</LoadData>"
-            )
-            system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
-            tip = system.fields.entries_of("displacement", np.arange(11))[-1]
+            system, tip = wire(tether)
             results, states = run(system, keep_states=True)
             return results, states, np.array([s.u.numpy()[tip] for s in states])
 
         _, _, free = tip_path("")
-        results, states, path = tip_path(
-            '<constraint name="hold" type="nodal tether" node_set="tip"><penalty lc="4">2000.0</penalty>'
-            '<decades>6</decades><z lc="3">-0.5</z></constraint>'
-        )
+        results, states, path = tip_path(HELD_TIP)
         self.assertEqual(len(states), 21)
         held = results.states[10].contact["hold"]
         np.testing.assert_allclose(abs(path[10, 2] + 0.5), held["force"] / 2000.0, rtol=1e-6)
         self.assertLess(held["distance"], 5e-3)
         self.assertLess(free[-1, 2], -0.04)
         np.testing.assert_allclose(path[-1], free[-1], atol=1e-10)
+
+    def test_the_gradient_during_the_release(self):
+        """The tip's height at time 1.4, where eps has fallen from 2000 to
+        8, by the reverse sweep over the time steps. Components of the
+        target that are not given have the gradient zero."""
+        system, tip = wire(HELD_TIP, superelastic=True)
+        states = run(system, keep_states=True)[1]
+        self.assertAlmostEqual(states[14].time, 1.4, places=9)
+        weights = np.zeros((system.n, 3))
+        weights[tip, 2] = 1.0
+        gradients = run_gradient(system, states, {14: weights})
+        height = lambda states: float(states[14].u.numpy()[tip, 2])
+        for key, index, h in (("hold.penalty", (0,), 2.0), ("hold.target", (0, 2), 1e-5)):
+            with self.subTest(key=key):
+                expected = difference(system, key, index, h, height)
+                np.testing.assert_allclose(np.asarray(gradients[key])[index], expected, rtol=1e-5)
+        np.testing.assert_array_equal(np.asarray(gradients["hold.target"])[0, :2], 0.0)
 
 
 class RefusalTests(unittest.TestCase):
@@ -263,13 +317,18 @@ class RingTests(unittest.TestCase):
         for key, index, h in (
             ("Vessel.material", (0, 0), 1e-4),
             ("Ring.law", (0, beam.law.param_names.index("s_MA_s")), 1e-4),
-            ("crimp.penalty", (0,), 1e-4),
             # 8e-5 per mm, small beside the curvature: a step of 1e-5 mm.
             ("crimp.target", (3, 0), 1.4e-6),
         ):
             with self.subTest(key=key):
                 expected = ring.difference(key, index, h)
                 np.testing.assert_allclose(np.asarray(gradients[key])[index], expected, rtol=1e-5)
+        # The penalty: in the middle of the release (module docstring).
+        k = ring.at(2.35)
+        with self.subTest(key="crimp.penalty"):
+            gradients = run_gradient(ring.system, ring.states, {k: ring.radius_weights(k)})
+            expected = difference(ring.system, "crimp.penalty", (0,), 1.0, lambda states: ring.radius(states[k]))
+            np.testing.assert_allclose(np.asarray(gradients["crimp.penalty"])[0], expected, rtol=1e-5)
 
 
 if __name__ == "__main__":
