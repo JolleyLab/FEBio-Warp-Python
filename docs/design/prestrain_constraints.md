@@ -23,7 +23,7 @@ flowchart LR
     done -- yes --> commit["commit the step"]
 ```
 
-At an integration point the material is evaluated at F Fp with Fp = Fc F0: F0 from the input's generator, Fc the correction, the identity at the start.
+At an integration point the material is evaluated at F Fp with Fp = Fc F0: F0 from the input's generator, Fc the correction, the identity at the start. F is the deformation gradient the point holds: in a dynamic step with alpha_f below 1 that of alpha_f x + (1 - alpha_f) x_n (`ps_in_situ_constraint_rhoi05`).
 
 | Constraint | New correction | Converged when |
 | --- | --- | --- |

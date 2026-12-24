@@ -36,6 +36,11 @@ too. Three more blocks have a constraint:
     ps_gpa_uncoupled_block       the uncoupled in-situ block with the
                                  "prestrain" constraint
 
+One runs in dynamic steps with `rhoi` 0.5, against FEBio develop (a2a2bdac):
+
+    ps_in_situ_constraint_rhoi05  ps_in_situ_constraint_block with one end
+                                  pulled, corrected at alpha_f
+
 And three of tet4, each hex8 of a block above split into six (the one point
 of FETet4G1, on the dedicated kernels):
 
@@ -93,8 +98,8 @@ POINT_CASES = ("ps_neo_hookean_point", "ps_fung_point", "ps_ogden_uncoupled_poin
 F0 = np.array([[1.3, 0.05, 0.0], [0.02, 0.9, 0.03], [0.0, 0.04, 0.88]])
 
 
-def load(case):
-    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+def load(case, folder="febio"):
+    ref = json.loads((CASES / folder / f"{case}.json").read_text())
     deck = CASES / ref["input"]
     assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
@@ -511,8 +516,8 @@ class FebioAgreementTests(unittest.TestCase):
     def test_in_situ_stretch_uncoupled(self):
         self.block("ps_in_situ_uncoupled_block", least=0.005)
 
-    def block(self, case, least=0.05):
-        ref, model = load(case)
+    def block(self, case, least=0.05, folder="febio"):
+        ref, model = load(case, folder)
         results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
         _, u_ref = record_of(ref, "ux")
         _, s_ref = record_of(ref, "sx")
@@ -545,6 +550,12 @@ class ConstraintTests(unittest.TestCase):
     def test_the_other_two_against_febio(self):
         self.compare("ps_in_situ_constraint_block", least=None)
         self.compare("ps_gpa_uncoupled_block", least=None)
+
+    def test_a_dynamic_step_corrects_from_the_deformation_at_alpha_f(self):
+        """`ps_in_situ_constraint_rhoi05`: alpha_f is 2/3, and FEBio takes the
+        correction from the deformation gradient its points hold, which is
+        that of alpha_f x + (1 - alpha_f) x_n, not of the end of the step."""
+        self.compare("ps_in_situ_constraint_rhoi05", folder="febio_dev")
 
     def test_the_mesh_as_given_ends_in_equilibrium(self):
         """What the "prestrain" constraint is for: without it the block

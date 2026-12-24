@@ -20,7 +20,8 @@ What FEBio does
     constraint adds a force. After a time step has converged, the solver
     asks the constraint to augment (FENewtonSolver::DoAugmentations), and
     the constraint computes a new correction at every point of every part
-    with a prestrain material, from the deformation gradient F there:
+    with a prestrain material, from the deformation gradient F there (at
+    alpha_f in a dynamic step):
 
         "prestrain"         Fc_next = F Fc
         "in-situ stretch"   Fc_next = Q diag(1 / l, li, li) Q^T,
@@ -405,7 +406,9 @@ class PrestrainConstraint:
             inputs=[
                 domain.X,
                 domain.emap,
-                state.u,
+                # FEBio reads the F its material points hold: at alpha_f in a
+                # dynamic step (FEElasticSolidDomain::UpdateElementStress).
+                state.domain_u,
                 domain.dN,
                 part["F0"],
                 int(self.type == IN_SITU_TYPE),

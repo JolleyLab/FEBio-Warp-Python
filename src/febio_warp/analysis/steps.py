@@ -219,7 +219,7 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
         rows.append(("domain setting", c.tag, NOT_SUPPORTED, where, ""))
     dynamic = is_dynamic(model)
     if material.type == SUPERELASTIC_BEAM:
-        return rows + fiber_beam_coverage(material, dynamic)
+        return rows + fiber_beam_coverage(material, dynamic, body_force_on(model, block.name))
     rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
     for c in material.params.children:
         lc = c.attrs.get("lc")
@@ -256,7 +256,9 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
         elif lc:
             rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", f"on load curve {lc}"))
         elif c.tag == "density" and not dynamic:
-            rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
+            used = body_force_on(model, block.name)
+            status, note = (IMPLEMENTED, "through the body force") if used else (NO_EFFECT, "static analysis")
+            rows.append(("material parameter", c.tag, status, f"material {material.name}", note))
         else:
             rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
     return rows
@@ -294,11 +296,11 @@ def fiber_beam_material(material):
     return params, law, values, shape, points, issues
 
 
-def fiber_beam_coverage(material, dynamic: bool) -> list:
+def fiber_beam_coverage(material, dynamic: bool, body_force: bool = False) -> list:
     where = f"material {material.name}"
     *_, issues = fiber_beam_material(material)
     rows = [(i.category, i.febio_name, i.status, where, i.note) for i in issues]
-    if not dynamic:
+    if not dynamic and not body_force:
         rows.append(("material parameter", "density", NO_EFFECT, where, "static analysis"))
     return rows
 
@@ -331,7 +333,7 @@ def line_support(model, block, dom, beams: str = "febio"):
     """Coverage rows of a truss or a beam part, or None for any other part."""
     if is_beam(model, block, dom):
         return beam_coverage(model, block, dom, beams)
-    return truss_coverage(model, block, dom) if is_truss(block, dom) else None
+    return truss_coverage(model, block, dom, body_force_on(model, block.name)) if is_truss(block, dom) else None
 
 
 def discrete_support(model):
