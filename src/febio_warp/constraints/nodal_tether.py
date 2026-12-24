@@ -16,9 +16,9 @@ Why
     A `prescribed displacement` holds a node exactly, and its reaction ends
     in one jump when it stops acting. A crimped frame does not survive that
     jump except by luck. Fading the reaction as a dead load is less sure: on
-    the ring of the tests a linear fade fails and one by a constant ratio
-    goes through. A dead load has no stiffness; a spring has some until its
-    force is gone.
+    the ring of the tests a linear fade fails, and one by a constant ratio
+    goes through or fails with how the load takes over from the crimp. A dead
+    load has no stiffness; a spring has some until its force is gone.
 
 What it is
     target      `x`, `y`, `z`: the displacement asked of the node, a number
@@ -52,9 +52,9 @@ How to use it
                 the results; use fewer decades or more steps where such a
                 move could carry a node past a wall or a contact's reach
     end         what is left at the end must be small: the ring is still
-                pulled in by about 35 mm per unit of eps. Once eps is 0
-                nothing here holds a rigid motion; contact or a boundary
-                condition has to
+                pulled in by about 16 to 35 mm per unit of eps (35 near
+                eps 0.1, 16 to 17 below 0.03). Once eps is 0 nothing here
+                holds a rigid motion; contact or a boundary condition has to
     two stages  the targets may first be moved back out by their load curves,
                 to short of the wall, and the stiffness faded there: the
                 moves are then even
