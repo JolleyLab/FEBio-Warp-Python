@@ -11,8 +11,8 @@ FEBio counterpart
     every node of the set. FENodalForce (type "nodal_force") adds the vector
     `value`, times its load curve, at the displacement degrees of freedom.
     Neither has a stiffness.
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENodalLoad.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FENodalForce.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENodalLoad.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENodalForce.cpp
 
 Same as FEBio
     nodal_load: the parameters `dof`, `scale` (with a load curve), `relative`.

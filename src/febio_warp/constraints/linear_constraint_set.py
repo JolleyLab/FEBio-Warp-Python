@@ -13,7 +13,7 @@ FEBio counterpart
 
     enforced by a penalty or by augmented Lagrangian, with one multiplier
     lambda_m per equation.
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEAugLagLinearConstraint.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEAugLagLinearConstraint.cpp
     Read at commit e4df3f8.
 
         residual:  R_(node_i, component_i) -= (lambda_m + eps c_m) a_mi    (LoadVector)

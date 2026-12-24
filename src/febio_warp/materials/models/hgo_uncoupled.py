@@ -1,7 +1,7 @@
 """Holzapfel-Gasser-Ogden, uncoupled: the deviatoric part.
 
 FEBio material type : "Holzapfel-Gasser-Ogden"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEHolzapfelGasserOgden.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelGasserOgden.cpp
 
 This is the model the published outflow tract simulations name (Zelonis et
 al., arXiv 2507.06337, Table 1). It is FEBio's uncoupled form:
@@ -174,6 +174,6 @@ HGO_UNCOUPLED = register(
             ParamRange("kappa", low=0.0, high=1.0 / 3.0),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEHolzapfelGasserOgden.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelGasserOgden.cpp",
     )
 )

@@ -172,7 +172,7 @@ def from_febio_block(block, scale: float = 1.0, weight_mode: str = "current"):
     ``quad_facet_points(n_per_edge=...)`` and ``tri_facet_points(order=...)``.
     ``weight_mode`` is that of the law: ``"current"`` for FEBio through 4.13.0
     and for its edge-to-surface potential, ``"reference"`` for FEBio's
-    contact potential since its commit 95d1998a (develop, December 2, 2026).
+    contact potential since its commit 95d1998a (develop, after 4.13.0).
     Pass ``scale=2`` when the block's primary and secondary surfaces are the
     same surface (module notes on pair multiplicity). search.py lists where
     ``w_tol`` and ``R0_min`` are applied differently from FEBio unless the
@@ -308,8 +308,12 @@ def pair_hessian_blocks(
     c2: wp.array(dtype=f64),
     r_out: wp.array(dtype=f64),
     project: int,
-    H: wp.array(dtype=mat33d),
+    H: wp.array(dtype=mat33d),  # out: zero for a pair that does not act
 ):
+    """The block H = d2E/dx_j dx_j of each pair (module docstring, "Pair
+    Hessian"): +H on (i, i) and (j, j), -H on (i, j) and (j, i). H is C times
+    -M of FEContactPotential::ElementStiffness, which builds M from the force
+    -phi' and applies weights and sign later. `project` 1: no part across n."""
     k = wp.tid()
     if k >= n_pairs[0]:
         return

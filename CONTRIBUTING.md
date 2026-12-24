@@ -67,7 +67,7 @@ Reuse existing terminology. When a quantity has a name in FEBio or elsewhere in 
 
 ### Comments
 
-Comments should be reasonably verbose. Many readers will be checking the code against FEBio.
+Comments should be descriptive. Many readers will be checking the code against FEBio.
 
 - State the formulation being implemented and its source (FEBio source file, FEBio Theory or User Manual section, or paper).
 - Link to the relevant FEBio documentation or source where it helps a reader verify the math.

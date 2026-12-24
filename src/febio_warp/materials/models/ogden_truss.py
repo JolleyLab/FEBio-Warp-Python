@@ -4,7 +4,7 @@ FEBio material type : none. The type strings here are "Ogden truss",
                       "tension-only Ogden truss" and "smooth tension-only
                       Ogden truss"; FEBio reads none of them.
 Nearest in FEBio    : the solid material "Ogden" (FEBioMech/FEOgdenMaterial.cpp)
-                      https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEOgdenMaterial.cpp
+                      https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEOgdenMaterial.cpp
 Used by             : the truss domain (elements/truss_domain.py), in the
                       structure of FEBio's "linear-truss" domain
 

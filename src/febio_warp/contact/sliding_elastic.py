@@ -37,9 +37,9 @@ FEBio counterpart
       force        on node k of the facet: f_k = H_k t J w, with the current
                    J (ContactTraction, LoadVector). The secondary nodes get
                    the opposite forces; here they are fixed.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESlidingElasticInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENormalProjection.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESlidingElasticInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENormalProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
 Same as FEBio
     The integration points, the projection and its rule for choosing a
@@ -73,7 +73,7 @@ Different, and why
     `search = "all"` tries every leaf instead and chooses the same facet. Of
     facets met at the same parameter the lowest index is taken.
 
-Augmented Lagrangian (`laugon` AUGLAG or 1; `SlidingElasticAugmented`, handoff AM, part AM2)
+Augmented Lagrangian (`laugon` AUGLAG or 1; `SlidingElasticAugmented`)
     FESlidingElasticInterface::Augment, frictionless, one pass, `tension` 1,
     read at e4df3f8 (docs/design/shape_enforcement.md, section 3, "The
     augmented Lagrangian of the two terms"). Each integration point has a
@@ -751,10 +751,9 @@ class SlidingElastic(Term):
 
     def rollback(self) -> None:
         """A failed time step attempt: the projection of the last converged
-        state, which FEBio's retry reads back from its dump (below). Found
-        by the guard of the standing restart tests (Handoff BG, part BG4):
-        without it a retry searches from where the failed attempt left the
-        points, and takes other iterations."""
+        state, which FEBio's retry reads back from its dump (below). Without
+        it a retry searches from where the failed attempt left the points, and
+        takes other iterations."""
         wp.copy(self.hit, self._kept_projection[0])
         wp.copy(self.where, self._kept_projection[1])
 
@@ -767,8 +766,7 @@ class SlidingElastic(Term):
         `se_al_dome_gaptol`. FEBio's dump keeps both:
         FESlidingElasticInterface::Serialize writes the facet coordinates
         with each point's data (m_rs) and the target element by
-        SerializeElementPointers (m_pme). Found by the standing restart
-        tests (Handoff BG, part BG4)."""
+        SerializeElementPointers (m_pme)."""
         return {"facet": self._kept_projection[0].numpy().copy(), "where": self._kept_projection[1].numpy().copy()}
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
@@ -893,8 +891,8 @@ class SlidingElasticAugmented(SlidingElastic):
         device: The Warp device.
     """
 
-    #: Gradients with multipliers are not built (handoff AM, part AM6: the
-    #: derivative wanted depends on the objective and is designed first).
+    #: Gradients with multipliers are not built (the derivative wanted depends
+    #: on the objective and is designed first).
     adjoint_ready = False
     adjoint_refusal = (
         "augmented Lagrangian enforcement: gradients with multipliers are not designed yet "

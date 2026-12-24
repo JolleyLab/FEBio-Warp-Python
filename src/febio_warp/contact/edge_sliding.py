@@ -291,11 +291,11 @@ def _pairs(
     pt_nodes: wp.array2d(dtype=wp.int32),
     pt_w: wp.array2d(dtype=f64),
     weight: wp.array(dtype=f64),
-    face: wp.array(dtype=wp.int32),
+    face: wp.array(dtype=wp.int32),  # the triangle each point projects onto, or -1 (_find)
     triangles: wp.array2d(dtype=wp.int32),
-    rim: wp.array(dtype=wp.int32),
+    rim: wp.array(dtype=wp.int32),  # the open edges and corners of each triangle, as bits (_rim_bit)
     rim_width: f64,
-    flip: f64,
+    flip: f64,  # -1 with `flip_secondary`, else 1: which side of the triangles is m
     radius: wp.array(dtype=f64),
     penalty: wp.array(dtype=f64),
     factor: f64,  # the value of the penalty's load curve, 1 without one
@@ -304,6 +304,10 @@ def _pairs(
     gap: wp.array(dtype=f64),
     energy: wp.array(dtype=f64),
 ):
+    """The gap, energy E and nodal forces of each point of the edge (module
+    docstring, "The interface"). fp = -dE/dx, an external force: slots 0 and 1
+    are the nodes of the edge element, 2 to 4 those of the triangle. Without a
+    triangle, or `rim_width` past a rim, the gap is 1e300 and the force zero."""
     k = wp.tid()
     f = face[k]
     if f < 0:
@@ -700,6 +704,10 @@ class EdgeSliding(Term):
         )
 
     def _matrix(self, free: wp.array, neighbours: bool):
+        """K = -d(contact force)/dx with the facet of each point held, so it is
+        added to the stiffness: one reverse pass through `_pairs` for each of
+        the 15 components of a pair's force. The rows and columns of
+        constrained unknowns are zeroed. None if no point presses."""
         if self.pairs == 0:
             return None
         dev = dict(device=self.device)

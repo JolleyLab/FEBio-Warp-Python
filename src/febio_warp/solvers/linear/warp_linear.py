@@ -1,7 +1,5 @@
 """Linear solve of the constrained block system.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
-
 FEBio counterpart: LinearSolver (Pardiso, skyline, FGMRES, ...) in NumCore.
 
 Two forms of one call, so the choice of solver stays out of the Newton loop:
@@ -700,12 +698,11 @@ def drop_cudss_solvers(device, n: int) -> None:
 
     For a reference that starts its linear solver anew at a given point of a
     run, as a restart does (the GPU rule for a restart's reference,
-    docs/design/restart.md, section 13). Until December 2026
-    `solve_step` called it after every failed attempt, when cuDSS's
-    matching made an analysis depend on the matrix it saw; with the
-    matching off it does not, and a failed factorization or solve drops
-    its own solver (cudss.discard). Nothing is imported here that was not
-    imported before, so a run that has used no cuDSS solver is untouched."""
+    docs/design/restart.md, section 13). `solve_step` does not call it after a
+    failed attempt: with cuDSS's matching off an analysis does not depend on
+    the matrix it saw, and a failed factorization or solve drops its own
+    solver (cudss.discard). Nothing is imported here that was not imported
+    before, so a run that has used no cuDSS solver is untouched."""
     import sys
 
     device = wp.get_device(device)

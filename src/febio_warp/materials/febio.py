@@ -8,8 +8,8 @@ through `bind_material`, so a FEBio material type is interpreted in one way.
 FEBio counterpart: the material factory and FEMaterial::Init, which build a
 material object from the input, validate its parameters and evaluate its
 material axes
-(https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEMaterial.cpp,
- https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticMixture.cpp).
+(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEMaterial.cpp,
+ https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticMixture.cpp).
 
 What is interpreted
     type                the registered model with that FEBio type string
@@ -190,7 +190,7 @@ def _with_pressure_model(model, value, issues, where):
 
     FEBio counterpart: FEUncoupledMaterial's enum parameter `pressure_model`
     ("default", "NIKE3D", "Abaqus", "Abaqus (GOH)", indices 0 to 3; the input
-    may also give the index, FEBioImport::parseEnumParam). Its constructor
+    may also give the index, FEFileSection::parseEnumParam). Its constructor
     sets 0, and a class may set another (FEHolzapfelGasserOgden sets 3); the
     input's value replaces it. The option selects code (volumetric.py), so
     a model with another value is a model of its own: the name carries the

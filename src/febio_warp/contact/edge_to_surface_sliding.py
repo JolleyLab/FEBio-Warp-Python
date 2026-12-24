@@ -4,7 +4,7 @@
 onto a surface of facets by a penalty on the normal gap.
 
 Design note: docs/design/contact.md, "Edge-to-surface sliding contact
-(FEBio's form)"; Handoff AE.
+(FEBio's form)".
 
 FEBio counterpart
     FEEdgeToSurfaceSlidingContact (FEBioMech/FEEdgeToSurfaceSlidingContact.cpp
@@ -54,7 +54,7 @@ History
     same at the last converged state. A time step that is tried again starts
     from (r, s), normal and gap of the last converged state and keeps the
     facet of the failed attempt's last update, as FEBio does (its dump does
-    not hold the facet; decision E2 of Handoff AE, case E7). Restart record
+    not hold the facet; docs/design/contact.md, decision E2). Restart record
     {"facet": (P,) int32, "where": (P, 2), "normal": (P, 3), "gap": (P,)
     float64}, per node in the order of `edge_nodes`.
 
@@ -664,8 +664,8 @@ class EdgeToSurfaceSliding(Term):
         before a time step and reads it back after a failure
         (FEE2SSlidingContactPoint::Serialize: the gap, the multipliers, the
         normal and (r, s)); the facet is a pointer and is not written, so a
-        retried time step goes on from the failed attempt's facet (decision
-        E2 of Handoff AE; case E7; open_questions.md)."""
+        retried time step goes on from the failed attempt's facet
+        (docs/design/contact.md, decision E2; open_questions.md)."""
         wp.copy(self.where, self._kept[1])
         wp.copy(self.normal, self._kept[2])
         wp.copy(self.gap, self._kept[3])

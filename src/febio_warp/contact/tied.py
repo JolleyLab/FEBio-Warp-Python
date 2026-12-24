@@ -14,9 +14,9 @@ activated and never released.
 
 FEBio counterpart
     FETiedInterface (type "tied-node-on-facet") with FETiedContactSurface.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FETiedInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FETiedContactSurface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEClosestPointProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETiedInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETiedContactSurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEClosestPointProjection.cpp
 
     Read at `e4df3f8`, for primary node i with current position x_i:
 
@@ -39,9 +39,9 @@ FEBio counterpart
                    its projection at activation: both its reference and its
                    current position become q + nu off (below), and its
                    displacement stays zero. Seen in a run of FEBio 4.13.0
-                   (the blocks of `ti_blocks` with `node_reloc` 1, December
-                   2, 2026): the positions that result are those of the run
-                   without `node_reloc` to 1e-5, not those of a mesh with
+                   (the blocks of `ti_blocks` with `node_reloc` 1): the
+                   positions that result are those of the run without
+                   `node_reloc` to 1e-5, not those of a mesh with
                    the moved nodes at rest. Our reading of why: the solid
                    elements take the deformation gradient from the inverse
                    reference Jacobian they stored when the domain was

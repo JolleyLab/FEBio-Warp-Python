@@ -7,7 +7,7 @@ FEBio counterpart
     search grid, active pairs), ContactForces and ContactStiffness after the
     domains and loads, and BuildMatrixProfile, which adds the active pairs to
     the matrix profile.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEContactPotential.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactPotential.cpp
 
 Same as FEBio
     The interface owns its two surfaces, its search and its law. The pairs

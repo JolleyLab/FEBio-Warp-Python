@@ -8,7 +8,7 @@ FEBio counterpart
     FEDistanceConstraint (type "node distance", in the Constraints section):
     a force along the line between two nodes a and b that draws their
     distance l to a target l0, by a penalty or by augmented Lagrangian.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEDistanceConstraint.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEDistanceConstraint.cpp
     Read at commit e4df3f8.
 
         l0 = l_act + target   with `relative` 1 (the default), l_act being the

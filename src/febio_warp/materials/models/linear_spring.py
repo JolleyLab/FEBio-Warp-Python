@@ -1,7 +1,7 @@
 """FEBio's linear spring and tension-only linear spring.
 
 FEBio material types : "linear spring", "tension-only linear spring"
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESpringMaterial.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESpringMaterial.cpp
 
 Both are discrete materials on the elongation dl = L - L0:
 

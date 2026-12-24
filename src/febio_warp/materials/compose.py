@@ -3,7 +3,7 @@
 FEBio's "solid mixture" holds a list of child materials. Every child sees the
 same deformation gradient, and the mixture returns the sum of their stresses,
 tangents and energies (FEElasticMixture::Stress,
-https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticMixture.cpp).
+https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticMixture.cpp).
 FEBio does this with virtual calls at run time. Warp kernels cannot dispatch at
 run time, so the sum is built here once, as ordinary functions, and compiled
 into a single kernel. The result is itself a MaterialModel, so mixtures nest.
@@ -14,7 +14,7 @@ way FEBio XML nests <solid> elements under the mixture.
 
 FEBio's "uncoupled solid mixture" does the same with the deviatoric parts of
 uncoupled children (FEUncoupledElasticMixture::DevStress,
-https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEUncoupledElasticMixture.cpp)
+https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEUncoupledElasticMixture.cpp)
 and adds one volumetric part of its own: the mixture has a bulk modulus k and
 a pressure model, and the k of a child is not used (FEBio warns when it is
 not zero). `uncoupled_solid_mixture` builds that: an uncoupled model whose

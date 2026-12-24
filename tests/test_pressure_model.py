@@ -5,7 +5,7 @@
 
 FEBio counterpart: FEUncoupledMaterial's enum parameter `pressure_model`,
 "default", "NIKE3D", "Abaqus" and "Abaqus (GOH)" (0 to 3; the input may give
-the index, FEBioImport::parseEnumParam). The constructor sets 0, and
+the index, FEFileSection::parseEnumParam). The constructor sets 0, and
 FEHolzapfelGasserOgden's sets 3; the input's value replaces it. The TPVR
 inputs of model repository project 152 set "default" on uncoupled HGO.
 

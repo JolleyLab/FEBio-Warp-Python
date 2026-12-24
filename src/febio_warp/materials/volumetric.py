@@ -2,7 +2,7 @@
 
 FEBio's uncoupled materials add a volumetric term U(J) to a deviatoric energy,
 with four choices selected by the `pressure_model` parameter
-(https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEUncoupledMaterial.h):
+(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEUncoupledMaterial.h):
 
     0  default        U = (k/2) (ln J)^2
     1  NIKE3D         U = (k/4) (J^2 - 2 ln J - 1)

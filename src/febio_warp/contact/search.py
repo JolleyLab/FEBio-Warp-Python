@@ -222,6 +222,10 @@ def pair_active(
     w_tol: f64,
     margin: f64,
 ) -> bool:
+    """Whether two points are now within r_out + margin, radii taken off, and
+    pass |e . n| >= w_tol at one of them at least (two points without a normal
+    pass). FEContactPotential::Update tests the normal of the primary point
+    only (module docstring, ``w_tol``)."""
     c = pair_class[body[i], body[j]]
     if c < 0:
         return False
@@ -264,6 +268,9 @@ def count_pairs(
     margin: f64,
     counts: wp.array(dtype=int),
 ):
+    """The first pass of the search: how many points j > i each point i is
+    paired with, by `pair_active` and `pair_excluded`. `fill_pairs` makes the
+    same tests, so its places are the scan of these counts."""
     i = wp.tid()
     n = int(0)
     q = wp.hash_grid_query(grid, pts[i], search_radius)
@@ -297,6 +304,9 @@ def fill_pairs(
     offsets: wp.array(dtype=int),
     pairs: wp.array(dtype=wp.vec2i),
 ):
+    """The second pass of the search: the pairs (i, j), i < j, that
+    `count_pairs` counted, written from offsets[i] on. Pairs beyond the
+    capacity of `pairs` are left out; `check_overflow` finds that."""
     i = wp.tid()
     k = offsets[i]
     cap = pairs.shape[0]

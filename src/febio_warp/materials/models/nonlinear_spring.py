@@ -1,8 +1,8 @@
 """FEBio's nonlinear spring, as used for chordae in the valve models.
 
 FEBio material type : "nonlinear spring"  (a discrete material)
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FENonlinearSpring.cpp
-Point function      : https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENonlinearSpring.cpp
+Point function      : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/PointCurve.cpp
 
 The force along the spring is
 

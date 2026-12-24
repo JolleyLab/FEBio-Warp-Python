@@ -7,9 +7,9 @@ Design note: docs/design/beams.md.
 FEBio counterpart
     FEElasticBeamDomain and FEElasticBeamMaterial, with the beam parts of
     FESolidSolver2 (UpdateKinematics, UpdateIncrements, Update).
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticBeamDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticBeamMaterial.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticBeamDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticBeamMaterial.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp
     Read at commit e4df3f8.
 
 The element, as FEBio has it

@@ -1,7 +1,7 @@
 """Isotropic Lee-Sacks, written in FEBio's spatial form.
 
 FEBio material type : "isotropic Lee-Sacks" (coupled; this is the one the valve decks use)
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEIsotropicLeeSacks.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEIsotropicLeeSacks.cpp
 FEBio feature manual: https://febiosoftware.github.io/febio-feature-manual/features/solid_material_isotropic_lee-sacks
 Related (uncoupled) : https://febiosoftware.github.io/febio-feature-manual/features/solid_material_uncoupled_isotropic_lee-sacks
 Model reference     : Kamensky et al., CMAME 2018, Section 5.2.1 (isotropic Fung-type
@@ -171,6 +171,6 @@ LEE_SACKS_ISOTROPIC = register(
             ParamRange("c2", low=0.0),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEIsotropicLeeSacks.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEIsotropicLeeSacks.cpp",
     )
 )

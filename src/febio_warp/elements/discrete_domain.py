@@ -4,9 +4,9 @@ FEBio counterpart
     FEDiscreteElasticDomain ("discrete") with a discrete elastic material
     ("linear spring", "tension-only linear spring", "nonlinear spring"):
     Update, InternalForces, StiffnessMatrix.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEDiscreteElasticDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESpringMaterial.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FENonlinearSpring.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEDiscreteElasticDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESpringMaterial.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENonlinearSpring.cpp
 
 Same as FEBio
     The force is along the current axis of the spring, F e, with F the

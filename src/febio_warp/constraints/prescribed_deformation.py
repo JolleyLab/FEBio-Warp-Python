@@ -9,7 +9,7 @@ FEBio counterpart
     (FEPrescribedNodeSet) on the `displacement` variable, with the parameters
     `scale` (1 unless given; may be on a load curve) and `F`, a 3 x 3 matrix
     (the identity unless given), read row by row.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEBCPrescribedDeformation.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEBCPrescribedDeformation.cpp
     Read at commit e4df3f8.
 
     GetNodalValues: with X the reference position of a node,

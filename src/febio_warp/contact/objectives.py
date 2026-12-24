@@ -156,6 +156,10 @@ class CoaptationMeasures:
         return self.term.tier == "smooth"
 
     def _evaluate(self, u: np.ndarray, gradient_of: str | None):
+        """(values, gradient): the three measures at the displacements u, by
+        name, and dJ/du of the one named in `gradient_of`, or None. The
+        gradient is one reverse pass with the pair list held; the direct part
+        dJ/d(kc) is not computed (`direct_parameters`)."""
         term, pot = self.term, self.term.potential
         s, device = pot.search, term.device
         if gradient_of is not None and not self.differentiable:

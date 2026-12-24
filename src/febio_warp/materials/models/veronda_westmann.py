@@ -2,8 +2,8 @@
 
 FEBio material types : "Veronda-Westmann"          (FEVerondaWestmann, uncoupled)
                        "coupled Veronda-Westmann"  (FECoupledVerondaWestmann)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEVerondaWestmann.cpp
-                       https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FECoupledVerondaWestmann.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEVerondaWestmann.cpp
+                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledVerondaWestmann.cpp
 Used for             : soft tissue with an exponential stiffening in I1
                        (Veronda and Westmann 1970, skin), as an isotropic
                        alternative to Mooney-Rivlin for leaflets and patches.
@@ -86,7 +86,7 @@ VERONDA_WESTMANN = register(
             ParamRange("c2", low=0.0, low_closed=False),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEVerondaWestmann.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEVerondaWestmann.cpp",
     )
 )
 
@@ -165,6 +165,6 @@ COUPLED_VERONDA_WESTMANN = register(
             ParamRange("c1", low=0.0, low_closed=False),
             ParamRange("k", low=0.0, low_closed=False),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FECoupledVerondaWestmann.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledVerondaWestmann.cpp",
     )
 )
