@@ -8,7 +8,7 @@ The kernels of contact/sliding_pair.py for `fric_coeff` above zero, and for
 FEBio counterpart
     FESlidingElasticInterface::ContactTraction, SlipTangent and the two
     branches of StiffnessMatrix, read at `e4df3f8`.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESlidingElasticInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FESlidingElasticInterface.cpp
 
     Friction is the anchored-point force with a release rule
     (docs/design/valve_workflow.md, section 4.1). At the start of a time

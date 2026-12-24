@@ -4,11 +4,11 @@ FEBio material types : "fiber-exp-pow"               (FEElasticFiberExpPow, FEFi
                        "fiber-pow-linear"            (FEElasticFiberPowLinear, FEFiberPowLinear)
                        "fiber-exp-pow-uncoupled"     (FEUncoupledFiberExpPow, FEFiberExpPowUC)
                        "fiber-pow-linear-uncoupled"  (FEUncoupledFiberPowLinear, FEFiberPowLinearUC)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberExpPow.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberPowLinear.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberExpPowUncoupled.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberPowLinearUncoupled.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticFiberMaterial.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberExpPow.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberPowLinear.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberExpPowUncoupled.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberPowLinearUncoupled.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticFiberMaterial.cpp
 Used for             : the collagen of a leaflet or a patch, as one solid of
                        a "solid mixture" or an "uncoupled solid mixture"
                        beside an isotropic ground substance.
@@ -226,7 +226,7 @@ FIBER_EXP_POW = register(
         geometry=GEOMETRY,
         param_ranges=(*_EXP_POW_RANGES, ParamRange("lam0", low=1.0)),
         param_defaults=(*_EXP_POW_DEFAULTS, ("lam0", 1.0)),
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberExpPow.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberExpPow.cpp",
     )
 )
 
@@ -246,7 +246,7 @@ FIBER_EXP_POW_UNCOUPLED = register(
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(*_EXP_POW_RANGES, ParamRange("k", low=0.0)),
         param_defaults=_EXP_POW_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberExpPowUncoupled.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberExpPowUncoupled.cpp",
     )
 )
 
@@ -382,7 +382,7 @@ FIBER_POW_LINEAR = register(
         options=(("tension_only", "1"),),
         param_ranges=_POW_LINEAR_RANGES,
         param_defaults=_POW_LINEAR_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberPowLinear.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberPowLinear.cpp",
     )
 )
 
@@ -402,6 +402,6 @@ FIBER_POW_LINEAR_UNCOUPLED = register(
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(*_POW_LINEAR_RANGES, ParamRange("k", low=0.0)),
         param_defaults=_POW_LINEAR_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFiberPowLinearUncoupled.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEFiberPowLinearUncoupled.cpp",
     )
 )

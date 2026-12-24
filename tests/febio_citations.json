@@ -1,6 +1,6 @@
 {
  "_about": "Written by tools/check_febio_citations.py from FEBio's source at `pin`; do not edit `pin`, `files` or `names`. `not_febio` is kept by hand: classes and namespaces cited with :: that are not FEBio's.",
- "pin": "a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4",
+ "pin": "32f11dd163990583f63a352aaf9be32c09ce9f13",
  "not_febio": [
   "Vector",
   "std"

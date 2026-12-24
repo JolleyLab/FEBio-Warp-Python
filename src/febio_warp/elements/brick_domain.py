@@ -7,8 +7,8 @@ hex8. What changes here is the structure around it.
 FEBio counterpart
     FEElasticSolidDomain and FEElasticShellDomain: Update (stresses at the
     integration points), InternalForces, StiffnessMatrix.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticSolidDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticShellDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticSolidDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticShellDomain.cpp
 
 Same as FEBio
     The three calls and what each computes; updated Lagrangian; FEBio's

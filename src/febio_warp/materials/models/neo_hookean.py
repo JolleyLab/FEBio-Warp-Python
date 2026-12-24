@@ -1,7 +1,7 @@
 """Compressible neo-Hookean, written in FEBio's spatial form.
 
 FEBio material type : "neo-Hookean"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENeoHookean.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FENeoHookean.cpp
 FEBio feature manual: https://febiosoftware.github.io/febio-feature-manual/features/solid_material_neo-hookean
 Used in             : Zelonis et al. (TPVR), Table 1, for the device and the compression tube.
 
@@ -127,6 +127,6 @@ NEO_HOOKEAN = register(
         # FENeoHookean.cpp: E uses FE_RANGE_GREATER(0), v uses FE_RANGE_OPEN(-1, 0.5)
         # (FEBio 4.13.0 also admits v = -1, where the Lame constants divide by zero).
         param_ranges=ELASTIC_CONSTANT_RANGES,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENeoHookean.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FENeoHookean.cpp",
     )
 )

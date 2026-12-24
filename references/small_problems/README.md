@@ -24,7 +24,7 @@ FEBIO_BIN=/path/to/febio4 python references/small_problems/make_references.py --
 The references here are provisional: they come from FEBio built from source, not from an official
 release. Each names its build.
 
-**New references** come from FEBio develop at `a2a2bdac`, MKL Pardiso, one thread, and go in
+**New references** come from FEBio develop at `32f11dd1`, MKL Pardiso, one thread, and go in
 `febio_dev/`. FEBio 4.13.0 (`e4df3f8`, MKL Pardiso, one thread) is for `--preset febio_4_13` and for
 remaking a reference of `febio/` ([verification.md](../../docs/design/verification.md), section 4).
 `tools/build_febio.sh` makes both builds.

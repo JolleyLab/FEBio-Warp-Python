@@ -7,7 +7,7 @@ FEBio counterpart
     search, active pairs), ContactForces and ContactStiffness after the
     domains and loads, and BuildMatrixProfile, which adds the active pairs to
     the matrix profile.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactPotential.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEContactPotential.cpp
 
     Its search is a uniform grid through a2a2bdac and a hierarchy of
     bounding volumes since f1a2b86; for quad4 and tri3 the pairs are the same.

@@ -16,7 +16,7 @@ A set of pure functions of four inputs, evaluated at one material point:
 
 Solid models return, in the current configuration (updated Lagrangian), the same
 quantities a FEBio material returns (FEElasticMaterial::Stress and ::Tangent,
-https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticMaterial.h):
+https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticMaterial.h):
 
     energy(F, g, p)                     -> scalar  strain energy per reference volume
     cauchy(F, g, p)                     -> mat33   Cauchy stress (symmetric)
@@ -84,7 +84,7 @@ class ParamRange:
     """Admissible range of one float parameter.
 
     Mirrors FEBio's FE_RANGE validators on ADD_PARAMETER
-    (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEParamValidator.h),
+    (https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEParamValidator.h),
     so input that FEBio would reject at initialization is rejected here when the
     parameter vector is packed, not later inside a kernel. A bound of None
     means unbounded on that side.

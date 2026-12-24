@@ -128,7 +128,7 @@ iterates and not the problem (`tangent_scale`), and records the edit.
 
 ## 4. References, and what FEBio writes, by our reading
 
-**Builds.** New references and readings of FEBio's source are from FEBio develop at `a2a2bdac`,
+**Builds.** New references and readings of FEBio's source are from FEBio develop at `32f11dd1`,
 built from source with MKL Pardiso, one thread (V1). FEBio 4.13.0 at `e4df3f8`, built the same way,
 is used only for `--preset febio_4_13` and its stored references, in `febio/`, one of which is
 remade with it when its input changes. `tools/build_febio.sh` makes either build, each in its own
@@ -258,7 +258,7 @@ Runs no test repeats.
 
 | Id | Question | Decision | Decides |
 | --- | --- | --- | --- |
-| V1 | The FEBio build references are pinned to | FEBio develop from source at `a2a2bdac` with MKL Pardiso, one thread, for new references and source readings; FEBio 4.13.0 at `e4df3f8` for `--preset febio_4_13` and its stored references. Open: whether an official binary release should become the reference of record | Steve |
+| V1 | The FEBio build references are pinned to | FEBio develop from source at `32f11dd1` with MKL Pardiso, one thread, for new references and source readings; FEBio 4.13.0 at `e4df3f8` for `--preset febio_4_13` and its stored references. Open: whether an official binary release should become the reference of record | Steve |
 | V2 | Suite input files | Referenced by commit and read from a checkout, not copied, since the suite repository has no license file ([open_questions.md](open_questions.md), "Suite") | Steve |
 | V3 | Where larger references live | In git as short records: the last state of a model-repository run, and FEBio's plot file beside a few small inputs (`KEEP_FILES` of `make_references.py`). Open: where full fields of large runs go. Wanted: a completed FEBio run of `P2Prolapse_Mitral.feb` to make its reference from ([contact_in_run.md](contact_in_run.md), K9) | Steve, MJ |
 | V4 | How a suite problem is compared | The stored steps, iterations and norm; fields where FEBio's plot file of the unmodified input is kept. See decision O1 of [output.md](output.md#5-decision-points) | Steve |

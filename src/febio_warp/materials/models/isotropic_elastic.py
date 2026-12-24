@@ -1,7 +1,7 @@
 """St. Venant-Kirchhoff, written directly in the reference form.
 
 FEBio material type : "isotropic elastic"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEIsotropicElastic.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEIsotropicElastic.cpp
 FEBio feature manual: https://febiosoftware.github.io/febio-feature-manual/features/solid_material_isotropic_elastic
 Used in             : PatchWarp native-quad shell verification; Zelonis et al. (TPVR)
                       text, Eq. 4, for the nitinol device with a load curve on E.
@@ -86,6 +86,6 @@ ISOTROPIC_ELASTIC = register(
         pk1=pk1,
         tangent_action=tangent_action,
         param_ranges=ELASTIC_CONSTANT_RANGES,
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEIsotropicElastic.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEIsotropicElastic.cpp",
     )
 )
