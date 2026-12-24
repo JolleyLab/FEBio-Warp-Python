@@ -98,7 +98,7 @@ the move is a prescribed increment of the first iteration (`tests/test_steps.py`
 | Entering a step | `enter_step` hands the State on; a dynamic step after a static one gets zero velocity and acceleration, a rigid body with unknowns its own (`enter_dynamic`). Terms that start acting are activated at that State; `rigid` nodal conditions tie their nodes where they are (`FERigidNodeSet::Activate`) | `analysis/steps.py` |
 | Time zero | `initial_state` solves M a = F only when the first step is dynamic; then the initial velocities (section 14) | `analysis/dynamics.py` |
 | `sliding-elastic` | Built for a start at time zero; in a later step only against a fixed rigid target, which projects at every update (`se_al_two_steps`) | `compiled.py` |
-| `Constraints` in a step | `linear constraint`, `node distance`, `edge-to-surface sliding contact` | `STEP_CONSTRAINTS`; [constraints.md](constraints.md) |
+| `Constraints` in a step | `linear constraint`, `node distance`, `edge-to-surface sliding contact`, `slide-line` | `STEP_CONSTRAINTS`; [constraints.md](constraints.md) |
 
 One step is the special case: one row, every term acting. A displacement applied in one step and
 held through the next is a top-level prescribed condition whose curve rises in step 1 and is

@@ -623,7 +623,7 @@ def constraint_support(record, model):
 
 #: The constraint types that may be declared in a step: activated when the
 #: step starts, at the state it starts from, and not acting after it.
-STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE, edge_to_surface_sliding.TYPE)
+STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE, edge_to_surface_sliding.TYPE, slide_line.TYPE)
 
 
 def contact_records(model) -> list:
@@ -1326,26 +1326,11 @@ def build_system(
                     terms.append(rigid_cylinder.RigidCylinder(r, model, fields, device))
                 if r.type == nodal_tether.TYPE:
                     terms.append(nodal_tether.NodalTether(r, model, fields, device))
-                if r.type == slide_line.TYPE:
-                    cls = slide_line.SlideLineAugmented if slide_line.augmented(r) else slide_line.SlideLine
-                    terms.append(cls(r, model, fields, device))
-                    terms[-1].tangent = slide_line_tangent
-                    if slide_line_tangent != FEBIO["slide_line_tangent"]:
-                        report.add(
-                            "constraint",
-                            r.type,
-                            IMPLEMENTED,
-                            terms[-1].name,
-                            f'slide_line_tangent="{slide_line_tangent}"'
-                            + (" (the default)" if slide_line_tangent == DEFAULTS["slide_line_tangent"] else "")
-                            + ": the stiffness of FEBio through 4.13.0, for the iteration counts of that version. "
-                            "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
-                            f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
-                        )
-    # The node distance, the linear constraint set and FEBio's edge-to-surface
-    # sliding contact (FEDistanceConstraint, FELinearConstraintSet,
-    # FEEdgeToSurfaceSlidingContact), at the top level or declared in a step:
-    # with the steps in which each acts (model/activity.py).
+    # The node distance, the linear constraint set, FEBio's edge-to-surface
+    # sliding contact and the slide line (FEDistanceConstraint,
+    # FELinearConstraintSet, FEEdgeToSurfaceSlidingContact,
+    # FESlideLineConstraint), at the top level or declared in a step: with the
+    # steps in which each acts (model/activity.py).
     for r, steps in records_and_steps(model, "constraint"):
         made = None
         if r.type == edge_to_surface_sliding.TYPE and edge_contact == "closest":
@@ -1376,6 +1361,22 @@ def build_system(
             made = node_distance.NodeDistance(r, model, fields, device)
         elif r.type == linear_constraint_set.TYPE:
             made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)
+        elif r.type == slide_line.TYPE:
+            cls = slide_line.SlideLineAugmented if slide_line.augmented(r) else slide_line.SlideLine
+            made = cls(r, model, fields, device)
+            made.tangent = slide_line_tangent
+            if slide_line_tangent != FEBIO["slide_line_tangent"]:
+                report.add(
+                    "constraint",
+                    r.type,
+                    IMPLEMENTED,
+                    made.name,
+                    f'slide_line_tangent="{slide_line_tangent}"'
+                    + (" (the default)" if slide_line_tangent == DEFAULTS["slide_line_tangent"] else "")
+                    + ": the stiffness of FEBio through 4.13.0, for the iteration counts of that version. "
+                    "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
+                    f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
+                )
         if made is not None:
             if hasattr(made, "pattern"):
                 made.pattern = contact_pattern

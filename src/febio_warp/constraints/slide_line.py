@@ -82,13 +82,15 @@ Augmented Lagrangian (`laugon` AUGLAG or 1; `SlideLineAugmented`)
                    the secondary line has a segment of non-zero length)
       history      the multipliers of the last converged time step are kept,
                    restored when a time step is tried again, and in the
-                   restart record
+                   restart record (FEBio restores none: its
+                   FESlideLine::Serialize leaves the point data out;
+                   docs/design/deviations.md, row 8aa)
 
     FEBio's constructor leaves `tolerance` unset (m_atol is not
     initialized), so an augmented slide-line without it is refused.
 
 Not implemented
-    seg_up other than 0; three-node segments; activation by step.
+    seg_up other than 0; three-node segments.
 """
 
 from __future__ import annotations
