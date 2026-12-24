@@ -332,7 +332,8 @@ OTHERS = {
 #: retry (constraints/rigid_cylinder.py, "Opening"). An attempt that fails
 #: before any term has begun it, run A of the others, is not counted, so
 #: their run A fails at the first iterate. What the attempt did after that
-#: must leave nothing, as for every term.
+#: must leave nothing, as for every term. The count itself, and the release of
+#: the held nodes, are tested in tests/test_rigid_cylinder.py, OpeningTests.
 COUNTS_ATTEMPTS = ("rigid cylinder",)
 
 
