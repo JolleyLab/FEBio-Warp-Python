@@ -29,15 +29,18 @@ What is covered
     gradient    of the crimped mean radius with respect to the cylinder's
                 `radius`, `penalty` and `offset`, by the adjoint of the
                 crimped state, against differences of runs
+    opening     the first iterate of a time step attempt holds the nodes that
+                pressed: force and blocks against the formulas; a wire follows
+                a cylinder that opens faster than its penetration per step;
+                the gradient of a state on the way out
     refusals    settings that are not read or not valid
     history     the superelastic ring crimped by the cylinder: the reverse
                 sweep through the history against differences of runs
-    vessel      (all tier) the superelastic ring crimped by the cylinder
-                to 4 into a vessel and released: it converges, and deploys
-                where the ring crimped by forces does. The ring alone
-                crimped to 3 does not converge in its release (a step jumps
-                to another branch, then Newton fails); crimped to 4 it
-                does, in about 800 time steps (docs/design/beams.md, 13.6)
+    vessel      the superelastic ring crimped by the cylinder to 4 into a
+                vessel and released: it deploys where the ring crimped by
+                forces does, in about the time steps asked; (all tier) the
+                gradient through the crimp and the release against
+                differences of runs
 
 Tolerances. Force and blocks: products of a few numbers of order 1 to 1e3,
 at 1e-12 relative to the largest. Tangent: central differences with a step
@@ -52,9 +55,17 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
+from test_beam_contact import wire_over_plate
 from test_ring_in_tube import WIRE, Deployment, ring_in_tube
 
+from febio_warp.analysis.choices import FEBIO_WARP
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.constraints import rigid_cylinder
 from febio_warp.io import read_feb_string
@@ -300,6 +311,172 @@ class CrimpTests(unittest.TestCase):
         self.assertLess(np.asarray(gradients["crimper.offset"])[0], 0.0)
 
 
+class OpeningTests(unittest.TestCase):
+    """A cylinder that opens faster than its penetration per time step: the
+    first iterate of an attempt holds the nodes that pressed (the module's
+    docstring, "Opening")."""
+
+    def test_only_the_first_iterate_holds(self):
+        """Force and blocks of the first update of an attempt against the
+        formulas on both sides, for the nodes that pressed at its start, and
+        the one-sided law again after an increment or a rollback."""
+        curve = (
+            '<load_controller id="4" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
+            "<points><pt>0,1</pt><pt>1,{}</pt></points></load_controller>"
+        )
+        eps, dt = 2000.0, 0.5
+        for side, s, end in (("inside", 1.0, 1.02), ("outside", -1.0, 0.98)):
+            with self.subTest(side=side):
+                model, _ = ring_with(
+                    f'<penalty>{eps}</penalty><radius lc="4">11.0</radius><side>{side}</side>',
+                    curves=curve.format(end),
+                )
+                system = build_system(model, device=DEVICE)
+                cylinder = cylinder_of(system)
+                entries = cylinder.entries.numpy()
+                state = system.state()
+                state.u.assign(0.05 * np.random.default_rng(5).standard_normal((system.n, 3)))
+                state.time = state.dt = dt
+                rho = (model.mesh.nodes[cylinder.nodes] + state.u.numpy()[entries])[:, :2]
+                r = np.hypot(*rho.T)
+                n = np.column_stack([rho / r[:, None], np.zeros(len(r))])
+                before = s * (r - 11.0)
+                now = s * (r - 11.0 * (1.0 + (end - 1.0) * dt))
+                held = (before > 0.0) & (now < 0.0)
+                self.assertTrue(held.any() and (before < 0.0).any())
+
+                def evaluate(system=system, cylinder=cylinder, state=state, entries=entries):
+                    system.update(state)
+                    R = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+                    cylinder.residual(state, None, R)
+                    cylinder.linearize(state, None, True)
+                    return R.numpy()[entries], cylinder.vals.numpy().copy()
+
+                one_sided = evaluate()
+                cylinder.begin_time_step()
+                force, blocks = evaluate()
+                expected = np.where(held[:, None], -eps * (now * s)[:, None] * n, one_sided[0])
+                np.testing.assert_allclose(force, expected, atol=CLOSED_FORM * abs(expected).max())
+                expected = np.where(held[:, None, None], eps * n[:, :, None] * n[:, None, :], one_sided[1])
+                np.testing.assert_allclose(blocks, expected, atol=CLOSED_FORM * eps)
+                cylinder.incremental_update(None, 1.0, False, True, None, None, None)
+                for got, want in zip(evaluate(), one_sided, strict=True):
+                    np.testing.assert_array_equal(got, want)
+                cylinder.begin_time_step()
+                evaluate()
+                cylinder.rollback()
+                for got, want in zip(evaluate(), one_sided, strict=True):
+                    np.testing.assert_array_equal(got, want)
+
+    def wire(self, opened, pressed=0.5, until=2.0, retries=8, aggressiveness=1):
+        """A cantilever wire whose tip a cylinder presses down by `pressed`
+        (time 0 to 1) and which opens by `opened` (time 1 to `until`). A
+        plate far below brings the rule that no node moves more than R_out,
+        0.2, in one iterate. A small load at the tip
+        grows to the end: a wire at rest leaves the linear solver nothing but
+        round-off to solve for, which cuDSS's check of its solution can
+        refuse. Returns the system and the entry of the tip."""
+        text = wire_over_plate(height=5.0, force=0.02, steps=20, min_residual=1e-20).replace(
+            "<step_size>0.05<", "<step_size>0.1<"
+        )
+        stepper = (
+            f'<time_stepper type="default"><max_retries>{retries}</max_retries><opt_iter>25</opt_iter>'
+            f"<dtmin>1e-9</dtmin><dtmax>0.1</dtmax><aggressiveness>{aggressiveness}</aggressiveness>"
+            "</time_stepper></Control>"
+        )
+        tool = (
+            '<constraint name="tool" type="rigid cylinder" node_set="tip"><penalty>2000.0</penalty>'
+            '<radius lc="3">1.0</radius><point>0,0,4</point><axis>1,0,0</axis></constraint></Constraints>'
+        )
+        curve = (
+            '<load_controller id="3" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
+            f"<points><pt>0,1.01</pt><pt>1,{1.0 - pressed}</pt><pt>{until},{1.0 - pressed + opened}</pt></points>"
+            "</load_controller></LoadData>"
+        )
+        self.assertIn("<pt>1,1</pt>", text)
+        text = (
+            text.replace("<pt>1,1</pt>", "<pt>2,1</pt>")
+            .replace("</Control>", stepper, 1)
+            .replace("</Constraints>", tool)
+            .replace("</LoadData>", curve)
+        )
+        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
+        return system, system.fields.entries_of("displacement", np.arange(11))[-1]
+
+    def assert_free(self, state, tip):
+        """The tip is where its load alone holds it (the cylinder never
+        touches): 0.043 down."""
+        system, _ = self.wire(0.0, pressed=-1.0)
+        free = run(system, keep_states=True)[1][-1].u.numpy()[tip]
+        self.assertLess(free[2], -0.04)
+        np.testing.assert_allclose(state.u.numpy()[tip], free, atol=1e-10)
+
+    def test_a_wire_follows_the_cylinder_out(self):
+        """The wire rests 1e-4 in the surface and the cylinder retreats by
+        0.05 per time step: every time step converges at the size asked, and
+        the wire is back in its free shape. Without the hold the first iterate is
+        the whole spring-back, 0.48, and every retry is rejected."""
+        system, tip = self.wire(0.6)
+        states = run(system, keep_states=True)[1]
+        np.testing.assert_allclose([s.time for s in states], 0.1 * np.arange(len(states)), atol=1e-12)
+        self.assertEqual(len(states), 21)
+        np.testing.assert_allclose(states[15].u.numpy()[tip][2], -0.2, atol=1e-3)
+        self.assert_free(states[-1], tip)
+
+    def test_a_larger_retreat_is_cut(self):
+        """0.4 per time step, twice R_out: the attempt is rejected as it
+        should be, and the smaller ones, which hold the nodes of the last
+        converged state again, go through."""
+        system, tip = self.wire(4.0)
+        states = run(system, keep_states=True)[1]
+        self.assertGreater(len(states), 21)
+        self.assertAlmostEqual(states[-1].time, 2.0, places=9)
+        self.assert_free(states[-1], tip)
+
+    def test_a_large_retreat_with_few_retries(self):
+        """0.9 per time step with FEBio's 5 retries, which end at a sixth of
+        the step, 0.15: only that last attempt is under R_out, and it has to
+        hold."""
+        system, tip = self.wire(1.8, until=1.2, retries=5, aggressiveness=0)
+        states = run(system, keep_states=True)[1]
+        self.assertAlmostEqual(states[-1].time, 2.0, places=9)
+        self.assert_free(states[-1], tip)
+
+    def test_a_cylinder_that_jumps_away(self):
+        """The radius jumps by 0.3 or 10 within 1e-6: no cut of the time step
+        makes that smaller, and held nodes would move more than R_out at
+        each. The first retry does not hold, and its first iterate is the
+        spring-back, less than R_out."""
+        for jump in (0.3, 10.0):
+            with self.subTest(jump=jump):
+                system, tip = self.wire(jump, pressed=0.15, until=1.000001)
+                for _ in range(2):  # a second run on the system is the same
+                    states = run(system, keep_states=True)[1]
+                    self.assertAlmostEqual(states[-1].time, 2.0, places=9)
+                    self.assertLess(len(states), 30)
+                    self.assert_free(states[-1], tip)
+
+    def test_the_gradient_while_it_opens(self):
+        """d(tip deflection)/d(radius) of the state half way out, by the
+        adjoint against differences of runs through the opening."""
+        system, tip = self.wire(0.6)
+        states = run(system, keep_states=True)[1]
+        weights = np.zeros((system.n, 3))
+        weights[tip, 2] = 1.0
+        gradients, _ = parameter_gradient(system, states[15], weights)
+        array = system.parameters()["tool.radius"]
+        base, h, values = array.numpy().copy(), 1e-5, []
+        try:
+            for sign in (1.0, -1.0):
+                array.assign(base + sign * h)
+                values.append(run(system, keep_states=True)[1][15].u.numpy()[tip][2])
+        finally:
+            array.assign(base)
+        expected = (values[0] - values[1]) / (2.0 * h)
+        self.assertGreater(abs(expected), 0.1)
+        np.testing.assert_allclose(np.asarray(gradients["tool.radius"])[0], expected, rtol=GRADIENT)
+
+
 class RefusalTests(unittest.TestCase):
     def refused(self, settings, text, node_set="ring_nodes"):
         model, _ = ring_with(settings, node_set=node_set)
@@ -375,22 +552,47 @@ class SuperelasticCrimpTests(unittest.TestCase):
 
 
 class VesselTests(unittest.TestCase):
-    @all_tier("the superelastic ring crimped by the cylinder into a vessel; about 17 min on a Quadro RTX 8000")
-    def test_the_superelastic_ring_crimped_by_the_cylinder(self):
-        """Crimped to 4 and released into the vessel of modulus 3: the run
-        converges, and the ring deploys where the ring crimped by forces
-        does (10.379, docs/design/beams.md, 13.5; this run gave 10.3781 on
-        a GPU). The release takes about 800 time steps, so the gradient
-        here is held by its sign only; the sweep with the cylinder is held
-        against differences on the crimp (SuperelasticCrimpTests)."""
-        d = Deployment(crimp_to=CRIMP_TO, tube_E=3.0, steps=60, superelastic=True)
+    """The superelastic ring crimped to 4 by the cylinder and released into
+    the vessel of modulus 3."""
+
+    def deployment(self):
+        return Deployment(crimp_to=CRIMP_TO, tube_E=3.0, steps=60, superelastic=True)
+
+    @comprehensive_tier("the release of a superelastic ring by the cylinder; 7 s on a CPU, 11 s on a GPU")
+    def test_the_superelastic_ring_released_by_the_cylinder(self):
+        """It deploys where the ring crimped by forces does (10.379,
+        docs/design/beams.md, 13.5), in about the 60 time steps asked: 63
+        states. Without the hold of the first iterate it took about 800. The
+        ring crimped to 6 ends in the same state with and without it (1e-13
+        in displacement and martensite fraction, 62 and 163 states)."""
+        d = self.deployment()
         beam = next(t for t in d.system.terms if getattr(t, "history", False))
         self.assertAlmostEqual(d.states[-1].time, 3.0, places=12)
+        self.assertLess(len(d.states), 90)
         self.assertEqual(beam.fiber_state(d.states[d.at(1.0)])[..., 0].max(), 1.0)
         np.testing.assert_allclose(d.radius(d.states[-1]), 10.379, atol=0.005)
         self.assertEqual(d.results.states[-1].contact["crimper"]["nodes"], 0)
+
+    @all_tier("the same with its gradient against six more runs; about 55 s on a CPU, 90 s on a GPU")
+    def test_the_gradient_through_crimp_and_release(self):
+        """The reverse sweep through the whole history, for the vessel's
+        modulus, the start stress of the law's reverse transformation and the
+        cylinder's radius, against differences of runs. The sweep is at the
+        time steps of the run; the step of each difference is one that
+        leaves the stepper's choices alone (a change of 1e-4 of the radius
+        moves them, and with them the difference by half). Observed 1e-8,
+        1e-9 and 3e-5."""
+        d = self.deployment()
+        beam = next(t for t in d.system.terms if getattr(t, "history", False))
         gradients = run_gradient(d.system, d.states, {-1: d.radius_weights()})
-        self.assertLess(np.asarray(gradients["Vessel.material"])[0, 0], 0.0)
+        for key, index, h, rtol in (
+            ("Vessel.material", (0, 0), 1e-4, GRADIENT),
+            ("Ring.law", (0, beam.law.param_names.index("s_MA_s")), 1e-4, GRADIENT),
+            ("crimper.radius", (0,), 1e-5, 3e-4),
+        ):
+            np.testing.assert_allclose(
+                np.asarray(gradients[key])[index], d.difference(key, index, h), rtol=rtol, err_msg=key
+            )
 
 
 if __name__ == "__main__":

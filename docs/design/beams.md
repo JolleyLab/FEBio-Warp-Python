@@ -329,9 +329,12 @@ a node set inside or outside a cylinder by a penalty on the gap from the wire's 
 its radius follows a load curve, so the crimp is a prescribed motion of the tool, and an extent with
 a `ramp` serves a sheath drawn back. FEBio would crimp with a meshed tool and contact.
 `tests/test_rigid_cylinder.py` holds it. Crimping the superelastic ring alone shows two plateaus of
-the summed radial force, about 26 to 28 on loading and 12 to 13 on unloading. The release from a full crimp takes small steps (about 800
-time steps for 60 asked), and the ring alone crimped to 3 does not converge in its release: a path
-of the superelastic beam under held displacement, not investigated.
+the summed radial force, about 26 to 28 on loading and 12 to 13 on unloading.
+
+The first iterate of a time step attempt holds the nodes that pressed at its start from both sides,
+so that a frame follows an opening tool at about the time steps asked (the module's docstring, "Opening").
+Handing a frame crimped by prescribed displacement over to the tool is not solved: the prescription's
+reaction ends in one jump, and convergence there is by chance. It needs a ramp of that reaction.
 
 ### 13.7 The frame's density is a choice of the input: a remesh tool
 

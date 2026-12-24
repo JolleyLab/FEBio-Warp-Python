@@ -48,6 +48,32 @@ What it is
                 It is the derivative of the force and is symmetric; there is
                 no other form of it
 
+Opening
+    A node rests in the surface by its force over the penalty. A cylinder
+    that retreats by more than that in one time step leaves the node with
+    neither force nor stiffness, and the first linear solve would return the
+    whole spring-back of the released frame, whatever the size of the
+    retreat. So in the first iterate of a time step attempt a node that
+    pressed in the state the step starts from is held to the surface from
+    both sides: for a gap below zero
+                -dW/dx = -w eps g s n,   K = w eps n n^T,
+    without the negative stiffness g s / r around the axis and the terms of
+    w' and w''. The first increment then carries the node with the surface,
+    as a prescribed displacement does. From the first trial on the law is
+    the one-sided one above, so a converged state is one of W, and its
+    gradients are those of W; where W has several, the one that follows the
+    cylinder is favored. Which nodes pressed is computed from the start of
+    the attempt (its displacements, and the curves at time - dt), not kept.
+    A radius that jumps carries the nodes far past the free frame however
+    small the time step, where the spring-back is the better start. So the
+    first retry of a time step does not hold. Every other attempt does: the
+    spring-back does not shrink with the time step, so one try of it is
+    enough, and the smallest attempts are the ones that can follow.
+    The reference norms of the first iterate count the pull of the held
+    nodes, as they do that of a closing cylinder: `dtol` decides, and with
+    `dtol` 0 a loose `rtol` or `etol` can pass a step too early. There is
+    no hold in a static `equilibrate`, which is no time step.
+
 Results
     Per state, under the name of the constraint: the radius of the cylinder,
     the number of nodes that press, the sum of their radial forces
@@ -188,9 +214,11 @@ def _add_forces(
     z_min: f64,
     z_max: f64,
     ramp: f64,
+    held: wp.array(dtype=wp.int32),
     residual: wp.array(dtype=vec3d),
 ):
-    """R -= dW/dx at every node."""
+    """R -= dW/dx at every node; a node held in the first iterate is pulled
+    along too (module docstring, "Opening")."""
     k = wp.tid()
     e = entries[k]
     z, r, n = _geometry(X[k] + u[e], point, a)
@@ -199,6 +227,9 @@ def _add_forces(
         w, dw, ddw = _window(z, z_min, z_max, ramp)
         eps = penalty[0] * penalty_factor
         wp.atomic_add(residual, e, -(w * eps * g * side) * n - (dw * eps * g * g * f64(0.5)) * a)
+    elif held[k] != 0 and r > f64(1.0e-14):
+        w, dw, ddw = _window(z, z_min, z_max, ramp)
+        wp.atomic_add(residual, e, -(w * penalty[0] * penalty_factor * g * side) * n)
 
 
 @wp.kernel
@@ -217,6 +248,7 @@ def _stiffness_blocks(
     z_min: f64,
     z_max: f64,
     ramp: f64,
+    held: wp.array(dtype=wp.int32),
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
     vals: wp.array(dtype=mat33d),
@@ -238,7 +270,38 @@ def _stiffness_blocks(
         K = (w * eps) * (nn + (g * side / r) * around)
         K = K + (dw * eps * g * side) * (wp.outer(n, a) + wp.outer(a, n))
         K = K + (ddw * eps * g * g * f64(0.5)) * aa
+    elif held[k] != 0 and r > f64(1.0e-14):
+        w, dw, ddw = _window(z, z_min, z_max, ramp)
+        K = (w * penalty[0] * penalty_factor) * wp.outer(n, n)
     vals[k] = K
+
+
+@wp.kernel
+def _mark_pressing(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    entries: wp.array(dtype=wp.int32),
+    point: vec3d,
+    a: vec3d,
+    side: f64,
+    penalty: wp.array(dtype=f64),
+    radius: wp.array(dtype=f64),
+    offset: wp.array(dtype=f64),
+    penalty_factor: f64,
+    radius_factor: f64,
+    z_min: f64,
+    z_max: f64,
+    ramp: f64,
+    held: wp.array(dtype=wp.int32),
+):
+    """held = 1 for a node with a radial force, else 0."""
+    k = wp.tid()
+    z, r, n = _geometry(X[k] + u[entries[k]], point, a)
+    g = side * (r - radius[0] * radius_factor) + offset[0]
+    w, dw, ddw = _window(z, z_min, z_max, ramp)
+    held[k] = 0
+    if r > f64(1.0e-14) and g > f64(0.0) and w * penalty[0] * penalty_factor > f64(0.0):
+        held[k] = 1
 
 
 @wp.kernel
@@ -323,6 +386,11 @@ class RigidCylinder(Term):
         self.penalty_factor = self.radius_factor = 1.0
         self.z_min, self.z_max = self._z_min, self._z_max
         self._u = None
+        # The nodes held in the first iterate (module docstring, "Opening").
+        self.held = wp.zeros(self.count, dtype=wp.int32, **dev)
+        self._starting = self._holding = False
+        # The attempts at the time step being solved: (start, dt, number).
+        self._attempt = None
         self.gap = wp.zeros(self.count, dtype=f64, **dev)
         self.push = wp.zeros(self.count, dtype=f64, **dev)
         self.energy = wp.zeros(self.count, dtype=f64, **dev)
@@ -332,14 +400,63 @@ class RigidCylinder(Term):
 
     # -- Term ----------------------------------------------------------------
 
+    def _set_time(self, time: float) -> None:
+        self.penalty_factor = self._curve(self._penalty_lc, time)
+        self.radius_factor = self._curve(self._radius_lc, time)
+        self.z_min = self._z_min * self._curve(self._z_min_lc, time)
+        self.z_max = self._z_max * self._curve(self._z_max_lc, time)
+
+    def begin_time_step(self) -> None:
+        """The next `update` is that of the first iterate."""
+        self._release()
+        self._starting = True
+
+    def incremental_update(self, du, scale, final, first, free, u_before, u_now) -> None:
+        """An increment is tried: the first iterate is over."""
+        self._release()
+
+    def rollback(self) -> None:
+        self._release()
+
+    def commit(self, trial_history: Any) -> None:
+        self._attempt = None
+
+    def _holds(self, state: State) -> bool:
+        """Whether this attempt holds: every one at a time step but the
+        first retry (module docstring, "Opening"). A retry starts where the
+        failed attempt did, with a smaller time step."""
+        start, number = state.time - state.dt, 0
+        if self._attempt is not None:
+            before, dt, tried = self._attempt
+            if state.dt < dt and abs(start - before) <= 1.0e-6 * state.dt:
+                number = tried + 1
+        self._attempt = (start, state.dt, number)
+        return number != 1
+
+    def _release(self) -> None:
+        self._starting = False
+        if self._holding:
+            self.held.zero_()
+            self._holding = False
+
     def update(self, state: State) -> int:
         """The penalty, the radius and the ends at this time. The gap is
         taken from the displacements where the force and the stiffness are
-        formed."""
-        self.penalty_factor = self._curve(self._penalty_lc, state.time)
-        self.radius_factor = self._curve(self._radius_lc, state.time)
-        self.z_min = self._z_min * self._curve(self._z_min_lc, state.time)
-        self.z_max = self._z_max * self._curve(self._z_max_lc, state.time)
+        formed. In the first iterate of a time step attempt, where the
+        displacements are still those the step starts from, also the nodes
+        that press at its start."""
+        if self._starting:
+            self._starting, self._holding = False, self._holds(state)
+            if self._holding:
+                self._set_time(state.time - state.dt)
+                wp.launch(
+                    _mark_pressing,
+                    dim=self.count,
+                    inputs=self._inputs(state)[:-1],
+                    outputs=[self.held],
+                    device=self.device,
+                )
+        self._set_time(state.time)
         self._u = state.u
         return OK
 
@@ -359,6 +476,7 @@ class RigidCylinder(Term):
             self.z_min,
             self.z_max,
             self.ramp,
+            self.held,
         ]
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
