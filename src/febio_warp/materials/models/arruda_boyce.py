@@ -7,10 +7,15 @@ Used for            : rubber-like and polymer patch materials (the eight-chain
                       FEBio uses).
 
     W_dev = mu sum_{i=1..5} a_i (I1~^i - 3^i) / N^(i-1)
-    a     = 1/2, 1/10, 11/350, 19/1750, 519/134750
+    a     = 1/2, 1/20, 11/1050, 19/7000, 519/673750
 
 with I1~ the first invariant of b~ = J^(-2/3) F F^T. U(J) is in
 volumetric.py and the bulk modulus k does not enter the functions here.
+
+The coefficients are those of the series of the inverse Langevin function, as
+FEBio has them since its commit 2be6e71. The source linked
+above and FEBio 4.13.0 have i a_i in the place of a_i, so their stress is
+larger (docs/design/deviations.md, row 8ab).
 
 Parameters follow FEBio: mu [pressure], N (the number of links per chain,
 FEBio's default 1), k [pressure].
@@ -28,10 +33,10 @@ from ..voigt import contract
 from .mooney_rivlin import dev_invariants, invariant_dev_stress_and_tangent
 
 _A1 = 0.5
-_A2 = 0.1
-_A3 = 11.0 / 350.0
-_A4 = 19.0 / 1750.0
-_A5 = 519.0 / 134750.0
+_A2 = 1.0 / 20.0
+_A3 = 11.0 / 1050.0
+_A4 = 19.0 / 7000.0
+_A5 = 519.0 / 673750.0
 
 
 @wp.func

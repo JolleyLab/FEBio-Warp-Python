@@ -98,6 +98,25 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
         two = self.pairs(2, "element")
         self.assertEqual(two, 2 * one)
 
+    def test_the_same_element_in_another_node_order(self):
+        """A facet and its copy listed from another node, or turned over, are
+        the same element here. FEBio's is_same compares the nodes place by
+        place, so there they are two (deviations.md, row 5d)."""
+        one = self.pairs(1, "element")
+        for name, order in (("from another node", [1, 2, 3, 0]), ("turned over", [0, 3, 2, 1])):
+            with self.subTest(name):
+                points = ContactPoints.concatenate(
+                    [
+                        quad_facet_points(self.quads, self.nodes, body=0),
+                        quad_facet_points(self.quads[:, order], self.nodes, body=1),
+                    ]
+                )
+                table = np.array([[-1, 0], [0, -1]])
+                cp = ContactPotential(
+                    points, self.P, table, self.nodes, len(self.nodes), exclusion="element", device=DEVICE
+                )
+                self.assertEqual(cp.build_pairs(wp_nodes(self.nodes)), 2 * one)
+
     def test_reference_distance_between_two_bodies(self):
         """R0_min between the two surfaces, as FEBio applies it to every
         pair: with a distance beyond R_out nothing in the flat reference

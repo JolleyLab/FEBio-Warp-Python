@@ -1082,6 +1082,17 @@
   ]
  },
  {
+  "case": "ps_in_situ_constraint_rhoi05",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "in-situ stretch",
+   "constraint in-situ stretch",
+   "dynamic",
+   "rhoi"
+  ]
+ },
+ {
   "case": "ps_gpa_uncoupled_block",
   "tier": 2,
   "tags": [

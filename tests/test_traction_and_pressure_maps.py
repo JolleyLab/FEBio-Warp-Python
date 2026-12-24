@@ -305,12 +305,13 @@ class CoverageTests(unittest.TestCase):
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class SuiteTests(unittest.TestCase):
-    def check(self, name):
+    def check(self, name, norm=None):
         """Against the suite's stored steps, iterations and solution norm,
-        with the value of FEBio 4.13.0 in every area."""
+        with the value of FEBio 4.13.0 in every area; or against another
+        norm, where the suite's is of a fault FEBio corrected since."""
         text = (pathlib.Path(SUITE) / "code" / "linuxGoldStandards.py").read_text()
         row = ast.literal_eval(re.search(rf"'{name}':\s*(\[[^\]]*\])", text).group(1))
-        steps, iterations, norm = int(row[1]), int(row[2]), float(row[6])
+        steps, iterations, norm = int(row[1]), int(row[2]), norm or float(row[6])
         model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
         report = inspect_model(model)
         self.assertTrue(report.runnable, report.table())
@@ -323,8 +324,11 @@ class SuiteTests(unittest.TestCase):
 
     def test_ma14_traction(self):
         """ma14: a traction with a load curve on a block (measured: 10 steps,
-        60 iterations, norm 2e-13 from the stored one)."""
-        self.check("ma14")
+        60 iterations). Its material is Arruda-Boyce, whose coefficients FEBio
+        corrected after the suite's norm was stored (9.16527754186;
+        docs/design/deviations.md, row 8ab). The norm here is of FEBio develop
+        at 2be6e71 (12 digits of its log; same steps and iterations)."""
+        self.check("ma14", norm=9.3705727116)
 
     def test_mi36_math_pressure(self):
         """mi36: the pressure 1.4142*(0.7071 - X*X - (Z-0.5)*(Z-0.5))

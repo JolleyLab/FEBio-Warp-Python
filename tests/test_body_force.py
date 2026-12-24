@@ -314,6 +314,28 @@ class Coverage(unittest.TestCase):
         model.loads.remove(const_record(model))
         self.assertEqual(density().status, "no effect here")
 
+    def test_density_of_trusses_and_beams_in_a_static_analysis(self):
+        """The same for the parts of two-node elements: read through the body
+        force, without effect without one."""
+        const = const_record(load("bk_body_force")[1])
+        for case, kind in (("cs_truss_cut", "linear truss"), ("bm_cantilever_3d", "linear-beam")):
+            model = read_feb(CASES / "inputs" / f"{case}.feb")
+            material = next(m for m in model.materials if m.type == kind)
+            if material.params.child("density") is None:
+                material.params.set("density", 1.0)
+
+            def density(model=model, material=material):
+                where = f"material {material.name}"
+                rows = [e for e in inspect_model(model).entries if e.febio_name == "density" and e.where == where]
+                self.assertEqual(len({(e.status, e.note) for e in rows}), 1)  # one row per part
+                return rows[0]
+
+            with self.subTest(kind):
+                self.assertEqual(density().status, "no effect here")
+                model.loads.append(const)
+                self.assertEqual(density().status, "implemented")
+                self.assertIn("body force", density().note)
+
     def test_a_density_on_a_load_curve_is_refused_where_it_is_used(self):
         """The mass is computed once, so it would not follow the curve: with
         a body force of the model or of a step, and with inertia."""

@@ -198,8 +198,27 @@ class MathFunctions(unittest.TestCase):
         self.assertAlmostEqual(stress[0, 0], 24.137569, places=6)
         self.assertAlmostEqual(tangent[0, 0], 85.19142, places=4)
 
+    def test_parts_without_a_slope(self):
+        """A part that does not depend on x, or x^0, has no slope, also
+        where the rule for its function is not finite."""
+        for text, value, slope in (
+            ("x^0", 1.0, 0.0),
+            ("x + 0^0.5", 0.0, 1.0),
+            ("x + sqrt(0)", 0.0, 1.0),
+            ("x*acos(-1)", 0.0, float(np.pi)),
+            ("sqrt(x^2 + 1)", 1.0, 0.0),
+            ("x^2", 0.0, 0.0),
+            ("x^1", 0.0, 1.0),
+        ):
+            with self.subTest(text):
+                self.assertEqual(MathFunction(text).value_and_derivative(0.0), (value, slope))
+                stress, tangent, _ = integrate(
+                    nonlinear_spring_math(text), np.zeros((1, 1)), {"scale": 1.5}, device=DEVICE
+                )
+                self.assertEqual((stress[0, 0], tangent[0, 0]), (1.5 * value, 1.5 * slope))
+
     def test_refused(self):
-        for text in ("a*x", "x +", "max(x, 1)", "x if x else 1"):
+        for text in ("a*x", "x +", "max(x, 1)", "x if x else 1", "x + 1/0", "x + sqrt(-1)", "x + (-1)^0.5"):
             with self.subTest(text), self.assertRaises(MathExpressionError):
                 MathFunction(text)
 
