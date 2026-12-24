@@ -111,9 +111,7 @@
   "2026-12-20_woodbury-out-of-pattern.md": 527
  },
  "index_row_words": 40,
- "package_history_not_yet_cut": {
-  "src/febio_warp/analysis/choices.py": 8
- },
+ "package_history_not_yet_cut": {},
  "long_code_without_comment": [
   "analysis/static.py::TimeStepController.auto",
   "compiled.py::_inspect_control",
