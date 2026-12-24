@@ -397,6 +397,9 @@ def make_point_kernel(model: MaterialModel, dtype=wp.float64):
         dP: wp.array(dtype=mat),
         status: wp.array(dtype=int),
     ):
+        """Five functions of the model at one F: energy, Cauchy stress and c : d
+        with d = sym(H F^-1), and the reference pair P (first Piola-Kirchhoff
+        stress) and dP = dP/dF : H. A failed point is left as it came."""
         i = wp.tid()
         Fi = F[i]
         # Failure rule, step 1 (see status.py): no material call for J <= 0.

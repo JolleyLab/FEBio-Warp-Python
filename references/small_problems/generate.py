@@ -4358,6 +4358,18 @@ def main() -> None:
     from generate_slide_line_auglag import cases as slide_line_auglag_cases
 
     cases.update(slide_line_auglag_cases())
+    # A slide-line onto a beam part, and one declared in a step (generate_slide_line_beam.py).
+    from generate_slide_line_beam import cases as slide_line_beam_cases
+
+    cases.update(slide_line_beam_cases())
+    # Self-contact of a surface under two names (generate_contact_names.py).
+    from generate_contact_names import cases as contact_names_cases
+
+    cases.update(contact_names_cases())
+    # A target farther away than `search_radius` (generate_search_radius.py).
+    from generate_search_radius import cases as search_radius_cases
+
+    cases.update(search_radius_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

@@ -190,6 +190,10 @@ def _make_kernel(model, nodes: int, points: int):
         geom: wp.array(dtype=gvec),  # (E Q,) geometry rows, by point
         error: wp.array(dtype=wp.float64),  # (1,) largest norm of Fc_next - Fc
     ):
+        """One point: F = dx/dX, then the next correction from F and Fc
+        (FEGPAConstraint::UpdateFc, or FEInSituStretchConstraint::UpdateFc with
+        `in_situ` 1) and its error (FEPreStrainConstraint::Augment). With
+        `apply` 1 it is written, with Fp = Fc F0."""
         e, q = wp.tid()
         row = e * POINTS + q
         J0 = mat33d()

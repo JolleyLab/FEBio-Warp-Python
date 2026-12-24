@@ -168,7 +168,8 @@ BuildNeighborTable`, `Update`), and the search here does the same, but for a fac
 its nodes in another order under `exclude_neighbors` 0 ([deviations.md](deviations.md), row 5d). Between two surfaces that share
 nodes the smooth form's reference-distance exclusion applies as within one. The fold written with
 two names runs as with one, in both forms (`OneSurfaceUnderTwoNamesTests` of `test_contact_in_run`
-and of `test_contact_potential`). Since the smooth form has no normal test to hide a pair that
+and of `test_contact_potential`), and as in FEBio, also with `exclude_neighbors` 0 (`cp_fold_*`,
+`test_contact_names`). Since the smooth form has no normal test to hide a pair that
 should not act, `build_system` reports any pair that acts in the undeformed state
 (`pairs_in_reference_state`). The FINESSE runs in both forms are in
 [shape_enforcement.md](shape_enforcement.md).
@@ -195,6 +196,7 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | `test_contact_in_run` | `bk_contact_potential_patch` and `sh_self_contact_fold` against FEBio 4.13.0 (`"febio-4.13"`); the smooth form's settings, force, tangent and gradients; the step rule |
 | `test_contact_febio_dev` | Nine small inputs and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs, and per step on the patch and on `co62` |
 | `test_febio_suite` | `co62`: steps, iterations and norm of FEBio 4.13.0 |
+| `test_contact_names` | One surface under two names against FEBio develop, with and without the pairs of neighbors; a setting that is not read is refused by name |
 | `test_contact_element_pairs` | Forces against FEBio's two loops written out; the self-contact count |
 | `test_parameter_load_curves` | `bk_contact_potential_ramped_kc` against FEBio, and its `kc` gradient |
 | `test_valve_closure`, `test_model_repository` | The open mitral input past first contact; whole valve runs against FEBio |

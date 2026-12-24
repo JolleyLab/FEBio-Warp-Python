@@ -120,6 +120,10 @@ def viscoelastic(child: MaterialModel, terms: int = MAX_TERMS) -> HistoryModel:
 
     @wp.func
     def update(F: Any, g: Any, p: Any, committed: Any, dt: wp.float64):
+        """FEViscoElasticMaterial::Stress and ::Tangent. Se: the child's second
+        Piola-Kirchhoff stress; a = exp(-dt/t_i), h_i = (1 - a) t_i/dt, H_i =
+        a H_i,n + h_i (Se - Se,n); S = g0 Se + sum g_i H_i; c = (g0 + sum g_i h_i)
+        c_child. At dt = 0: zero stress, c_child and the committed (Se, H_i)."""
         zero = wp.float64(0.0)
         one = wp.float64(1.0)
         half = wp.float64(0.5)
