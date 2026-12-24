@@ -8,7 +8,8 @@ A time step attempt is made to fail on request (solvers/nonlinear/newton.py,
 retries it and runs to the end:
 
     run A   the attempt fails before it touches anything: no term has begun
-            the time step or been updated in it
+            the time step or been updated in it (at its first iterate, for
+            a term that counts the attempts: `COUNTS_ATTEMPTS`)
     run B   the same attempt fails after two iterations, and late (in the
             last iteration the attempt made in a run without the fault), by
             each kind of error in turn: the reformation limit (`max_refs`),
@@ -178,6 +179,12 @@ def invariant_beam_with_fibers():
     return from_text(cantilever(turned(1.6), UP_AND_BACK, steps=10))
 
 
+def rigid_cylinder():
+    from test_rigid_cylinder import pressed_wire
+
+    return from_text(pressed_wire(0.6), beam_retry="restored")
+
+
 #: The term with history: what makes a fresh system that has it.
 TERMS = {
     "viscoelastic solid": lambda: from_file("ve_block_creep"),
@@ -204,6 +211,7 @@ TERMS = {
     "in-situ stretch constraint": lambda: from_file("ps_in_situ_constraint_block"),
     # A linear-beam wire on a plate: the beam restored, as above.
     "edge-to-surface sliding contact": lambda: from_file("es_af2_tip_off_flat_plate", beam_retry="restored"),
+    "rigid cylinder": rigid_cylinder,
 }
 
 
@@ -273,10 +281,11 @@ def differences(a, b):
     return out
 
 
-def faulted(make, kinds, iterations, leave_out=()):
+def faulted(make, kinds, iterations, leave_out=(), begun=False):
     """Run A and the runs B of the system made by `make`; yields (label,
     what differs between A and B, whether B is the late one) for each kind of `kinds` and each of
-    `iterations` ("two", "late"), less the pairs (kind, iteration) of `leave_out`."""
+    `iterations` ("two", "late"), less the pairs (kind, iteration) of `leave_out`.
+    With `begun`, run A fails at the first iterate instead (`COUNTS_ATTEMPTS`)."""
     clean = attempts(outcome(make)[2])
     later = [(k, n) for k, n in enumerate(clean) if k > 0 and n is not None]
     # An input of one time step: its first attempt.
@@ -284,7 +293,7 @@ def faulted(make, kinds, iterations, leave_out=()):
     k = next((k for k, n in later if n >= 4), next((k for k, n in later if n >= 3), None))
     k = max(later, key=lambda kn: kn[1])[0] if k is None else k
     attempt, last = k + 1, clean[k] - 1
-    a = outcome(make, Fault(attempt))
+    a = outcome(make, Fault(attempt, 0, "non-finite") if begun else Fault(attempt))
     assert None in attempts(a[2]), "run A: no attempt failed"
     chosen = sorted({{"two": min(2, last), "late": last}[i] for i in iterations})
     left_out = {(kind, {"two": min(2, last), "late": last}[i]) for kind, i in leave_out}
@@ -318,9 +327,18 @@ OTHERS = {
 }
 
 
+#: Terms whose retry depends, by design, on how many attempts at the time step
+#: they have begun: the rigid cylinder does not hold its nodes in the first
+#: retry (constraints/rigid_cylinder.py, "Opening"). An attempt that fails
+#: before any term has begun it, run A of the others, is not counted, so
+#: their run A fails at the first iterate. What the attempt did after that
+#: must leave nothing, as for every term.
+COUNTS_ATTEMPTS = ("rigid cylinder",)
+
+
 def compared(name, kinds, iterations, leave_out=()):
     """`faulted` for the system `name`, as a list a process can return."""
-    return list(faulted({**TERMS, **OTHERS}[name](), kinds, iterations, leave_out))
+    return list(faulted({**TERMS, **OTHERS}[name](), kinds, iterations, leave_out, name in COUNTS_ATTEMPTS))
 
 
 def _deterministic():
