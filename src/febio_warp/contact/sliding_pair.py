@@ -18,10 +18,10 @@ the release of a point in tension when `tension` is 0.
 
 FEBio counterpart
     FESlidingElasticInterface (type "sliding-elastic"), read at `e4df3f8`.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESlidingElasticInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEContactInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENormalProjection.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESlidingElasticInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEContactInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENormalProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
     A pass has a primary and a secondary surface; with `two_pass` 1 a second
     pass has the two exchanged, and its forces and stiffness are added. At
@@ -52,7 +52,7 @@ FEBio counterpart
                    Young's modulus for a normal along an axis, less for an
                    oblique one); for a rigid body E / (1 - v^2). For any
                    other material this code reads, from its tangent at
-                   F = I (`_modulus_from_tangent`, Handoff AG piece 4d):
+                   F = I (`_modulus_from_tangent`):
                    isotropic Lee-Sacks with c0 scaled by tangent_scale, as
                    FEBio's Tangent has it, and an uncoupled material with
                    k I x I added to its deviatoric tangent. Computed at
@@ -92,9 +92,9 @@ FEBio counterpart
     passes, a symmetric solver): the suite's stored 182 iterations with the
     lower triangle mirrored and the norm to 3e-13; 185 with the stiffness as
     computed; and 188 with the upper triangle mirrored, which is what
-    FEBio's skyline solver takes on the same commit and input (run December
-    2, 2026). The right-hand side of a prescribed increment uses the
-    element matrix as computed in every case (FELinearSystem::Assemble).
+    FEBio's skyline solver takes on the same commit and input. The right-hand
+    side of a prescribed increment uses the element matrix as computed in
+    every case (FELinearSystem::Assemble).
     Here the term mirrors the lower triangle of its own blocks in such a
     step (`febio_symmetric_storage`), with the equations in the order of the
     field table; every other term of a model of solids has a symmetric

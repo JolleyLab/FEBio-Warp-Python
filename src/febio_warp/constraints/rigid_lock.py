@@ -7,7 +7,7 @@ docs/design/rigid_bodies.md, section 14.
 FEBio counterpart
     FERigidLock (FEBioMech/FERigidLock.cpp, source at e4df3f8), with
     `laugon` PENALTY or AUGLAG.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidLock.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidLock.cpp
 
 Same as FEBio
     reference   the joint origin q0 and the joint basis e0, e1, e2 (from

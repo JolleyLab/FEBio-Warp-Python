@@ -19,10 +19,9 @@ The rule (issue 70, with Steve Maas). An existing FEBio input is run as
 FEBio would run it: a default differs from FEBio's value only where the
 input is silent, the converged solution is the same, and the difference was
 measured and written down (docs/design/deviations.md, "Defaults, and
-FEBio's value for each"). Since December 2, 2026 no default does: the two
-that did, the exact tangents of mass damping and of the slide-line, are
-FEBio's own since its commits 95263fa and e71ed38 (develop, December 1,
-2026, after 4.13.0). FEBio 4.13.0, which the stored references were made
+FEBio's value for each"). No default does: the exact tangents
+of mass damping and of the slide-line are FEBio's own since its commits
+95263fa and e71ed38 (develop, after 4.13.0). FEBio 4.13.0, which the stored references were made
 with, has the earlier forms; they stay as the values "febio-4.13", and
 FEBIO_4_13 (`--preset febio_4_13`) asks for them, to follow the iteration
 counts of those references. A formulation that differs substantially has a
@@ -105,17 +104,17 @@ CHOICES = (
         retired={
             "febio": (
                 'contact="febio" is no longer a value: FEBio changed its contact potential after 4.13.0 '
-                '(develop, commit 95d1998a, December 2, 2026). Say which law: "febio-dev" (FEBio\'s law since that '
+                '(develop, commit 95d1998a). Say which law: "febio-dev" (FEBio\'s law since that '
                 'commit, the default) or "febio-4.13" (the law of FEBio 4.13.0, which the stored references have)'
             ),
         },
         values={
             "febio-dev": (
                 "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential as on "
-                "FEBio develop since its commit 95d1998a (December 2, 2026): the normal test w_tol, FEBio's contact "
+                "FEBio develop since its commit 95d1998a: the normal test w_tol, FEBio's contact "
                 "points, and weights of the reference surface, so the force is the gradient of an energy and the "
                 "stiffness its derivative for a fixed set of pairs; an edge-to-surface contact potential likewise "
-                "FEBio's since its commit a2a2bdac (December 3), with R0_min as a distance. A smooth contact "
+                "FEBio's since its commit a2a2bdac, with R0_min as a distance. A smooth contact "
                 "potential (FEBio-Warp only) is the smooth form"
             ),
             "febio-4.13": (
@@ -179,7 +178,7 @@ CHOICES = (
         febio_warp="exact",
         values={
             "febio": (
-                "FEBio's stiffness since its commit 95263fa (develop, December 1, 2026): C gamma / (beta dt) per "
+                "FEBio's stiffness since its commit 95263fa (develop, after 4.13.0): C gamma / (beta dt) per "
                 "unit mass, times alpha_f on solid and shell domains and not on trusses "
                 "(FELinearTrussDomain::BodyForceStiffness), and added in a static step too"
             ),
@@ -211,7 +210,7 @@ CHOICES = (
         values={
             "exact": (
                 "the second derivative of the constraint's energy, also where the secondary line moves or ends; "
-                "FEBio's stiffness since its commit e71ed38 (develop, December 1, 2026)"
+                "FEBio's stiffness since its commit e71ed38 (develop, after 4.13.0)"
             ),
             "febio-4.13": (
                 "ContactNodalStiffness of FEBio through 4.13.0, w eps (I - t t^T): the exact one in a special case"
@@ -369,7 +368,7 @@ CHOICES = (
         },
         why=(
             "FEBio's element is the default, so an input runs as FEBio runs it. The invariant beam is the frame "
-            "of the preset of this code (December 6, 2026): FEBio's beam keeps a point "
+            "of the preset of this code: FEBio's beam keeps a point "
             "rotation that depends on the iterates, by design, so no gradient passes through it "
             "(docs/design/beams.md, sections 6 and 12), and its two-node element is too stiff in bending on a "
             "coarse mesh"
@@ -402,7 +401,7 @@ CHOICES = (
         },
         why=(
             "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
-            "that of this code's preset (December 6, 2026): on the remeshed baseline of model repository project 152 a wire node "
+            "that of this code's preset: on the remeshed baseline of model repository project 152 a wire node "
             "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
             "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
             "residual, which the adjoint needs"
@@ -440,8 +439,8 @@ CHOICES = (
             "step that overshoots a wall the tangent does not see yet is cut to about a tenth at every "
             "iteration, and the residual falls by a tenth an iteration: a wire sliding into the valley between "
             "two facets ran out of reformations on a correct tangent, and passes with the bracket ("
-            "December 6, 2026; docs/design/beams.md, 'Robustness'). The preset has it only where the model has an "
-            'edge contact (MJ, December 7, 2026): it switches with edge_contact="closest", since FEBio\'s beam '
+            "docs/design/beams.md, 'Robustness'). The preset has it only where the model has an "
+            'edge contact: it switches with edge_contact="closest", since FEBio\'s beam '
             "stalls in the same valley; elsewhere (a clip, a valve) the bracket makes a release path depend on "
             "rounding, and the preset keeps FEBio's search there"
         ),

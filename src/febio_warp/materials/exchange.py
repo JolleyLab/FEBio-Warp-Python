@@ -4,7 +4,7 @@ Any registered model, whichever way it was written, is evaluated on a batch of
 quadrature points and returns what FEBio solid domains consume: Cauchy stress
 and the spatial elasticity tensor as a symmetric 6x6 in FEBio tens4ds order
 (11, 22, 33, 12, 23, 13). See
-https://github.com/febiosoftware/FEBio/blob/develop/FECore/tens4d.h
+https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/tens4d.h
 and, for how the MFEM plugin calls FEBio materials,
 https://github.com/JolleyLab/FEBioMFEMiFSI/blob/main/MFEMImSolid/MFEMImmersedElasticDomain.cpp
 

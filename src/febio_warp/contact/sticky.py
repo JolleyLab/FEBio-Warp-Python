@@ -4,8 +4,8 @@
 
 FEBio's `sticky` interface with `laugon` PENALTY, compared with FEBio 4.13.0
 on stored cases and on one input of FEBio's test suite (tests/test_sticky.py);
-with `laugon` AUGLAG (`StickyAugmented`, December 2026), compared with FEBio
-develop on stored cases (tests/test_sticky_auglag.py).
+with `laugon` AUGLAG (`StickyAugmented`), compared with FEBio develop on
+stored cases (tests/test_sticky_auglag.py).
 Design note: docs/design/contact.md, "Sticky contact" and "Sticky contact by
 augmented Lagrangian".
 
@@ -21,9 +21,9 @@ FEBio counterpart
     vector. In the published mitral clip repairs it is the grasp: the
     primary is the surface of a clip arm, the secondary a leaflet (Aslan et
     al., arXiv:2509.22865; FEBio model repository, project 134).
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEStickyInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEClosestPointProjection.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEStickyInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEClosestPointProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
     For primary node i with current position x_i (FEStickyInterface::Update,
     which FEBio calls in every update of the model, so also inside the

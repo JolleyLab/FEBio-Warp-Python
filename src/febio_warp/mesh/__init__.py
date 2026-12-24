@@ -1,5 +1,4 @@
-"""Mesh types and topology.
+"""No module is here: the mesh of a model is `Mesh` in model/model.py.
 
-FEBio counterpart: FECore mesh.
-Status (November 2026): not started. See the development areas table in the README.
+FEBio counterpart: FEMesh (FECore).
 """

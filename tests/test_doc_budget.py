@@ -20,12 +20,23 @@ AGENTS.md and the skills have no length limit: they direct the work, and no rule
 should be cut to make room. Only the history check applies to them;
 tests/test_design_notes.py checks that the paths they name exist.
 
+Comments and docstrings of src/febio_warp are there so that a FEBio developer
+can check the code. Four tests hold what can be tested of that:
+test_febio_links (FEBio's source at the pinned commit), test_no_history_in_package,
+test_long_code_says_what_it_computes, and test_citations_resolve with
+test_headers_name_a_source. tests/febio_citations.json holds the FEBio files and
+names that exist at the pinned commit; tools/check_febio_citations.py writes it.
+
 Plain Python, standard library only.
 """
 
+import ast
+import importlib.util
+import io
 import json
 import re
 import subprocess
+import tokenize
 import unittest
 from pathlib import Path
 
@@ -39,7 +50,7 @@ ROW_ID = re.compile(r"^[A-Z]{0,3}\d+[a-z]?$")
 TEST_NAME = re.compile(r"(?:tests/)?(test_\w+\.py)(?:::(\w+))?")
 
 MONTH = r"(?-i:January|February|March|April|May|June|July|August|September|October|November|December)"
-HISTORY = re.compile(
+DATE_OR_ID = (
     r"\b\d{4}-\d{2}-\d{2}\b"
     rf"|\b{MONTH}\s+\d{{1,2}},?\s+\d{{4}}\b"
     rf"|\b\d{{1,2}}\s+{MONTH}\s+\d{{4}}\b"
@@ -47,15 +58,33 @@ HISTORY = re.compile(
     r"|\bPR\s*#\s*\d+|\bPRs?\s+\d+"
     r"|\bpull\s+requests?\s+#?\d+"
     r"|\bHandoffs?\s+[A-Z]{1,3}\d*\b"
-    r"|\b(?:previously|formerly|originally|used to (?:be|have)|earlier version|before this change)\b"
+)
+HISTORY = re.compile(
+    DATE_OR_ID + r"|\b(?:previously|formerly|originally|used to (?:be|have)|earlier version|before this change)\b"
     rf"|\bas of\s+(?:\d{{4}}-\d{{2}}-\d{{2}}|{MONTH}|v?\d+\.\d+|version\b|release\b|(?:FEBio|Warp|cuDSS)\s+v?\d)"
     r"|\bwas\s+(?:changed|removed|replaced|renamed)\b",
     re.I,
 )
 # Text a history pattern must not see: URLs, link targets, paths into findings/.
 URL = re.compile(r"https?://\S+")
-LINK_TARGET = re.compile(r"\]\([^)]*\)")
+MARKDOWN_TARGET = re.compile(r"\]\([^)]*\)")
 FINDINGS_PATH = re.compile(r"\S*findings/\S*")
+
+PACKAGE = ROOT / "src" / "febio_warp"
+CITATIONS_FILE = "tests/febio_citations.json"
+#: Where the package's links to FEBio's source point: "pin" (the commit `DEVELOP=` of tools/build_febio.sh) or
+#: "develop". To change it, set it here and run `tools/check_febio_citations.py --to pin` or `--to develop`.
+LINK_TARGET = "pin"
+PACKAGE_HISTORY = re.compile(DATE_OR_ID, re.I)
+STATUS = re.compile(r"\bTEMPLATE \(|\bStatus \(|\b(?:Not|not) final\b")
+#: Code lines from which a function needs a comment: a Warp kernel or function, any other function.
+LONG_KERNEL, LONG_FUNCTION = 10, 30
+#: The folders whose module headers name a FEBio source, or say there is none.
+MECHANICS = ("materials", "elements", "contact", "constraints", "assembly", "solvers")
+FEBIO_LINK = re.compile(r"github\.com/febiosoftware/FEBio/(?:blob|tree)/([^/\s]+)/?([^\s)\"'>`]*)")
+FEBIO_CLASS_OR_FILE = re.compile(r"\bFE(?!Bio)[A-Z0-9]\w+|\b\w+\.(?:cpp|h)\b|github\.com/febiosoftware/FEBio/")
+COUNTERPART = re.compile(r"FEBio counterpart(.*?)(?:\n\s*\n|\Z)", re.S)
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def budget():
@@ -133,9 +162,99 @@ def history_hits(path):
     lines = strip_standing_measurements(text.splitlines())
     hits = []
     for n, raw in enumerate(lines, 1):
-        line = FINDINGS_PATH.sub(" ", LINK_TARGET.sub("]", URL.sub(" ", raw)))
+        line = FINDINGS_PATH.sub(" ", MARKDOWN_TARGET.sub("]", URL.sub(" ", raw)))
         hits += [(n, m.group(0)) for m in HISTORY.finditer(line)]
     return hits
+
+
+def citation_tool():
+    """tools/check_febio_citations.py, for its reading of comments and citations."""
+    path = ROOT / "tools" / "check_febio_citations.py"
+    spec = importlib.util.spec_from_file_location("check_febio_citations", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def package_history_hits(path, tool):
+    """(line of the comment or string, match) of each date, pull request, handoff id or status mark in a module."""
+    source = path.read_text(encoding="utf-8")
+    texts = tool.comment_blocks(source)
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            texts.append((node.lineno, node.value))
+    hits = []
+    for line, text in texts:
+        joined = FINDINGS_PATH.sub(" ", URL.sub(" ", " ".join(text.split())))
+        hits += [(line, m.group(0)) for pattern in (PACKAGE_HISTORY, STATUS) for m in pattern.finditer(joined)]
+    return sorted(hits)
+
+
+def is_warp_call(node):
+    """Whether a node is `wp.kernel` or `wp.func`, called or not."""
+    node = node.func if isinstance(node, ast.Call) else node
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in ("kernel", "func")
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "wp"
+    )
+
+
+def undocumented_long_functions(source):
+    """(qualified name, code lines) of each long function without a docstring or a comment at its head.
+
+    Code lines are those of the body, without its docstring, comments and blank
+    lines. A nested Python function is left out where the function around it is
+    documented, a nested Warp kernel or function is not; so is `__init__` where
+    its class has a docstring.
+    """
+    lines, comments, code = source.splitlines(), set(), set()
+    layout = (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER)
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            if lines[token.start[0] - 1].lstrip().startswith("#"):
+                comments.add(token.start[0])
+        elif token.type not in layout:
+            code.update(range(token.start[0], token.end[0] + 1))
+    found = []
+
+    def visit(parent, names, parent_documented):
+        passed = {
+            arg.id
+            for call in ast.walk(parent)
+            if isinstance(call, ast.Call) and is_warp_call(call)
+            for arg in call.args
+            if isinstance(arg, ast.Name)
+        }
+        for node in ast.iter_child_nodes(parent):
+            if isinstance(node, ast.ClassDef):
+                visit(node, [*names, node.name], False)
+            elif isinstance(node, FUNCTIONS):
+                name = [*names, node.name]
+                has_docstring = ast.get_docstring(node) is not None
+                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                signature = [n.end_lineno for n in ast.walk(node.args) if hasattr(n, "end_lineno")]
+                signature += [node.lineno] + ([node.returns.end_lineno] if node.returns else [])
+                opening = range(max(signature) + 1, node.body[0].lineno)
+                documented = has_docstring or first - 1 in comments or any(n in comments for n in opening)
+                body = node.body[1:] if has_docstring else node.body
+                length = sum(n in code for n in range(body[0].lineno, node.end_lineno + 1)) if body else 0
+                on_device = node.name in passed or any(is_warp_call(d) for d in node.decorator_list)
+                if on_device:
+                    exempt = False
+                elif node.name == "__init__" and isinstance(parent, ast.ClassDef):
+                    exempt = ast.get_docstring(parent) is not None
+                else:
+                    exempt = parent_documented
+                if not documented and not exempt and length >= (LONG_KERNEL if on_device else LONG_FUNCTION):
+                    found.append((".".join(name), length))
+                visit(node, name, documented or parent_documented)
+            else:
+                visit(node, names, parent_documented)
+
+    visit(ast.parse(source), [], False)
+    return found
 
 
 def rel(path):
@@ -215,9 +334,101 @@ class DocBudget(unittest.TestCase):
         limit = self.b["index_row_words"]
         for line in (ROOT / "findings" / "INDEX.md").read_text(encoding="utf-8").splitlines():
             if line.startswith("| 20"):
-                n = row_words(LINK_TARGET.sub("]", line))
+                n = row_words(MARKDOWN_TARGET.sub("]", line))
                 if n > limit:
                     bad.append(f"findings/INDEX.md row '{line[:60]}...': {n} words, limit {limit}. Cut it to one line.")
+        if bad:
+            self.fail("\n" + "\n".join(bad))
+
+    def test_febio_links(self):
+        pin, release = citation_tool().pins()
+        bad = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for ref, target in FEBIO_LINK.findall(line):
+                    where = f"{rel(path)}:{n}"
+                    if "#" in target:
+                        bad.append(f"{where}: link the file without a line anchor, and cite FEClass::Method as text.")
+                    if ref == release and "4.13.0" in line:
+                        continue
+                    if ref != (pin if LINK_TARGET == "pin" else "develop"):
+                        bad.append(
+                            f"{where}: the link names {ref}. Run tools/check_febio_citations.py --to {LINK_TARGET}; "
+                            "after a move of the pin, read each file it prints before moving that link with --file."
+                        )
+        if bad:
+            self.fail("\n" + "\n".join(bad))
+
+    def test_no_history_in_package(self):
+        tool, grandfathered = citation_tool(), self.b["package_history_not_yet_cut"]
+        bad = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            hits = package_history_hits(path, tool)
+            allowed = grandfathered.get(rel(path), 0)
+            if len(hits) > allowed:
+                bad.append(f"{rel(path)}: {len(hits)} dates, ids or status marks, allowed {allowed}:")
+                bad += [f"  {rel(path)}:{n} '{match}': say what the code does now." for n, match in hits]
+        if bad:
+            self.fail("\n" + "\n".join(bad))
+
+    def test_long_code_says_what_it_computes(self):
+        grandfathered = set(self.b["long_code_without_comment"])
+        bad = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            for name, length in undocumented_long_functions(path.read_text(encoding="utf-8")):
+                key = f"{path.relative_to(PACKAGE).as_posix()}::{name}"
+                if key not in grandfathered:
+                    bad.append(
+                        f"{key}: {length} code lines and no docstring or comment at its head. Say in one to four lines "
+                        "which equation or FEClass::Method it computes, and the sign and configuration of what it writes."
+                    )
+        if bad:
+            self.fail("\n" + "\n".join(bad))
+
+    def test_citations_resolve(self):
+        tool, known = citation_tool(), json.loads((ROOT / CITATIONS_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(
+            known["pin"],
+            tool.pins()[0],
+            f"{CITATIONS_FILE} was written from another commit of FEBio; run tools/check_febio_citations.py",
+        )
+        names, ignored, files = set(known["names"]), set(known["not_febio"]), set(known["files"])
+        bad = [
+            f"{', '.join(places)}: {name} is not among the FEBio names at the pinned commit"
+            for name, places in sorted(tool.citations().items())
+            if name not in names and name.split("::")[0] not in ignored
+        ]
+        for path in sorted(PACKAGE.rglob("*.py")):
+            for _, target in FEBIO_LINK.findall(path.read_text(encoding="utf-8")):
+                if target.split("#")[0].rstrip(".,;") not in files:
+                    bad.append(f"{rel(path)}: {target} is not among the FEBio files at the pinned commit")
+        if bad:
+            self.fail(
+                "\n" + "\n".join(bad) + "\nRead the name in FEBio's source and correct it, or, for a new citation, "
+                "run tools/check_febio_citations.py, which looks it up and writes the list."
+            )
+
+    def test_headers_name_a_source(self):
+        known = json.loads((ROOT / CITATIONS_FILE).read_text(encoding="utf-8"))
+        # Not the math types (vec3d, mat3d): code names them for Warp's as well.
+        classes = {name.split("::")[0] for name in known["names"] if name[0].isupper()}
+        grandfathered = set(self.b["headers_without_source"])
+        bad = []
+        for folder in MECHANICS:
+            for path in sorted((PACKAGE / folder).rglob("*.py")):
+                header = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
+                entry = " ".join(COUNTERPART.findall(header))
+                if (
+                    FEBIO_CLASS_OR_FILE.search(header)
+                    or classes & set(re.findall(r"\w+", header))
+                    or re.search(r"^[:\s]*none\b|\bNone\b|(?i:\bnot in FEBio\b)", entry)
+                    or path.relative_to(PACKAGE).as_posix() in grandfathered
+                ):
+                    continue
+                bad.append(
+                    f"{rel(path)}: the module header names no FEBio class, file or link. Name the source under "
+                    '"FEBio counterpart", or write "None" there with what the module is instead.'
+                )
         if bad:
             self.fail("\n" + "\n".join(bad))
 

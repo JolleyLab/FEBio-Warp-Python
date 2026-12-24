@@ -1,6 +1,5 @@
 """A sparse direct solve on the device with NVIDIA cuDSS. Optional.
 
-TEMPLATE (linear solve draft, November 2026). Structure for discussion, not final.
 Design note: docs/design/linear_solve.md.
 
 FEBio counterpart: a direct LinearSolver (Pardiso, skyline), with its
@@ -17,8 +16,7 @@ written against:
 
 "gpu" has the CUDA 13 libraries and "gpu-cu12" the CUDA 12 ones, for an
 older driver or card (docs/compatibility.md); nothing in this module depends
-on which (tests/test_cudss_reuse.py and the valve closure pass with either,
-December 2026).
+on which (tests/test_cudss_reuse.py and the valve closure pass with either).
 
 Where they are installed, "auto", the default linear solver of a run, is
 this method on a CUDA device (warp_linear.resolve).
@@ -123,8 +121,8 @@ PIVOTS = ("AUTO", "NONE", "GLOBAL_COL", "GLOBAL_ROW", "DIAGONAL", "LOCAL_BLOCK",
 #: Every cuDSS setting of a solver of this package, set before its analysis
 #: (`pin_settings`), so that a solve does not depend on the defaults of the
 #: cuDSS or nvmath-python release installed. The values are cuDSS 1.0.0's
-#: defaults as read back from a factored solver on December 19, 2026
-#: (nvmath-python 1.1.0), but for the matching (MATCHING). The pivot
+#: defaults as read back from a factored solver (nvmath-python 1.1.0), but for
+#: the matching (MATCHING). The pivot
 #: epsilon reads -1 (cuDSS's default) until the factorization resolves it
 #: to 1e-13; 1e-13 set here gave the same perturbed pivots at every scale
 #: tried (with the matching and the scaling off, a tangent times 1 to
@@ -152,18 +150,18 @@ SETTINGS = {
 #: The pivot epsilon of FP32 factors: cuDSS's own default in single
 #: precision (its documentation, "pivot epsilon": 1e-5 in single and 1e-13
 #: in double precision), read back from an unpinned FP32 solver after its
-#: factorization (December 19, 2026, cuDSS 1.0.0). An absolute value, which
+#: factorization (cuDSS 1.0.0). An absolute value, which
 #: means the same on every model because the matrix is scaled first
 #: (`scale_held`). SETTINGS' 1e-13 is that of FP64 factors.
 PIVOT_EPSILON_FP32 = 1.0e-5
 
 #: What the parameters `pin_settings` does not set read back from a factored
-#: solver of this package (cuDSS 1.0.0, nvmath-python 1.1.0, December 19,
-#: 2026): cuDSS's defaults, but for HOST_NTHREADS, DEVICE_COUNT and
-#: DEVICE_INDICES, which depend on how the solver was made. DEVICE_INDICES
-#: reads 0 on either card: one device, the one the solver runs on, not its
-#: ordinal. With `pin_settings`' values, the whole table a solver must read
-#: back (`expected_config`).
+#: solver of this package (cuDSS 1.0.0, nvmath-python 1.1.0): cuDSS's
+#: defaults, but for HOST_NTHREADS, DEVICE_COUNT and DEVICE_INDICES, which
+#: depend on how the solver was made. DEVICE_INDICES reads 0 on either card:
+#: one device, the one the solver runs on, not its ordinal. With
+#: `pin_settings`' values, the whole table a solver must read back
+#: (`expected_config`).
 READ_BACK = {
     "DEVICE_COUNT": 1,
     "DEVICE_INDICES": 0,
@@ -220,7 +218,7 @@ REFINE_RULES = ("auto", "stagnation")
 #: exceeds this, after the refinement, and it is not refined by the test.
 #: Recorded on every solve of Parametric_Mitral, P2Prolapse_Mitral,
 #: Dilation_Mitral and tv_small_deploy (`febio_warp` preset, "cudss",
-#: 4,560 solves; cuDSS 1.0.0, Quadro RTX 8000, December 19, 2026): at most
+#: 4,560 solves; cuDSS 1.0.0, Quadro RTX 8000): at most
 #: 2.1e-8 after one step, where a singular solve sits near 1; FP64's 1e-6
 #: and its near miss at 1e-9 would refuse or refine healthy FP32 solves.
 FP32_ROWWISE_TOL = 1.0e-4
@@ -238,7 +236,7 @@ FP32_ROWWISE_TOL_UNREFINED = 1.0e-3
 #: Stability of Numerical Algorithms", 2nd ed., section 12.1); a contraction
 #: near 1 says the FP32 factors are too far from M for the step to help, and
 #: then the forward error is not bounded by the backward error test, which a
-#: solve may still pass. Measured (December 2026, cuDSS 1.0.0, Quadro RTX
+#: solve may still pass. Measured (cuDSS 1.0.0, Quadro RTX
 #: 8000): 0.28 to 0.64 on the tangent of a thin shell where the forward error
 #: after one step was over 5 %, at most 2e-7 on a solid tangent, and at most 2.6e-3
 #: on every solve of the four applications (docs/design/linear_solve.md, "FP32 factors").
@@ -273,7 +271,7 @@ AUTO_TOL = 1.0e-6
 #: factors the same scaled matrix in FP64 instead (`FactorOptions._fall_back`),
 #: as does every cuDSS solver of the run after it. The four applications
 #: measured step ratios of 2e-2 at most on their first tangents and 3e-5
-#: on their Newton solves (December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000).
+#: on their Newton solves (cuDSS 1.0.0, Quadro RTX 8000).
 STEP_RATIO_STALL = 0.1
 #: The most steps "auto" takes; still above AUTO_TOL after them is a stall.
 #: At a step ratio of 0.1 six steps reach 1e-6; Parametric_Mitral's first
@@ -904,9 +902,9 @@ _said_one_column = False
 #: row and not normwise: with the matching off, cuDSS perturbs a zero pivot
 #: and returns a finite x; on a matrix with an exactly zero row its normwise
 #: backward error ||M x - b|| / (||M|| ||x|| + ||b||) was measured at 1e-13,
-#: like a healthy solve, and its row-wise one at 1.0 (measured
-#: December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000). With the matching on
-#: (cuDSS 1.0's default), such a matrix gave a non-finite x in 22 of 46
+#: like a healthy solve, and its row-wise one at 1.0 (measured with cuDSS
+#: 1.0.0, Quadro RTX 8000). With the matching on (cuDSS 1.0's default), such a
+#: matrix gave a non-finite x in 22 of 46
 #: singular solves of the same tests, and a finite x with row-wise error 1.0
 #: in the other 24, which a test of finiteness alone lets through. Healthy
 #: solves measured there: at most 5.4e-11 row-wise over 478 small inputs and
@@ -1178,7 +1176,7 @@ def scale_held(owner, matrix) -> None:
     small, by its units or by one badly scaled unknown, is solved wrong (a
     tangent times 1e-10 already gave a row-wise error of 1.7e-5, times 1e-14
     573 perturbed pivots of 630). Scaled, the same matrices solve to
-    round-off at any scale from 1e-24 to 1e12 (December 19, 2026, cuDSS
+    round-off at any scale from 1e-24 to 1e12 (cuDSS
     1.0.0, Quadro RTX 8000). The row-wise backward error is the same for
     (S M S, s b, y) as for (M, b, s y), so `check` tests the scaled system
     the solver holds. With the matching on, cuDSS scales too, and this
@@ -1349,7 +1347,7 @@ def count_pivots(solver) -> None:
     """After a factorization: cuDSS's count of perturbed pivots (npivots).
     Above zero it is counted and warned of, and does not raise: whether the
     solution is used is the backward error test's to say (`check`). Measured
-    (December 19, 2026, cuDSS 1.0.0): factorizations with one perturbed pivot gave
+    (cuDSS 1.0.0): factorizations with one perturbed pivot gave
     solutions with row-wise errors of 2e-16; those with three, on matrices
     with zero rows, failed the test. A factorization of a solver made
     with a pivoting other than "AUTO" ("NONE" or another) is counted as
@@ -2023,10 +2021,10 @@ def discard(solver, solvers: dict | None = None) -> None:
     is only freed.
 
     With the matching on (AUTO; MATCHING) cuDSS's analysis reads the values
-    of the matrix it is made with, not only its pattern. A solver analysed on a singular matrix was measured to
-    return a non-finite solution for every later regular matrix of the same
-    pattern, while a new solver solved that matrix to round-off (Handoff
-    BH1, December 2026: `ch_truss_rest_length` with every chord slack, then
+    of the matrix it is made with, not only its pattern. A solver analysed on
+    a singular matrix was measured to return a non-finite solution for every
+    later regular matrix of the same pattern, while a new solver solved that
+    matrix to round-off (`ch_truss_rest_length` with every chord slack, then
     with its chords taut; tests/test_cudss_failure.py). So a failure is not
     left in the cache to be met again by the next model or by the retry of
     the time step. Factors handed out from the solver are refused after

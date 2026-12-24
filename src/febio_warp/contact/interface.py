@@ -8,14 +8,17 @@ This module gives FEBio-Warp the same seam so that new laws can be added
 without touching the solver.
 
 Every interface implements ``contracts.PhysicsTerm`` plus a pairing update and
-a result dictionary. The first implementation is the volume potential
-(``ContactPotentialTerm``). Planned next, in the order the targets need them:
+a result dictionary. One class implements it: ``ContactPotentialTerm`` in
+enforcement.py, the volume potential on its own, for code that calls it
+without a run.
 
-* ``SlidingContact``: gap and normal from a ``wp.Mesh`` closest-point query,
-  penalty with augmented Lagrangian, Coulomb friction with committed footprint
-  and slip (FEBio sliding-elastic and edge-to-surface sliding).
-* ``StickyContact`` / ``TiedContact``: pair springs created at engagement with
-  a maximum traction (FEBio sticky, tied-elastic); clip grasp and tines.
+The contact of a run does not go through this module. Each interface there is
+a ``Term`` of assembly/system.py: the volume potential (in_run.py), its
+edge-to-surface form (edge_to_surface.py), sliding-elastic (sliding_elastic.py
+against a fixed rigid target, sliding_pair.py between two surfaces),
+edge-to-surface sliding (edge_to_surface_sliding.py, and edge_sliding.py for
+the closest-point form), sticky (sticky.py) and tied contact (tied.py,
+tied_elastic.py).
 
 An interface never owns the solver loop. The analysis procedure decides when
 ``update_pairs`` runs (each Newton iteration for the forward solve, once for a

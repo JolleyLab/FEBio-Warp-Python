@@ -6,7 +6,7 @@ FEBio counterpart
     FESolidSolver2::Residual loops over the domains (internal forces), the
     model loads, and the contact interfaces, and FESolidSolver2::StiffnessMatrix
     makes the same passes into FEGlobalMatrix.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp
 
 Same as FEBio
     The residual is F_external - F_internal. The tangent K is the derivative
@@ -747,7 +747,7 @@ class System:
         #:                 subtracted for shells)
         #:   "consistent"  C / dt per unit mass, added for every domain
         #:   "febio"       FEBio's stiffness since its commit 95263fa (develop,
-        #:                 December 1, 2026): C gamma / (beta dt), times alpha_f
+        #:                 after 4.13.0): C gamma / (beta dt), times alpha_f
         #:                 on solid and shell domains and not on trusses
         #:                 (FELinearTrussDomain::BodyForceStiffness has none)
         #:   "exact"       the derivative of the damping force, C gamma / (beta dt)
@@ -790,8 +790,8 @@ class System:
         name, and for the second and later terms of one name (two rigid
         revolute joints, whose name is that of their class) the name with
         " #2", " #3" and so on, in the order of `history_holders`, which a system
-        built from the same input repeats. A record keyed by name alone gave
-        both joints the last one's multipliers (Handoff BG, part BG4, R7)."""
+        built from the same input repeats. A record keyed by name alone would
+        give both joints the last one's multipliers."""
         keys, count = {}, {}
         for term in self.history_holders():
             count[term.name] = count.get(term.name, 0) + 1

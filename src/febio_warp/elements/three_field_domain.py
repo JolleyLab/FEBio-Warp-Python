@@ -8,7 +8,7 @@ FEBio counterpart
     FE3FieldElasticSolidDomain, which FESolidDomainFactory chooses for an
     uncoupled material on hex8, penta6 and pyra5 (not on tet4), unless the
     input says otherwise.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FE3FieldElasticSolidDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FE3FieldElasticSolidDomain.cpp
     Read at commit e4df3f8.
 
 The formulation, as FEBio has it (UpdateElementStress, ElementMaterialStiffness,

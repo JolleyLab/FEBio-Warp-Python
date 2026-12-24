@@ -6,8 +6,8 @@ FEBio counterpart
     FEConstBodyForceOld (body_load type "const": `x`, `y`, `z`, each with a
     load curve of its own) and FEGenericBodyForce (type "body force": the
     vector `force`), integrated by the BodyForce routine of each domain.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEGenericBodyForce.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticSolidDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEGenericBodyForce.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticSolidDomain.cpp
 
 Same as FEBio
     The names and the sign. With f the vector of the input (a force per unit

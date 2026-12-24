@@ -74,9 +74,9 @@ class CoverageError(RuntimeError):
 # Control settings and what this code does with them. Anything not listed is
 # reported as not yet supported, so an unfamiliar setting cannot pass unseen.
 # FEBio definitions: FEAnalysis, FENewtonSolver, FESolidSolver2
-# (https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEAnalysis.cpp,
-#  https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENewtonSolver.cpp,
-#  https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp).
+# (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEAnalysis.cpp,
+#  https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENewtonSolver.cpp,
+#  https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp).
 CONTROL_IMPLEMENTED = {"analysis", "time_steps", "step_size"}
 CONTROL_NO_EFFECT = {
     "plot_zero_state": "the initial state is always written, as FEBio does with plot_range 0,-1, a time stepper, "

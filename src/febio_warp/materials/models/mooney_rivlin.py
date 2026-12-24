@@ -2,8 +2,8 @@
 
 FEBio material types : "Mooney-Rivlin"          (FEMooneyRivlin, uncoupled)
                        "coupled Mooney-Rivlin"  (FECoupledMooneyRivlin)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEMooneyRivlin.cpp
-                       https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FECoupledMooneyRivlin.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEMooneyRivlin.cpp
+                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledMooneyRivlin.cpp
 Used for             : the isotropic ground substance of leaflet and patch
                        models, and rubber-like patch materials.
 
@@ -145,7 +145,7 @@ MOONEY_RIVLIN = register(
         # FEMooneyRivlin.cpp: c1 and c2 are unchecked.
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(ParamRange("k", low=0.0),),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEMooneyRivlin.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEMooneyRivlin.cpp",
     )
 )
 
@@ -222,6 +222,6 @@ COUPLED_MOONEY_RIVLIN = register(
             ParamRange("c1", low=0.0, low_closed=False),
             ParamRange("k", low=0.0, low_closed=False),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FECoupledMooneyRivlin.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FECoupledMooneyRivlin.cpp",
     )
 )

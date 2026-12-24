@@ -110,7 +110,7 @@ FEBio's tri3 default, FEBio takes U'(J) at each point, which locks: refused
 
 **`pressure_model` (AD1).** At `e4df3f8` an enum parameter of `FEUncoupledMaterial`
 (`FEBioMech/FEUncoupledMaterial.cpp`): "default", "NIKE3D", "Abaqus", "Abaqus (GOH)", or 0 to 3
-(`FEBioImport::parseEnumParam`); the base constructor sets 0, `FEHolzapfelGasserOgden`'s 3, and the
+(`FEFileSection::parseEnumParam`); the base constructor sets 0, `FEHolzapfelGasserOgden`'s 3, and the
 input replaces it. Read here for every uncoupled model, mixture and prestrain wrapper
 (`_with_pressure_model`); a model with another value is a copy named `__pressure_model_<index>`,
 since domains keep kernels by name. Other values are refused.

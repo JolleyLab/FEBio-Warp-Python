@@ -172,7 +172,7 @@ def from_febio_block(block, scale: float = 1.0, weight_mode: str = "current"):
     ``quad_facet_points(n_per_edge=...)`` and ``tri_facet_points(order=...)``.
     ``weight_mode`` is that of the law: ``"current"`` for FEBio through 4.13.0
     and for its edge-to-surface potential, ``"reference"`` for FEBio's
-    contact potential since its commit 95d1998a (develop, December 2, 2026).
+    contact potential since its commit 95d1998a (develop, after 4.13.0).
     Pass ``scale=2`` when the block's primary and secondary surfaces are the
     same surface (module notes on pair multiplicity). search.py lists where
     ``w_tol`` and ``R0_min`` are applied differently from FEBio unless the

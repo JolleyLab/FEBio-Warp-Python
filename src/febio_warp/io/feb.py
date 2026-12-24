@@ -1,7 +1,7 @@
 """Read and write FEBio input files (.feb), format specification 4.0.
 
 FEBio counterpart: FEBioXML
-(https://github.com/febiosoftware/FEBio/tree/develop/FEBioXML).
+(https://github.com/febiosoftware/FEBio/tree/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioXML).
 Format reference: https://help.febio.org/docs/FEBioUser-4-0/UM40-Chapter-3.html
 
 The reader fills a `febio_warp.model.Model` directly. Only spec 4.0 is read;

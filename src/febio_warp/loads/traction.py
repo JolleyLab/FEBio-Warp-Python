@@ -4,8 +4,8 @@
 
 FEBio counterpart
     FETractionLoad (FEBioMech), integrated by FESurface::LoadVector.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FETractionLoad.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETractionLoad.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
 Same as FEBio
     The four parameters and their defaults: `scale` 1 (the one that takes

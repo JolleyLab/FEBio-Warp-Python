@@ -11,7 +11,7 @@ FEBio counterpart
     every node of the node set. The first time step's PrepStep reads them as
     the velocity it starts from (FESolidSolver2::PrepStep, m_vp), and they
     are what the output shows at time zero.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEInitialVelocity.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEInitialVelocity.cpp
 
 Same as FEBio
     The value is written to the velocity of the State at time zero, at the

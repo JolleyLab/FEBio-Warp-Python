@@ -23,7 +23,7 @@ class LoadCurve:
     """Piecewise load curve through (time, value) points, as FEBio evaluates it.
 
     Follows PointCurve::value
-    (https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp)
+    (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/PointCurve.cpp)
     for the two interpolation modes the applications use, with the CONSTANT
     extension: outside the points the end values are held.
 

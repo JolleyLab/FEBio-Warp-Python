@@ -1,7 +1,7 @@
 """Yeoh, uncoupled: the deviatoric part.
 
 FEBio material type : "Yeoh"  (FEYeoh)
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEYeoh.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEYeoh.cpp
 Used for            : rubber-like and polymer patch materials; a polynomial
                       in I1 only, which fits a stiffening response with few
                       constants.
@@ -92,6 +92,6 @@ YEOH = register(
         # FEYeoh has no constructor body: a coefficient an input leaves out
         # is a FEParamDouble at its initial value, zero.
         param_defaults=tuple((n, 0.0) for n in C_NAMES),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEYeoh.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEYeoh.cpp",
     )
 )
