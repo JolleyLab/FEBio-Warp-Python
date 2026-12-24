@@ -47,6 +47,7 @@ from ..compiled import inspect, shell_directors, shell_thickness, shell_uncouple
 from ..constraints import (
     linear_constraint_set,
     linear_constraints,
+    nodal_tether,
     node_distance,
     rigid,
     rigid_cylinder,
@@ -603,6 +604,7 @@ def constraint_support(record, model):
         linear_constraint_set,
         rigid_wall,
         rigid_cylinder,
+        nodal_tether,
     )
     for module in modules:
         known = module.inspect_constraint(record, model)
@@ -1320,6 +1322,8 @@ def build_system(
                     terms.append(rigid_wall.RigidWall(r, model, fields, device))
                 if r.type == rigid_cylinder.TYPE:
                     terms.append(rigid_cylinder.RigidCylinder(r, model, fields, device))
+                if r.type == nodal_tether.TYPE:
+                    terms.append(nodal_tether.NodalTether(r, model, fields, device))
                 if r.type == slide_line.TYPE:
                     cls = slide_line.SlideLineAugmented if slide_line.augmented(r) else slide_line.SlideLine
                     terms.append(cls(r, model, fields, device))

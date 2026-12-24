@@ -5,8 +5,8 @@ value per node from a map, `relative`); a rigid body the input moves, kept as ge
 `linear constraint` boundary condition, by elimination; and the `linear constraint` set and the
 `node distance` of the `Constraints` section, as terms with FEBio's augmentation. Rigid bodies with
 unknowns, the connectors and the rigid wall are in [rigid_bodies.md](rigid_bodies.md); the
-`slide-line` in [shape_enforcement.md](shape_enforcement.md); the `rigid cylinder` in
-[beams.md](beams.md), section 13.6; the prestrain constraints in
+`slide-line` in [shape_enforcement.md](shape_enforcement.md); the `rigid cylinder` and the
+`nodal tether` in [beams.md](beams.md), section 13.6; the prestrain constraints in
 [prestrain_constraints.md](prestrain_constraints.md). It leans on [steps.md](steps.md) (a mask per
 step) and [run_path.md](run_path.md) (the augmentation hook). The form and its rules are in
 [README.md](README.md#the-form-of-a-note).

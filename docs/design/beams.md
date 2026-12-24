@@ -333,8 +333,10 @@ the summed radial force, about 26 to 28 on loading and 12 to 13 on unloading.
 
 The first iterate of a time step attempt holds the nodes that pressed at its start from both sides,
 so that a frame follows an opening tool at about the time steps asked (the module's docstring, "Opening").
-Handing a frame crimped by prescribed displacement over to the tool is not solved: the prescription's
-reaction ends in one jump, and convergence there is by chance. It needs a ramp of that reaction.
+
+A frame crimped by `prescribed displacement` lets go in one jump of its reaction, and may fail. The
+`nodal tether` (`constraints/nodal_tether.py`; A40) crimps by geometry too, with springs whose
+stiffness fades; its docstring says how to choose the fade (`tests/test_nodal_tether.py`).
 
 ### 13.7 The frame's density is a choice of the input: a remesh tool
 

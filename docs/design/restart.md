@@ -227,9 +227,9 @@ edge-to-surface sliding contact. The multipliers of D2, which FEBio's dump resto
 
 **The test**, `tests/test_retry_path.py`: `system.fault = Fault(...)`
 ([solvers/nonlinear/newton.py](../../src/febio_warp/solvers/nonlinear/newton.py); for tests only)
-fails a chosen attempt. For each term with history and prestrain constraint (`TERMS`), a run failed
-before the attempt touches anything and runs failed later, by each kind, agree on the CPU to the last
-bit, but for D2's terms (`HELD`).
+fails a chosen attempt. For each of `TERMS`, a run failed before the attempt touches anything
+(`COUNTS_ATTEMPTS`: at its first iterate) and runs failed later, by each kind, agree on the CPU to
+the last bit, but for D2's terms (`HELD`).
 
 **Ids of Handoff BG**, which the code and tests cite; each is fixed and held:
 

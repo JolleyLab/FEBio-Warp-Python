@@ -48,7 +48,7 @@ class PrescribedValueError(ValueError):
     """A `value` this code cannot evaluate. The message says what it was."""
 
 
-def nodal_scale(model, record) -> np.ndarray:
+def nodal_scale(model, record, tag: str = "value") -> np.ndarray:
     """Scale of a prescribed condition at each node of its node set.
 
     Args:
@@ -56,6 +56,7 @@ def nodal_scale(model, record) -> np.ndarray:
         record: The <bc> Record. Its `value` child is a number, or names a
             scalar NodeData map (`type="map"`, or `type="math"` with the map
             name as the whole expression).
+        tag: The child that holds the value, where it is not `value`.
 
     Returns:
         (n,) float64, one value per node of `record.attrs["node_set"]`, in
@@ -66,9 +67,9 @@ def nodal_scale(model, record) -> np.ndarray:
             of a scalar nodal map on the same nodes.
     """
     nodes = model.mesh.node_set_indices(record.attrs["node_set"])
-    value = record.child("value")
+    value = record.child(tag)
     if value is None:
-        raise PrescribedValueError("no <value>")
+        raise PrescribedValueError(f"no <{tag}>")
     kind = value.attrs.get("type")
     v = value.value
     if isinstance(v, (int, float)) and not isinstance(v, bool) and kind in (None, "const", "math"):

@@ -311,6 +311,40 @@ class CrimpTests(unittest.TestCase):
         self.assertLess(np.asarray(gradients["crimper.offset"])[0], 0.0)
 
 
+def pressed_wire(opened, pressed=0.5, until=2.0, retries=8, aggressiveness=1):
+    """A cantilever wire whose tip a cylinder presses down by `pressed`
+    (time 0 to 1) and which opens by `opened` (time 1 to `until`), as text.
+    A plate far below brings the rule that no node moves more than R_out,
+    0.2, in one iterate. A small load at the tip grows to the end: a wire at
+    rest leaves the linear solver nothing but round-off to solve for, which
+    cuDSS's check of its solution can refuse. Also the input of the retry and
+    restart tests (tests/test_retry_path.py, `TERMS`)."""
+    text = wire_over_plate(height=5.0, force=0.02, steps=20, min_residual=1e-20).replace(
+        "<step_size>0.05<", "<step_size>0.1<"
+    )
+    stepper = (
+        f'<time_stepper type="default"><max_retries>{retries}</max_retries><opt_iter>25</opt_iter>'
+        f"<dtmin>1e-9</dtmin><dtmax>0.1</dtmax><aggressiveness>{aggressiveness}</aggressiveness>"
+        "</time_stepper></Control>"
+    )
+    tool = (
+        '<constraint name="tool" type="rigid cylinder" node_set="tip"><penalty>2000.0</penalty>'
+        '<radius lc="3">1.0</radius><point>0,0,4</point><axis>1,0,0</axis></constraint></Constraints>'
+    )
+    curve = (
+        '<load_controller id="3" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
+        f"<points><pt>0,1.01</pt><pt>1,{1.0 - pressed}</pt><pt>{until},{1.0 - pressed + opened}</pt></points>"
+        "</load_controller></LoadData>"
+    )
+    assert "<pt>1,1</pt>" in text
+    return (
+        text.replace("<pt>1,1</pt>", "<pt>2,1</pt>")
+        .replace("</Control>", stepper, 1)
+        .replace("</Constraints>", tool)
+        .replace("</LoadData>", curve)
+    )
+
+
 class OpeningTests(unittest.TestCase):
     """A cylinder that opens faster than its penetration per time step: the
     first iterate of an attempt holds the nodes that pressed (the module's
@@ -368,39 +402,9 @@ class OpeningTests(unittest.TestCase):
                 for got, want in zip(evaluate(), one_sided, strict=True):
                     np.testing.assert_array_equal(got, want)
 
-    def wire(self, opened, pressed=0.5, until=2.0, retries=8, aggressiveness=1):
-        """A cantilever wire whose tip a cylinder presses down by `pressed`
-        (time 0 to 1) and which opens by `opened` (time 1 to `until`). A
-        plate far below brings the rule that no node moves more than R_out,
-        0.2, in one iterate. A small load at the tip
-        grows to the end: a wire at rest leaves the linear solver nothing but
-        round-off to solve for, which cuDSS's check of its solution can
-        refuse. Returns the system and the entry of the tip."""
-        text = wire_over_plate(height=5.0, force=0.02, steps=20, min_residual=1e-20).replace(
-            "<step_size>0.05<", "<step_size>0.1<"
-        )
-        stepper = (
-            f'<time_stepper type="default"><max_retries>{retries}</max_retries><opt_iter>25</opt_iter>'
-            f"<dtmin>1e-9</dtmin><dtmax>0.1</dtmax><aggressiveness>{aggressiveness}</aggressiveness>"
-            "</time_stepper></Control>"
-        )
-        tool = (
-            '<constraint name="tool" type="rigid cylinder" node_set="tip"><penalty>2000.0</penalty>'
-            '<radius lc="3">1.0</radius><point>0,0,4</point><axis>1,0,0</axis></constraint></Constraints>'
-        )
-        curve = (
-            '<load_controller id="3" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
-            f"<points><pt>0,1.01</pt><pt>1,{1.0 - pressed}</pt><pt>{until},{1.0 - pressed + opened}</pt></points>"
-            "</load_controller></LoadData>"
-        )
-        self.assertIn("<pt>1,1</pt>", text)
-        text = (
-            text.replace("<pt>1,1</pt>", "<pt>2,1</pt>")
-            .replace("</Control>", stepper, 1)
-            .replace("</Constraints>", tool)
-            .replace("</LoadData>", curve)
-        )
-        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
+    def wire(self, *args, **settings):
+        """The system of `pressed_wire` and the entry of the tip."""
+        system = build_system(read_feb_string(pressed_wire(*args, **settings)), device=DEVICE, **FEBIO_WARP)
         return system, system.fields.entries_of("displacement", np.arange(11))[-1]
 
     def assert_free(self, state, tip):

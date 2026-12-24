@@ -94,7 +94,7 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | `sliding-elastic` against a rigid surface | `penalty` | Augmented ([shape_enforcement.md](shape_enforcement.md), section 8) |
 | Two-body `sliding-elastic` (`sliding_pair.py`) | None | Refused: no exact tangent is built |
 | `tied-elastic` | None | Refused: its exact linearization is the derivative, but its anchors are not held per State |
-| `slide-line`, rigid wall, rigid cylinder | `penalty`; cylinder `radius`, `offset` | Augmented `slide-line` |
+| `slide-line`, rigid wall, cylinder, nodal tether | `penalty`; cylinder `radius`, `offset`; tether `target` | Augmented `slide-line` |
 | `node distance`, `linear constraint` set | `penalty`; `node distance` `target` | Augmented forms ([constraints.md](constraints.md), section 8.5); a later `relative` `node distance` |
 | Rigid bodies with unknowns, `rigid lock`, rigid revolute joint, a linear constraint table | None | Refused: dependent entries are not reduced ([rigid_bodies.md](rigid_bodies.md), section 8); a `rigid` condition of a later step. A rigid part kept as geometry (fixed or moved by the input) adds nothing and is not refused |
 
