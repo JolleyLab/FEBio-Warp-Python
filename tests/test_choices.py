@@ -320,6 +320,11 @@ class ChoiceTests(unittest.TestCase):
             self.assertTrue(report.runnable)
             rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method ")}
             self.assertEqual(rows["qn_method max_ups"], "no effect here")
+        # Without a type it is BFGS, which has them.
+        del qn.attrs["type"]
+        report = inspect_model(model)
+        rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method")}
+        self.assertEqual(rows, {"qn_method": "implemented"})
         # jfnk_eps belongs to JFNK, which is run as full Newton on request.
         model = model_of("sh_self_contact_fold")
         qn = model.steps[0].control.child("solver").child("qn_method")
