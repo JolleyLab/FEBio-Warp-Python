@@ -269,6 +269,8 @@ def inspect_contact(record, model):
             "; with FEBio's form of the law, w_tol and R0_min decide which element pairs are active, as in FEBio "
             "(one passing point pair of the primary element activates the pair)"
         )
+        if float(record.get("R0_min", 0.0)) > 0.0:
+            note += '; with contact="febio-dev" R0_min also leaves out each point pair closer than it in the reference configuration'
     # A surface on a rigid body that the input moves: its points follow the
     # body and the force on them is not used. That runs, and no case
     # compares it with FEBio yet.

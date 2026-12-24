@@ -67,7 +67,7 @@ DEV = {
 }
 #: The commit of the build of a reference, where it is not a2a2bdac.
 BUILDS = {"bk_contact_potential_r0_min": "32f11dd1", "sh_self_contact_fold_r0_min": "32f11dd1"}
-#: The block inputs, whose iterations equal FEBio develop's in every step.
+#: The block inputs and the fold with R0_min, whose iterations equal FEBio develop's in every step.
 SAME_ITERATIONS = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "bk_contact_potential_ramped_kc",
                    "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min",
                    "bk_contact_potential_r0_min", "sh_self_contact_fold_r0_min")  # fmt: skip

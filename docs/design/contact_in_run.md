@@ -59,7 +59,7 @@ flowchart TB
 
 From `FEBioMech/FEContactPotential.cpp`, `FEEdgeToSurfaceContactPotential.cpp`,
 `FESolidSolver2.cpp`, `FECore/FEModel.cpp` and `FEAnalysis.cpp` at `e4df3f8` (4.13.0), and
-develop at `95d1998a` and `a2a2bdac`. This is our reading of the source.
+develop at `95d1998a`, `a2a2bdac` and `32f11dd1`. This is our reading of the source.
 
 | Item | FEBio |
 | --- | --- |
@@ -194,7 +194,7 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | Test | What it compares |
 | --- | --- |
 | `test_contact_in_run` | `bk_contact_potential_patch` and `sh_self_contact_fold` against FEBio 4.13.0 (`"febio-4.13"`); the smooth form's settings, force, tangent and gradients; the step rule |
-| `test_contact_febio_dev` | Eleven small inputs (two at `32f11dd1`) and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs, and per step on the patch and on `co62` |
+| `test_contact_febio_dev` | Eleven small inputs (two at `32f11dd1`) and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs and the fold with `R0_min`, and per step on the patch and on `co62` |
 | `test_febio_suite` | `co62`: steps, iterations and norm of FEBio 4.13.0 |
 | `test_contact_names` | One surface under two names against FEBio develop, with and without the pairs of neighbors; a setting that is not read is refused by name |
 | `test_contact_element_pairs` | Forces against FEBio's two loops written out; the self-contact count |

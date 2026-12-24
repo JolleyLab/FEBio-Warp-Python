@@ -144,7 +144,8 @@ potential integrated over the reference configuration (`95d1998a` and `a2a2bdac`
 mass damping and the sign of the body force stiffness on shells (`95263fa`), the slide-line
 linearization (`e71ed38`, the build of two references), the coefficients of `Arruda-Boyce`
 (`2be6e71`, the build of one reference), the Euler angles of rigid bodies
-(`df85bba`), and the range of Poisson's ratio of `neo-Hookean`, now open at -1 (`ed7c80f`).
+(`df85bba`), `R0_min` of the contact potential per point pair (`f1a2b86`), the Yeoh tangent
+(`ac168ad`), and the ranges of four materials ([deviations.md](deviations.md), row 8ac).
 `make_references.py` records what FEBio produced, with its version, build and the input's hash,
 and checks nothing.
 
