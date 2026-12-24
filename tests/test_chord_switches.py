@@ -192,6 +192,12 @@ class MathFunctions(unittest.TestCase):
                 np.testing.assert_allclose(stress[:, 0], expected[:, 0], rtol=1e-13, atol=1e-13)
                 np.testing.assert_allclose(tangent[:, 0], expected[:, 1], rtol=1e-13, atol=1e-13)
 
+    def test_warp_law_of_a_chained_power(self):
+        """x^2^3 is (x^2)^3: value and slope of FEBio develop (a2a2bdac)."""
+        stress, tangent, _ = integrate(nonlinear_spring_math("x^2^3"), np.array([[1.7]]), {"scale": 1.0}, device=DEVICE)
+        self.assertAlmostEqual(stress[0, 0], 24.137569, places=6)
+        self.assertAlmostEqual(tangent[0, 0], 85.19142, places=4)
+
     def test_refused(self):
         for text in ("a*x", "x +", "max(x, 1)", "x if x else 1"):
             with self.subTest(text), self.assertRaises(MathExpressionError):

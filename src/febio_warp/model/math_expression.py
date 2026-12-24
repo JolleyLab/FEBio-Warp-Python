@@ -21,7 +21,8 @@ FEBio counterpart
 Read here
     Numbers; the variable (`t`; X, Y, Z and t; or for a 1D function any one
     name); the constants `pi` and `e` (MObjBuilder's); the operators + - * / and ^
-    (power); parentheses; and the functions of one argument cos, sin, tan,
+    (power; a^b^c is (a^b)^c as in FEBio, MObjBuilder::power, not a^(b^c));
+    parentheses; and the functions of one argument cos, sin, tan,
     acos, asin, atan, cosh, sinh, tanh, exp, ln (natural), log (base 10),
     sqrt and abs. That covers the expressions of the FEBio test suite that
     are functions of time alone (bt04, for one).
@@ -118,9 +119,48 @@ def compile_time_function(text: str) -> Callable:
 def _parse(text: str):
     source = str(text).strip().replace("^", "**")
     try:
-        return ast.parse(source, mode="eval").body
+        tree = ast.parse(source, mode="eval").body
     except SyntaxError as err:
         raise MathExpressionError(f"cannot parse {text!r}: {err.msg}") from None
+    return _PowersFromTheLeft(source).visit(tree)
+
+
+class _PowersFromTheLeft(ast.NodeTransformer):
+    """a^b^c as (a^b)^c, which Python's parser reads as a^(b^c). A
+    parenthesis of the input lies between the two operands and is kept.
+
+    Args:
+        source: The text the tree was parsed from.
+    """
+
+    def __init__(self, source: str):
+        self.source = source
+
+    def _chained(self, node) -> bool:
+        """Whether the exponent of a power is a power without parentheses."""
+        left, right = node.left, node.right
+        if not (isinstance(right, ast.BinOp) and isinstance(right.op, ast.Pow)):
+            return False
+        between = ast.Pass(
+            lineno=left.end_lineno,
+            col_offset=left.end_col_offset,
+            end_lineno=right.lineno,
+            end_col_offset=right.col_offset,
+        )
+        return "(" not in ast.get_source_segment(self.source, between)
+
+    def visit_BinOp(self, node):
+        if not isinstance(node.op, ast.Pow):
+            return self.generic_visit(node)
+        operands = [node.left]
+        while self._chained(node):
+            node = node.right
+            operands.append(node.left)
+        operands.append(node.right)
+        tree, *rest = [self.visit(n) for n in operands]
+        for exponent in rest:
+            tree = ast.copy_location(ast.BinOp(tree, ast.Pow(), exponent), exponent)
+        return tree
 
 
 def _parse_checked(text: str, names: tuple):
