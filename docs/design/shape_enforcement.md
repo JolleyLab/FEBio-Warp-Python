@@ -99,7 +99,7 @@ on a surface, so it repeats the step-1 interface's last values through step 2.
 | Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or a scalar map named by `type="map"` or by a math expression that is only its name. Map and condition must list the same nodes in the same order, else refused; general expressions refused. A host array, no gradient (F6) |
 | Edges | `model/model.py` (`Mesh.edge`) | line2 only |
 | Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | `RigidGeometryPart` (alias `FixedRigidPart`) adds no force, stiffness or mass; its nodes stay in the field table, fixed. A body moved by the input is geometry too ([constraints.md](constraints.md), section 6) |
-| `slide-line` | `constraints/slide_line.py` | `SlideLine`: penalty on a load curve; the exact tangent, or `slide_line_tangent="febio-4.13"`. Blocks in a matrix of their own, since their pattern follows the projection. `SlideLineAugmented` for AUGLAG. Refused: `seg_up` other than 0, AUGLAG without `tolerance`, an edge with no segments, unread settings. Gradient: with respect to the penalty |
+| `slide-line` | `constraints/slide_line.py` | `SlideLine`: penalty on a load curve; the exact tangent, or `slide_line_tangent="febio-4.13"`. Blocks in a matrix of their own, since their pattern follows the projection. `SlideLineAugmented` for AUGLAG. The secondary line may be a beam part of either form ([beams.md](beams.md)): the force is on the displacements of its nodes, none on their rotations. May be declared in a step. Refused: `seg_up` other than 0, AUGLAG without `tolerance`, an edge with no segments, unread settings. Gradient: with respect to the penalty |
 | `sliding-elastic` | `contact/sliding_elastic.py` | `SlidingElastic`: penalty, one pass, no friction, `tension` 1, quad4 primary facets, tri3 or quad4 target facets on a fixed rigid body, either orientation. Candidates from a `wp.Mesh` hierarchy of the target, tested in double precision; `search = "all"` tries every facet and chooses the same ones. Blocks in the fixed pattern. `SlidingElasticAugmented` for AUGLAG, with FEBio's release beyond `search_radius`. The penalty form does not release there: a point keeps its kept facet ([deviations.md](deviations.md), row 8t); `smooth_aug` 1 on shells as FEBio runs it; may be declared in a later step. A target that moves goes to `contact/sliding_pair.py`. Gradient: with respect to the penalty |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py`, `output/registry.py` | Lagrange strain as a kernel on the State; `contact gap`, `pressure`, `traction`, `force`; `Term.nodal_force` ([output.md](output.md), section 3.10) |
 
@@ -144,6 +144,8 @@ Each test's docstring holds the quantity compared and its tolerance.
 | `sh_annulus_map` | Nodes following per-node maps; FEBio's iteration counts | `tests/test_prescribed_nodal_map.py` |
 | `sl_fixed_curve`, `sl_moving_curve`, `sl_smooth_step` | Slide line to a fixed and a deformable line, a `SMOOTH STEP` penalty; FEBio's counts with `"febio-4.13"`. On `sl_smooth_step` one time step ends one iteration apart, its residual at round-off beside `min_residual` | `tests/test_slide_line.py` |
 | `sl_al_fixed_curve`, `sl_al_moving_curve` | Augmented slide line against FEBio at `e71ed38`: every report, iterations within two for the same round-off; neither nears zero gap | `tests/test_slide_line_auglag.py` |
+| `sl_beam_target`, `_soft`, `_stiff`, `_nonsym`, `sl_beam_static` | A shell edge onto a curve of free beams (dynamic, three penalties) and of beams held at the ends, against FEBio at `a2a2bdac`; tangent on the beam nodes; a restart (`tests/test_restart_standing.py`) | `tests/test_slide_line_beam.py` |
+| `sl_two_steps_second`, `sl_two_steps_first` | A slide line declared in step 2, from the deformed state, and in step 1, let go in step 2 | `tests/test_slide_line_beam.py` |
 | `se_patch_to_target`, `_flipped`, `se_patch_to_quad_target` | tri3 and quad4 targets, either orientation; force against NumPy, tangent against differences, hierarchy against every facet | `tests/test_sliding_elastic.py` |
 | `se_patch_to_target` | Strain components and principal strains | `tests/test_strain_and_contact_output.py` |
 | `se_al_patch_to_target`, `_quad_target`, `se_al_smooth_shells`, `se_al_dome_gaptol`, `se_al_two_steps` | The augmented form against FEBio's reports (`febio/se_al_reports.json`), not its iteration counts (F2); the `face_data` of `se_al_two_steps` in step 1 only (section 4) | `tests/test_sliding_elastic_auglag.py` |
@@ -200,7 +202,7 @@ solver, one thread); iterations over ten steps. The stored penalty references st
   primary facets, two passes, `auto_penalty`, `offset`, `tension` 0. For a target that moves, all
   but shell bottoms and the augmented form are built, with FEBio's stiffness
   ([contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)).
-- Three-node edges; `seg_up`; activation of a slide line by step.
+- Three-node edges; `seg_up`.
 - General math expressions for prescribed values.
 
 ## 10. Depends on

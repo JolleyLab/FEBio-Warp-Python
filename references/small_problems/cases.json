@@ -2279,6 +2279,113 @@
   ]
  },
  {
+  "case": "sl_beam_target",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "linear-beam",
+   "Edge",
+   "elastic-shell",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sl_beam_target_soft",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "linear-beam",
+   "Edge",
+   "elastic-shell",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sl_beam_target_stiff",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "linear-beam",
+   "Edge",
+   "elastic-shell",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sl_beam_target_nonsym",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "linear-beam",
+   "Edge",
+   "elastic-shell",
+   "dynamic",
+   "mass damping",
+   "non-symmetric"
+  ]
+ },
+ {
+  "case": "sl_beam_static",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "linear-beam",
+   "Edge",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "sl_two_steps_second",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "several steps",
+   "Edge"
+  ]
+ },
+ {
+  "case": "sl_two_steps_first",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "several steps",
+   "Edge",
+   "release"
+  ]
+ },
+ {
+  "case": "cp_fold_two_names",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "cp_fold_neighbors",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "elastic-shell",
+   "exclude_neighbors"
+  ]
+ },
+ {
+  "case": "cp_fold_neighbors_two_names",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "elastic-shell",
+   "exclude_neighbors"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

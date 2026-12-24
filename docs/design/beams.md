@@ -107,8 +107,10 @@ suite); `tests/test_beam_febio.py` (`bm_cantilever_3d`, out of plane, and `bm_sp
 FEBio 4.13.0 with MKL; `bt04` near FEBio's iteration count; mass damping);
 `tests/test_beam_retries.py`; `tests/test_beam_curves.py`; `tests/test_fiber_beam.py`. Section 12:
 `tests/test_invariant_beam.py`, `tests/test_invariant_beam_fibers.py`, `tests/test_beam_contact.py`,
-`tests/test_edge_contact_choice.py`, `tests/test_edge_sliding_rim.py`. Section 13: the tests it
-names. Tolerances are in the tests. `bt04`'s stored norm is not compared: past t = 12 its motion
+`tests/test_edge_contact_choice.py`, `tests/test_edge_sliding_rim.py`. A slide line onto a line of
+beams: `tests/test_slide_line_beam.py`; on its static case (`sl_beam_static`, 8 coarse elements) the
+two forms differ by 24 % in deflection, and by 6, 1.6 and 0.4 % at 16, 32 and 64 elements. Section
+13: the tests it names. Tolerances are in the tests. `bt04`'s stored norm is not compared: past t = 12 its motion
 amplifies round-off, and two FEBio builds disagree there too.
 
 ## 9. FEBio's beam as built, and a failed time step

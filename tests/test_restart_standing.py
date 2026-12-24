@@ -54,7 +54,7 @@ import unittest
 import numpy as np
 import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
-from test_retry_path import CASES, SLOW, TERMS, with_time_stepper, without_auto_penalty
+from test_retry_path import CASES, SLOW, TERMS, from_file, with_time_stepper, without_auto_penalty
 
 import febio_warp
 from febio_warp.analysis.steps import build_system, run
@@ -96,6 +96,8 @@ INPUTS = {
     "rigid lock, augmented": lambda: without_auto_penalty("rl_lock_auglag", 1e2),
     "prestrain constraint": lambda: in_four_time_steps("ps_gpa_block"),
     "in-situ stretch constraint": lambda: in_four_time_steps("ps_in_situ_constraint_block"),
+    # Not a term with history: a slide-line onto free beams, in dynamic steps.
+    "slide line onto beams": lambda: from_file("sl_beam_target"),
 }
 
 
@@ -190,13 +192,13 @@ class _Restart:
 #: law with history, and a constraint with multipliers.
 QUICK_ON_GPU = ("sliding-elastic, augmented", "fiber beam section", "node distance, augmented")
 #: The terms of the comprehensive tier.
-LATER = [name for name in TERMS if name in SLOW or (CUDA and name not in QUICK_ON_GPU)]
+LATER = [name for name in INPUTS if name in SLOW or (CUDA and name not in QUICK_ON_GPU)]
 
 
 class Restart(_Restart, unittest.TestCase):
     """The terms of the quick tier."""
 
-    names = [name for name in TERMS if name not in LATER]
+    names = [name for name in INPUTS if name not in LATER]
 
 
 @comprehensive_tier("the terms whose runs are slow: about 20 s on the CPU, minutes on a GPU (all but QUICK_ON_GPU)")
@@ -232,7 +234,7 @@ class LostMultipliers(unittest.TestCase):
 
 
 def _add_tests():
-    for name in TERMS:
+    for name in INPUTS:
         cls = RestartSlow if name in LATER else Restart
         test = lambda self, name=name: self.check(name)
         setattr(cls, f"test_{_slug(name)}", test)
