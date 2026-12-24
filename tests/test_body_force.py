@@ -72,6 +72,24 @@ class FebioAgreementTests(unittest.TestCase):
             self.assertEqual(mine.shape, logged.shape)
             np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-10 * abs(logged).max(), err_msg=record["data"][0])
 
+    def test_beams_move_against_febio_beams(self):
+        """FEBio's `linear-beam` takes a body force in the opposite direction
+        to its solids and trusses; here one load has one direction. So the
+        beams of bm_body_force move away from FEBio's, and with the load's
+        sign changed they are FEBio's (deviations.md, row 17b)."""
+        ref = json.loads((CASES / "febio_dev" / "bm_body_force.json").read_text())
+        deck = CASES / ref["input"]
+        self.assertEqual(hashlib.sha256(deck.read_bytes()).hexdigest(), ref["input_sha256"])
+        febio = np.array(ref["records"][0]["values"])[-1]
+        model = read_feb(deck)
+        same_sign = run(build_system(model, device=DEVICE)).states[-1].displacement
+        self.assertLess((same_sign * febio).sum(), -0.9 * (febio**2).sum())
+        record = const_record(model)
+        for c in "yz":
+            record.set(c, -float(record.get(c)))
+        reversed_sign = run(build_system(model, device=DEVICE)).states[-1].displacement
+        np.testing.assert_allclose(reversed_sign, febio, rtol=0, atol=1e-9 * abs(febio).max())
+
     def test_reaction_counts_the_body_force_at_prescribed_components(self):
         """Without the body force term the reaction at the prescribed
         components would be the internal force alone, off from FEBio's by the

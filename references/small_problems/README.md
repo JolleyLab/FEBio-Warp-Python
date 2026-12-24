@@ -135,6 +135,8 @@ solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot 
 about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
 the constants of the beam's section on load curves, `bm_cantilever_curves` and
 `bm_cantilever_curves_dynamic`, E stepping from 1 to 0.75 in the run (same build; `tests/test_beam_curves.py`);
+the beam under a constant body force, `bm_body_force`, which FEBio applies in the opposite direction to
+its solids (reference from FEBio develop; `tests/test_body_force.py`; docs/design/deviations.md, row 17b);
 the beam in a static step between two dynamic ones, `bm_static_after_dynamic` (same build;
 `tests/test_static_after_dynamic.py`);
 FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a bar pressed onto a plate
