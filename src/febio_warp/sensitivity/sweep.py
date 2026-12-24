@@ -136,6 +136,9 @@ def residual_at(system, state, free):
 
 
 def main(argv=None):
+    """The command line of the module docstring: read the options, run the
+    model forward (with the entries of `--move` changed), for `grad` make one
+    reverse sweep per output, and write the JSON."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("grad", "fd"))
     parser.add_argument("input")

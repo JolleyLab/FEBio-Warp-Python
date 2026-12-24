@@ -11,7 +11,7 @@ class TangentOperator(Protocol):
 
 
 class PhysicsTerm(Protocol):
-    """Residual sign as first planned: internal + contact - external, in newtons.
+    """Residual sign of this protocol: internal + contact - external, in newtons.
 
     The system of a run (assembly/system.py) uses FEBio's sign instead,
     external minus internal, in the units of the input file; the contact term

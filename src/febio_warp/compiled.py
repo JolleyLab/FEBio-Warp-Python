@@ -6,8 +6,10 @@ the equations and initializes shells
 
 Data movement, stated once:
     host -> device   here, once, when the Model is compiled
-    device -> host   at output steps only (analysis/static.py), plus the small
-                     linear solve of this draft, which runs on the host
+    device -> host   the states at output steps; and in the loop of
+                     analysis/static.py, every iteration, the vectors of the
+                     convergence tests, and the matrix with the linear solver
+                     "direct"
 
 `CompiledModel` owns the device arrays. `State` holds the solution at one time
 and is separate from the model, so several states can exist for one compiled
@@ -613,7 +615,7 @@ def inspect(
             "analysis",
             f"{len(model.steps)} steps",
             NOT_SUPPORTED,
-            note="one step only in this draft",
+            note="this run path runs one step only",
         )
     elif len(model.steps) > 1:
         rep.add(
@@ -826,6 +828,10 @@ TIME_INTEGRATION_SETTINGS = ("rhoi", "alpha", "beta", "gamma")
 
 
 def _inspect_control(control, rep, where, dynamic_support=None):
+    """Report the settings of one Control section and of its solver as followed,
+    without effect or not supported. The time stepper and qn_method have one
+    row each; of the settings inside them only one of the time stepper that is
+    not known gets a row. `dynamic_support` answers for a DYNAMIC analysis."""
     dynamic = str(control.get("analysis", "STATIC")).upper() == "DYNAMIC"
     for c in control.children:
         if c.tag == "analysis":
@@ -1051,6 +1057,10 @@ def _inspect_bc(
     deformation_conditions=False,
     linear_constraints=None,
 ):
+    """Report one boundary condition: whether it runs, and the note of the
+    module that reads it. `in_step`: declared in a step. The other
+    arguments after `prefix` say which conditions the run path reads (see
+    `inspect`)."""
     where = prefix + (r.name or "")
     if r.tag == "bc" and r.type == "linear constraint" and linear_constraints is not None:
         # FELinearConstraint: a degree of freedom that follows others, by

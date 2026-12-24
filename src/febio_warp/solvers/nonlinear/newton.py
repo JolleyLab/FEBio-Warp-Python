@@ -1063,6 +1063,27 @@ def solve_step(
 
 
 def _solve_step(system: System, state0: State, time: float, settings: NewtonSettings, say, strategy: Strategy):
+    """One time step, in the stages of FEBio's FESolidSolver2::Quasin:
+
+    1. PrepStep: the predictor of velocity and acceleration (in a static
+       step only where the state has them), the increments of the prescribed
+       components, `begin_time_step` of the terms.
+    2. QNInit: the stiffness if the strategy asks for it, the first residual
+       R = F_external - F_internal, less K times the prescribed increment
+       (without a reformation that term is as the last one left it, m_Fd).
+    3. Per iteration: solve for du with the strategy's factors and updates;
+       the line search (DoLineSearch), whose trials move the model; the
+       total increment (UpdateIncrements); the norms and convergence tests.
+    4. Converged: DoAugmentations, and on from the new residual unless all
+       of them have converged too; then the terms commit.
+    5. Not converged: QNUpdate, an update of the strategy or a reformation.
+
+    Not FEBio's: the cap on a rotation in one iterate (the increment is
+    scaled), the limit R_out on a move (the attempt fails), the bracketing
+    line search, and `Fault`. With a strategy that is not FEBio's
+    (`febio_rules` False) the rules on lsmin, a growing energy norm and
+    max_residual do not apply.
+    """
     device, n, fields = system.device, system.n, system.fields
     STATS["attempt_iterations"] = 0
     # A failure made on request (`Fault`): None in a run.

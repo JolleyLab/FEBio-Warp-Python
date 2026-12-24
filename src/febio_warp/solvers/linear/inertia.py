@@ -86,6 +86,9 @@ def _on_host(M, b, _device):
 
 
 def _on_device(M, b, device):
+    """(negative pivots, why not known, x) of the symmetric matrix `M` with
+    cuDSS, x the solution of M x = b by the same factors; `_on_host` where
+    cuDSS is not installed."""
     from . import cudss
 
     try:

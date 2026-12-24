@@ -224,6 +224,10 @@ def read_feb_string(text: str) -> Model:
 
 
 def _read_root(root) -> Model:
+    """Read each section of a <febio_spec> into the Model. A section without a
+    field of its own is carried as written, for the modules that read it; one
+    not known here, or that refers to another file, also gets an Issue. A
+    top-level Control beside a Step is not kept, and gets an Issue."""
     if root.tag != "febio_spec":
         raise FebFormatError(f"root element is <{root.tag}>, expected <febio_spec>")
     version = root.get("version")
@@ -311,6 +315,9 @@ def _read_materials(sec, model):
 
 
 def _read_mesh(sec, model):
+    """Read <Mesh> in two passes: the nodes first, then elements, node sets
+    and surfaces, whose node ids become indices, and part lists. Element sets
+    keep element ids; other items are carried as records."""
     mesh = model.mesh
     coords, node_ids = [], []
     raw_sets, raw_surfaces, raw_blocks, raw_part_lists = [], [], [], []
@@ -637,6 +644,8 @@ def _mesh_data_element(rec: Record):
 
 
 def _mesh_element(mesh: Mesh):
+    """The <Mesh> element of a model to be written; the part lists stand before
+    the surface pairs, which may name them."""
     sec = ET.Element("Mesh")
     for name, start, count in mesh.node_blocks:
         e = ET.SubElement(sec, "Nodes", {"name": name} if name else {})
