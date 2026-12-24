@@ -5,8 +5,8 @@ FEBio counterpart
     line elements, and "discrete" for a discrete elastic material; the
     Discrete section pairs each <discrete> entry with a discrete set of the
     mesh and a discrete material by its position in the file.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidDomainFactory.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioXML/FEBioDiscreteSection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidDomainFactory.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioXML/FEBioDiscreteSection.cpp
 
 Both builders are called by analysis/steps.py. The coverage functions return
 rows for the coverage report as (category, FEBio name, status, where, note).

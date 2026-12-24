@@ -17,7 +17,7 @@ FEBio counterpart
     PENALTY). The two nodes of the secondary segment receive -H1 f and -H2 f
     with the shape functions H1 = 1 - l, H2 = l at the projection
     (ContactNodalForce, LoadVector). Sliding along the line is free.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESlideLineConstraint.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESlideLineConstraint.cpp
 
 Same as FEBio
     The projection, the gap, the force on the primary node and on the

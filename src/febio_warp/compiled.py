@@ -2,7 +2,7 @@
 
 FEBio counterpart: FEModel::Init, which builds domains from the mesh, numbers
 the equations and initializes shells
-(https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEModel.cpp).
+(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEModel.cpp).
 
 Data movement, stated once:
     host -> device   here, once, when the Model is compiled
@@ -1225,7 +1225,7 @@ def shell_directors(model: Model) -> np.ndarray | None:
     """Initial nodal directors d0, as FEModel::InitShells computes them:
     at each shell node, the average over the attached element corners of the
     corner normal times the thickness there.
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEModel.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEModel.cpp
     """
     mesh = model.mesh
     D = np.zeros((len(mesh.nodes), 3))

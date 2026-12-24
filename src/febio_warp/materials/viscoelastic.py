@@ -3,7 +3,7 @@
 """Viscoelasticity: a relaxation series around an elastic material.
 
 FEBio material type : "viscoelastic" (FEViscoElasticMaterial, coupled)
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEViscoElasticMaterial.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEViscoElasticMaterial.cpp
 Used for            : the first material with history at the integration
                       points (materials/history.py). It is the law the
                       history mechanism is checked with against FEBio,
@@ -201,7 +201,7 @@ def viscoelastic(child: MaterialModel, terms: int = MAX_TERMS) -> HistoryModel:
         options=(("terms", TERMS),),
         formulation="coupled",
         authored="composed",
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEViscoElasticMaterial.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEViscoElasticMaterial.cpp",
         state_names=tuple(f"Se_{n}" for n in names) + tuple(f"H{i}_{n}" for i in range(1, TERMS + 1) for n in names),
         initial_state=(0.0,) * size,
         update=update,

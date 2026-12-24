@@ -7,7 +7,7 @@ FEBio counterpart
     and UpdateKinematics (velocity and acceleration from the displacement),
     ExternalForces (inertial forces) and StiffnessMatrix (the mass matrix
     scaled by alpha_m / (beta dt^2)).
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp
 
 Same as FEBio
     The parameters and their rules, the update of velocity and acceleration,

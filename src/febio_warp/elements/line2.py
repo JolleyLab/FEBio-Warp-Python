@@ -6,8 +6,8 @@ FEBio keeps two domains for two-node elements that carry an axial force:
     "discrete"       FEDiscreteElasticDomain, element sets of the Discrete
                      section, a discrete (spring) material
 
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FELinearTrussDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEDiscreteElasticDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FELinearTrussDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEDiscreteElasticDomain.cpp
 
 Both stay separate domains here (elements/truss_domain.py and
 elements/discrete_domain.py), because their inputs, parameters, mass and

@@ -8,8 +8,8 @@ FEBio counterpart
     FEPrescribedNormalDisplacement, a prescribed surface condition
     (FEPrescribedSurface) on the `displacement` variable, with the
     parameters `scale`, `surface_hint` and `relative`.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEPrescribedNormalDisplacement.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEPrescribedBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPrescribedNormalDisplacement.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEPrescribedBC.cpp
     Read at commit e4df3f8.
 
     Activate, with `surface_hint` 0: for every facet of the surface and every

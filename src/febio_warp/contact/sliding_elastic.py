@@ -37,9 +37,9 @@ FEBio counterpart
       force        on node k of the facet: f_k = H_k t J w, with the current
                    J (ContactTraction, LoadVector). The secondary nodes get
                    the opposite forces; here they are fixed.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESlidingElasticInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENormalProjection.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESlidingElasticInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENormalProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
 Same as FEBio
     The integration points, the projection and its rule for choosing a

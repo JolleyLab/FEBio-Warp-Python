@@ -1,7 +1,7 @@
 """Arruda-Boyce, uncoupled: the deviatoric part.
 
 FEBio material type : "Arruda-Boyce"  (FEArrudaBoyce)
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEArrudaBoyce.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEArrudaBoyce.cpp
 Used for            : rubber-like and polymer patch materials (the eight-chain
                       model of Arruda and Boyce 1993, in the five-term series
                       FEBio uses).
@@ -119,6 +119,6 @@ ARRUDA_BOYCE = register(
         ),
         # FEArrudaBoyce's constructor sets m_N = 1.
         param_defaults=(("N", 1.0),),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEArrudaBoyce.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEArrudaBoyce.cpp",
     )
 )

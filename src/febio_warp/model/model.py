@@ -1,8 +1,8 @@
 """The central model: what a FEBio input file means, held on the host.
 
 FEBio counterpart: FEModel and FEMesh
-(https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEModel.h,
- https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEMesh.h).
+(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEModel.h,
+ https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEMesh.h).
 
 Three objects carry a simulation (see docs/design/model.md):
 
@@ -42,7 +42,7 @@ import numpy as np
 
 # Nodes per element for the FEBio element type strings read so far.
 # FEBio's list: FEModelBuilder::ElementSpec in
-# https://github.com/febiosoftware/FEBio/blob/develop/FEBioXML/FEModelBuilder.cpp
+# https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioXML/FEModelBuilder.cpp
 ELEMENT_NODES = {
     "hex8": 8,
     "penta6": 6,
@@ -574,7 +574,7 @@ class LoadController:
     """One <load_controller>. For type "loadcurve", `points` is (n, 2).
 
     FEBio counterpart: FELoadCurve
-    (https://github.com/febiosoftware/FEBio/blob/develop/FECore/FELoadCurve.h).
+    (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FELoadCurve.h).
     """
 
     id: int
@@ -621,7 +621,7 @@ class LoadController:
 
     def value(self, time: float) -> float:
         """Value at `time`, as PointCurve::value
-        (https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp).
+        (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/PointCurve.cpp).
 
         Interpolation LINEAR, STEP, SMOOTH and SMOOTH STEP. Outside the times
         of the first and the last point, FEBio's four extend modes

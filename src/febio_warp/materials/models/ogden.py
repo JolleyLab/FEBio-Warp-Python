@@ -2,8 +2,8 @@
 
 FEBio material types : "Ogden unconstrained"  (FEOgdenUnconstrained, coupled)
                        "Ogden"                (FEOgdenMaterial, uncoupled)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEOgdenUnconstrained.cpp
-                       https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEOgdenMaterial.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEOgdenUnconstrained.cpp
+                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEOgdenMaterial.cpp
 Used for             : silicone and soft-tissue patches and vessels. Kizilski
                        et al. (Ann Biomed Eng 2025, doi 10.1007/s10439-025-03870-4)
                        assign "a nearly incompressible Ogden material" in their
@@ -242,7 +242,7 @@ OGDEN_UNCONSTRAINED = register(
         param_ranges=TERM_RANGES,
         # m_cp has no initializer in FEBio's constructor; an input gives it.
         param_defaults=TERM_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEOgdenUnconstrained.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEOgdenUnconstrained.cpp",
     )
 )
 
@@ -296,6 +296,6 @@ OGDEN_UNCOUPLED = register(
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(*TERM_RANGES, ParamRange("k", low=0.0)),
         param_defaults=TERM_DEFAULTS,
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEOgdenMaterial.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEOgdenMaterial.cpp",
     )
 )

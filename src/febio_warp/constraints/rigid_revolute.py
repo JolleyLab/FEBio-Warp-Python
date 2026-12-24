@@ -8,7 +8,7 @@ docs/design/rigid_bodies.md, section 15.
 FEBio counterpart
     FERigidRevoluteJoint (FEBioMech/FERigidRevoluteJoint.cpp, the same at
     4.13.0 and at develop a2a2bdac), with `laugon` PENALTY or AUGLAG.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidRevoluteJoint.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidRevoluteJoint.cpp
 
 Same as FEBio
     It is the `rigid lock` (constraints/rigid_lock.py) with another angle

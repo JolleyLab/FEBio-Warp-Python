@@ -8,8 +8,8 @@ FEBio counterpart
     unknowns of the body (FERigidSystem, FERigidSolver). A "rigid_fixed"
     entry of the Rigid section (FERigidFixedBCNew) fixes the chosen ones of
     those six.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidMaterial.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidMaterial.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidBC.cpp
 
 What is read here
     A rigid body none of whose six components is an unknown. It needs no
@@ -37,9 +37,9 @@ What is read here
     the part's volume (FERigidBody::UpdateCOM), computed here for tet4 and
     hex8 parts. A body that a connector joins has unknowns instead, even
     where its motion is fully given (rigid_system.py).
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/RigidBC.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidSolver.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidRevoluteJoint.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/RigidBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidRevoluteJoint.cpp
 
 Same as FEBio
     A fixed translation keeps the value it has when its step starts. So do
@@ -213,7 +213,7 @@ class StepTie:
     node taken in a later step keeps the offset it has, not its reference
     one. Deactivate, when the step ends, takes the body from the node, which
     is free again with the displacement it has.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidNodeSet.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidNodeSet.cpp
     """
 
     material: str

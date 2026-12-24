@@ -15,8 +15,8 @@ FEBio counterpart
     (FEMathExpression::Init), and a nodal map is evaluated at the local index
     of the node in the node set of the boundary condition
     (FEPrescribedDOF::GetNodalValues sets FEMaterialPoint::m_index).
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEPrescribedDOF.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEScalarValuator.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEPrescribedDOF.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEScalarValuator.cpp
 
 Same as FEBio
     A constant, and a scalar NodeData map named by `type="map"` or by a math

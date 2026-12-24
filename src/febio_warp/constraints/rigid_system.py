@@ -8,9 +8,9 @@ FEBio counterpart
     FERigidBody, FERigidSystem and FERigidSolverNew: a rigid body has up to
     six equations, its nodes have none and follow it, and what is assembled
     on its nodes is carried to its equations.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidSolver.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidBody.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidForce.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidBody.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidForce.cpp
 
 Same as FEBio (source at e4df3f8)
     unknowns    two entries per body in the field table, after those of the

@@ -9,10 +9,10 @@ FEBio counterpart
     FEAnalysis::Deactivate       the same features, when the step ends
     FEFixedBC, FEPrescribedNodeSet (Activate, Deactivate)
                                  what each writes to the nodes
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEModel.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEAnalysis.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEFixedBC.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEPrescribedBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEModel.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEAnalysis.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEFixedBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEPrescribedBC.cpp
     Read at commit e4df3f8.
 
 Same as FEBio

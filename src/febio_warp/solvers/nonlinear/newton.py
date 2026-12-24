@@ -8,10 +8,10 @@ FEBio counterpart
     FENewtonStrategy and its classes (BFGSSolver, FEBroydenStrategy,
     FEFullNewtonStrategy, FEModifiedNewtonStrategy): what is solved with
     between reformations of the stiffness, and when it is reformed.
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENewtonSolver.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/BFGSSolver.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEBroydenStrategy.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FENewtonSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/BFGSSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEBroydenStrategy.cpp
 
 Same as FEBio
     R = F_external - F_internal. In the first iteration the increment of the

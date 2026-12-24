@@ -7,9 +7,9 @@ FEBio counterpart
     ("displacement", "shell displacement", "rotation", ...), and
     FESolver::InitEquations gives every free degree of freedom an equation
     number, fixed ones -1 and prescribed ones a coded negative number.
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/DOFS.h
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEBioMech.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/DOFS.h
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEBioMech.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESolver.cpp
 
 Same as FEBio
     The variable names and the three states of a component (free, fixed,

@@ -9,7 +9,7 @@ FEBio counterpart
     states its data class (FEPlotNodeData, FEPlotDomainData or
     FEPlotSurfaceData), its type (`Var_Type`) and its storage format
     (`Storage_Fmt`) in its constructor, and fills a data stream in `Save`.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEBioMechPlot.h
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEBioMechPlot.h
 
 What an entry holds
     name        FEBio's name, as an input writes it in <plotfile>

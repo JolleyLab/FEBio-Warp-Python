@@ -2,8 +2,8 @@
 
 FEBio material types : "Fung-ortho-compressible"  (FEFungOrthoCompressible, coupled)
                        "Fung orthotropic"         (FEFungOrthotropic, uncoupled)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEFungOrthoCompressible.cpp
-                       https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEFungOrthotropic.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFungOrthoCompressible.cpp
+                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFungOrthotropic.cpp
 Used for             : orthotropic planar tissue with an exponential
                        response: pericardium and arterial wall as patch
                        materials, where the circumferential and axial
@@ -250,7 +250,7 @@ FUNG_ORTHO_COMPRESSIBLE = register(
         # unchecked there, except in Validate().
         param_ranges=(*_MODULUS_RANGES, ParamRange("k", low=0.0, low_closed=False)),
         param_checks=(_poisson_checks,),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEFungOrthoCompressible.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFungOrthoCompressible.cpp",
     )
 )
 
@@ -304,6 +304,6 @@ FUNG_ORTHOTROPIC = register(
             *(ParamRange(n, low=0.0) for n in ("G12", "G23", "G31", "k")),
         ),
         param_checks=(_poisson_checks,),
-        source="https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEFungOrthotropic.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEFungOrthotropic.cpp",
     )
 )

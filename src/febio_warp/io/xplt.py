@@ -1,8 +1,8 @@
 """Read and write FEBio plot files (.xplt), as FEBio writes them today.
 
 FEBio counterpart: FEBioPlotFile and PltArchive, plot version 0x0035
-(https://github.com/febiosoftware/FEBio/blob/develop/FEBioPlot/FEBioPlotFile.cpp,
- https://github.com/febiosoftware/FEBio/blob/develop/FEBioPlot/PltArchive.h).
+(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioPlot/FEBioPlotFile.cpp,
+ https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioPlot/PltArchive.h).
 There is no written specification; this follows the writer's source. The tag
 values below are copied from FEBioPlotFile.h.
 

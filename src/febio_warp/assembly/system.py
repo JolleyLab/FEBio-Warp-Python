@@ -6,7 +6,7 @@ FEBio counterpart
     FESolidSolver2::Residual loops over the domains (internal forces), the
     model loads, and the contact interfaces, and FESolidSolver2::StiffnessMatrix
     makes the same passes into FEGlobalMatrix.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESolidSolver2.cpp
 
 Same as FEBio
     The residual is F_external - F_internal. The tangent K is the derivative

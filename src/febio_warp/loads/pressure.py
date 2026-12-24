@@ -5,8 +5,8 @@ TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 FEBio counterpart
     FEPressureLoad (surface_load type "pressure"), integrated by
     FESurface::LoadVector and FESurface::LoadStiffness.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEPressureLoad.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPressureLoad.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
 
 Same as FEBio
     The four parameters and their defaults (pressure, symmetric_stiffness = 1,

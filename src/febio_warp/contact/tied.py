@@ -14,9 +14,9 @@ activated and never released.
 
 FEBio counterpart
     FETiedInterface (type "tied-node-on-facet") with FETiedContactSurface.
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FETiedInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FETiedContactSurface.cpp
-    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEClosestPointProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETiedInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETiedContactSurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEClosestPointProjection.cpp
 
     Read at `e4df3f8`, for primary node i with current position x_i:
 
