@@ -66,12 +66,13 @@ Opening
     the attempt (its displacements, and the curves at time - dt), not kept.
     A radius that jumps carries the nodes far past the free frame however
     small the time step, where the spring-back is the better start. So the
-    attempts at one time step take turns: the first holds, its first retry
-    does not, and so on.
+    first retry of a time step does not hold. Every other attempt does: the
+    spring-back does not shrink with the time step, so one try of it is
+    enough, and the smallest attempts are the ones that can follow.
     The reference norms of the first iterate count the pull of the held
     nodes, as they do that of a closing cylinder: `dtol` decides, and with
     `dtol` 0 a loose `rtol` or `etol` can pass a step too early. There is
-    no hold in `equilibrate`, which is no time step.
+    no hold in a static `equilibrate`, which is no time step.
 
 Results
     Per state, under the name of the constraint: the radius of the cylinder,
@@ -421,8 +422,8 @@ class RigidCylinder(Term):
         self._attempt = None
 
     def _holds(self, state: State) -> bool:
-        """Whether this attempt holds: every other one at a time step, from
-        the first (module docstring, "Opening"). A retry starts where the
+        """Whether this attempt holds: every one at a time step but the
+        first retry (module docstring, "Opening"). A retry starts where the
         failed attempt did, with a smaller time step."""
         start, number = state.time - state.dt, 0
         if self._attempt is not None:
@@ -430,7 +431,7 @@ class RigidCylinder(Term):
             if state.dt < dt and abs(start - before) <= 1.0e-6 * state.dt:
                 number = tried + 1
         self._attempt = (start, state.dt, number)
-        return number % 2 == 0
+        return number != 1
 
     def _release(self) -> None:
         self._starting = False

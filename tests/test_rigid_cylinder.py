@@ -368,7 +368,7 @@ class OpeningTests(unittest.TestCase):
                 for got, want in zip(evaluate(), one_sided, strict=True):
                     np.testing.assert_array_equal(got, want)
 
-    def wire(self, opened, pressed=0.5, until=2.0):
+    def wire(self, opened, pressed=0.5, until=2.0, retries=8, aggressiveness=1):
         """A cantilever wire whose tip a cylinder presses down by `pressed`
         (time 0 to 1) and which opens by `opened` (time 1 to `until`). A
         plate far below brings the rule that no node moves more than R_out,
@@ -380,8 +380,9 @@ class OpeningTests(unittest.TestCase):
             "<step_size>0.05<", "<step_size>0.1<"
         )
         stepper = (
-            '<time_stepper type="default"><max_retries>8</max_retries><opt_iter>25</opt_iter><dtmin>1e-9</dtmin>'
-            "<dtmax>0.1</dtmax><aggressiveness>1</aggressiveness></time_stepper></Control>"
+            f'<time_stepper type="default"><max_retries>{retries}</max_retries><opt_iter>25</opt_iter>'
+            f"<dtmin>1e-9</dtmin><dtmax>0.1</dtmax><aggressiveness>{aggressiveness}</aggressiveness>"
+            "</time_stepper></Control>"
         )
         tool = (
             '<constraint name="tool" type="rigid cylinder" node_set="tip"><penalty>2000.0</penalty>'
@@ -429,6 +430,15 @@ class OpeningTests(unittest.TestCase):
         system, tip = self.wire(4.0)
         states = run(system, keep_states=True)[1]
         self.assertGreater(len(states), 21)
+        self.assertAlmostEqual(states[-1].time, 2.0, places=9)
+        self.assert_free(states[-1], tip)
+
+    def test_a_large_retreat_with_few_retries(self):
+        """0.9 per time step with FEBio's 5 retries, which end at a sixth of
+        the step, 0.15: only that last attempt is under R_out, and it has to
+        hold."""
+        system, tip = self.wire(1.8, until=1.2, retries=5, aggressiveness=0)
+        states = run(system, keep_states=True)[1]
         self.assertAlmostEqual(states[-1].time, 2.0, places=9)
         self.assert_free(states[-1], tip)
 

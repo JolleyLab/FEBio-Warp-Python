@@ -332,7 +332,7 @@ a `ramp` serves a sheath drawn back. FEBio would crimp with a meshed tool and co
 the summed radial force, about 26 to 28 on loading and 12 to 13 on unloading.
 
 The first iterate of a time step attempt holds the nodes that pressed at its start from both sides,
-so that a frame follows an opening tool at the time steps asked (the module's docstring, "Opening").
+so that a frame follows an opening tool at about the time steps asked (the module's docstring, "Opening").
 Handing a frame crimped by prescribed displacement over to the tool is not solved: the prescription's
 reaction ends in one jump, and convergence there is by chance. It needs a ramp of that reaction.
 
