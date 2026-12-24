@@ -80,7 +80,8 @@ only.
 | Outputs | `contact pressure` includes the multiplier; `contact force` is one vector per surface (`m_Ft`). Both are set in the update and `LoadVector`, so after the last pass of a time step they hold the multipliers from before it |
 
 **`slide-line`** (`Augment`, `ProjectPoints`): a multiplier per primary node, zeroed with the gap when
-the node loses its projection, serialized. `lnorm` uses square roots; `gnorm` is the change of the
+the node loses its projection. It is not serialized (`FESlideLine::Serialize` leaves the point data
+out), so a time step tried again starts from what the failed attempt left. `lnorm` uses square roots; `gnorm` is the change of the
 root mean square gap since the last pass, and `gaptol` applies to it. The update runs only on a
 pass that has not converged. No tension flag, smoothed form or skip. The constructor leaves
 `m_atol` unset, so an input without `tolerance` reads an undefined value.
@@ -104,8 +105,8 @@ on a surface, so it repeats the step-1 interface's last values through step 2.
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py`, `output/registry.py` | Lagrange strain as a kernel on the State; `contact gap`, `pressure`, `traction`, `force`; `Term.nodal_force` ([output.md](output.md), section 3.10) |
 
 Both augmented terms keep their multipliers at a converged time step, restore them on a retry and
-write them to the restart record. **Differences from FEBio** are rows 8a (F1), 8b (F2), 8c (F3) and 8t (release in the penalty form)
-of [deviations.md](deviations.md). In step 2 of `se_al_two_steps` this code writes zeros for a
+write them to the restart record. **Differences from FEBio** are rows 8a (F1), 8b (F2), 8c (F3), 8t (release in the penalty form)
+and 8aa (the slide line's multipliers on a retry) of [deviations.md](deviations.md). In step 2 of `se_al_two_steps` this code writes zeros for a
 surface whose interface no longer acts, where FEBio repeats the step-1 values.
 
 ## 5. Standing measurements
@@ -145,7 +146,7 @@ Each test's docstring holds the quantity compared and its tolerance.
 | `sl_fixed_curve`, `sl_moving_curve`, `sl_smooth_step` | Slide line to a fixed and a deformable line, a `SMOOTH STEP` penalty; FEBio's counts with `"febio-4.13"`. On `sl_smooth_step` one time step ends one iteration apart, its residual at round-off beside `min_residual` | `tests/test_slide_line.py` |
 | `sl_al_fixed_curve`, `sl_al_moving_curve` | Augmented slide line against FEBio at `e71ed38`: every report, iterations within two for the same round-off; neither nears zero gap | `tests/test_slide_line_auglag.py` |
 | `sl_beam_target`, `_soft`, `_stiff`, `_nonsym`, `sl_beam_static` | A shell edge onto a curve of free beams (dynamic, three penalties) and of beams held at the ends, against FEBio at `a2a2bdac`; tangent on the beam nodes; a restart (`tests/test_restart_standing.py`) | `tests/test_slide_line_beam.py` |
-| `sl_two_steps_second`, `sl_two_steps_first` | A slide line declared in step 2, from the deformed state, and in step 1, let go in step 2 | `tests/test_slide_line_beam.py` |
+| `sl_two_steps_second`, `sl_two_steps_first`, `sl_al_two_steps` | A slide line declared in step 2, from the deformed state (also augmented), and in step 1, let go in step 2 | `tests/test_slide_line_beam.py` |
 | `se_patch_to_target`, `_flipped`, `se_patch_to_quad_target` | tri3 and quad4 targets, either orientation; force against NumPy, tangent against differences, hierarchy against every facet | `tests/test_sliding_elastic.py` |
 | `se_patch_to_target` | Strain components and principal strains | `tests/test_strain_and_contact_output.py` |
 | `se_al_patch_to_target`, `_quad_target`, `se_al_smooth_shells`, `se_al_dome_gaptol`, `se_al_two_steps` | The augmented form against FEBio's reports (`febio/se_al_reports.json`), not its iteration counts (F2); the `face_data` of `se_al_two_steps` in step 1 only (section 4) | `tests/test_sliding_elastic_auglag.py` |

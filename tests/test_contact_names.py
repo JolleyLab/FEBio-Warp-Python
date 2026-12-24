@@ -118,6 +118,13 @@ class Settings(unittest.TestCase):
             self.assertFalse(report.runnable)
             self.assertIn("setting(s) not read: search_radius", report.table())
 
+    def test_a_setting_febio_does_not_use_has_no_effect(self):
+        _, model = load("cp_fold_neighbors")
+        model.contact[0].children.append(Record("penalty_sf", value=1.0))
+        report = inspect_model(model)
+        self.assertTrue(report.runnable)
+        self.assertIn("penalty_sf: no effect, as in FEBio", report.table())
+
 
 if __name__ == "__main__":
     unittest.main()

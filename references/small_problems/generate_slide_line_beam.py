@@ -26,6 +26,8 @@ deactivated when it ends (FEAnalysis::Deactivate). Two static steps of
 
     sl_two_steps_second    free in step 1, drawn to the curve in step 2, from
                            the deformed state step 1 ends in
+    sl_al_two_steps        the same by augmented Lagrangian (`laugon` 1,
+                           `tolerance` 0.01)
     sl_two_steps_first     drawn to the curve in step 1 and let go in step 2
 """
 
@@ -166,7 +168,7 @@ def beam_curve_patch(note: str, static: bool = False, penalty: float = PENALTY, 
     )
 
 
-def two_steps(note: str, constrained: int) -> str:
+def two_steps(note: str, constrained: int, augmented: bool = False) -> str:
     """`sl_moving_curve` in two steps, its slide-line declared in step `constrained` (1 or 2)."""
     from generate import section, slide_line_moving_curve
 
@@ -180,6 +182,8 @@ def two_steps(note: str, constrained: int) -> str:
 
     run = take("Control").replace("<time_steps>10<", "<time_steps>5<")
     constraint = take("Constraints")
+    if augmented:
+        constraint = constraint.replace("<laugon>PENALTY<", "<laugon>1<").replace("<tolerance>0<", "<tolerance>0.01<")
     steps = "\n".join(
         f'\t\t<step id="{i}" name="Step{i}">\n{run}{constraint if i == constrained else ""}\t\t</step>' for i in (1, 2)
     )
@@ -218,5 +222,7 @@ def cases() -> dict:
         "sl_beam_target_nonsym": (make("sl_beam_target_nonsym", symmetric=False), 2, [*dynamic, "non-symmetric"]),
         "sl_beam_static": (make("sl_beam_static", static=True), 2, tags),
         "sl_two_steps_second": (two_steps("sl_two_steps_second", 2), 2, ["slide-line", "several steps", "Edge"]),
+        "sl_al_two_steps": (
+            two_steps("sl_al_two_steps", 2, augmented=True), 2, ["slide-line", "several steps", "augmented Lagrangian"]),  # fmt: skip
         "sl_two_steps_first": (two_steps("sl_two_steps_first", 1), 2, ["slide-line", "several steps", "Edge", "release"]),
     }

@@ -4,7 +4,7 @@
 
 What is covered:
 
-    FEBio       `sl_beam_*` and `sl_two_steps_*` of references/small_problems
+    FEBio       `sl_beam_*`, `sl_two_steps_*` and `sl_al_two_steps` of references/small_problems
                 (generate_slide_line_beam.py) against FEBio develop at
                 a2a2bdac: the displacement of every node, those of the beams
                 also relative to their own largest value (they move a
@@ -88,6 +88,9 @@ class FebioAgreementTests(unittest.TestCase):
     def test_declared_in_step_2(self):
         self.compare("sl_two_steps_second", 1e-10)
 
+    def test_augmented_in_step_2(self):
+        self.compare("sl_al_two_steps", 1e-10)
+
     def test_declared_in_step_1(self):
         self.compare("sl_two_steps_first", 1e-10)
 
@@ -121,7 +124,7 @@ class TangentTests(unittest.TestCase):
 
 class StepTests(unittest.TestCase):
     def test_acts_in_its_step_only(self):
-        for case, own in (("sl_two_steps_second", 1), ("sl_two_steps_first", 0)):
+        for case, own in (("sl_two_steps_second", 1), ("sl_al_two_steps", 1), ("sl_two_steps_first", 0)):
             _, model = load(case)
             report = inspect_model(model)
             self.assertTrue(report.runnable, report.table())

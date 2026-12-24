@@ -28,6 +28,8 @@ deactivated when it ends (FEAnalysis::Deactivate). Two static steps of
 
     sl_two_steps_second    free in step 1, drawn to the curve in step 2, from
                            the deformed state step 1 ends in
+    sl_al_two_steps        the same by augmented Lagrangian (`laugon` 1,
+                           `tolerance` 0.01)
     sl_two_steps_first     drawn to the curve in step 1 and let go in step 2
 
 This input: sl_beam_target_soft

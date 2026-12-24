@@ -2347,6 +2347,15 @@
   ]
  },
  {
+  "case": "sl_al_two_steps",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "several steps",
+   "augmented Lagrangian"
+  ]
+ },
+ {
   "case": "sl_two_steps_first",
   "tier": 2,
   "tags": [
