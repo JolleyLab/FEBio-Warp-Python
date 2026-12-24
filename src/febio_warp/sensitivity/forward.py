@@ -587,6 +587,8 @@ def _free_before(system: System, entries, component=slice(None)) -> bool:
 
 
 def _check_terms(system: System) -> None:
+    """Refuse, by name and with the reason, a system with a part that the
+    forward sensitivities do not follow."""
     if getattr(system, "reduction", None) is not None:
         raise NotImplementedError(
             "sensitivities through a system with dependent entries (a rigid body with unknowns, a linear "

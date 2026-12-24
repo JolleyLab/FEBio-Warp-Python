@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gradients with respect to a patch's flat template, on the prestrain route.
 
-DRAFT (docs/design/patch_planning.md, section 6, X5; docs/design/sensitivity.md,
-section 16).
+Design notes: docs/design/patch_planning.md, section 6, X5;
+docs/design/sensitivity.md, section 16.
 
 FEBio counterpart: none. FEBio reads the prestrain gradient F0 of
 "prestrain elastic" as an element map and has no gradient with respect to it

@@ -118,6 +118,9 @@ def _cell_values(variable, values, owners, facets, ncells) -> np.ndarray:
 
 
 def write_vtkhdf(model: Model, results: Results, path, axial_force: bool = False) -> None:
+    """Write the results as one transient VTKHDF file: the mesh once, in the
+    reference configuration, and the plot variables state after state, which
+    the offsets under Steps address."""
     import h5py
 
     types, offsets, conn, elem_ids, part = flat_cells(model, springs=True)

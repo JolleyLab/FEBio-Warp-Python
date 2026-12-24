@@ -15,12 +15,15 @@ Same as FEBio
     etol, rtol, min_residual and max_refs; the time step controller (growth
     toward dtmax from the iteration count, must points, retries).
 
-Different in this draft, and listed by the coverage report
-    Full Newton every iteration (FEBio defaults to BFGS updates between
-    reformations) and no line search. The converged solution of a step is the
-    same within the tolerances, but the iteration count can differ, and the
-    time step controller uses that count. Where the two codes take different
-    time steps, their output times differ.
+Different from FEBio
+    The loop of this module (`run`; the run path is analysis/steps.py, which
+    takes only the time step controller from here) reforms the stiffness every
+    iteration (FEBio defaults to BFGS updates between reformations) and has
+    no line search. The converged solution of a step is the same within the
+    tolerances, but the iteration count can differ, and the time step
+    controller uses that count. Where the two codes take different time
+    steps, their output times differ. The coverage report describes the run
+    path: it gives the line search as implemented.
 
 Linear solve
     Element forces and stiffness are evaluated on the device and assembled into
@@ -28,8 +31,7 @@ Linear solve
     Warp's iterative solvers on the device (warp.optim.linear: cg, bicgstab,
     gmres, with a diagonal preconditioner), or with a sparse LU on the host
     ("direct": SciPy's SuperLU). FEBio uses sparse direct solvers (Pardiso,
-    skyline). The choice of solver for FEBio-Warp is open; this is a first test
-    of what Warp provides.
+    skyline). The solvers of the run path are in solvers/linear/.
 
     No run solves with a dense matrix: one of N unknowns takes 8 N^2 bytes, which
     is 59 GB at 86,000 unknowns. Without SciPy "direct" stops with an error
@@ -283,7 +285,16 @@ def collect(cm: CompiledModel, state: State, iterations=0) -> StateResult:
 
 
 class TimeStepController:
-    """FETimeStepController, for one step. See the FEBio source linked above."""
+    """The size of each time step of one analysis step, as FETimeStepController
+    chooses it: `auto` after a converged time step, `retry` after a failed
+    one. Times are those of the run, `tend` the end of the analysis step.
+
+    Args:
+        record: The `time_stepper` of the input's Control.
+        model: The model, for the load curve on `dtmax`.
+        dt0: The analysis step's `step_size`.
+        tend: The time the analysis step ends at.
+    """
 
     def __init__(self, record, model, dt0, tend):
         get = record.get
@@ -314,6 +325,13 @@ class TimeStepController:
             self.must_points = [float(t) for t in self.must_curve.points[:, 0]]
 
     def auto(self, niter, time, dt):
+        """FETimeStepController::AutoTimeStep: the next size from the
+        iterations `niter` of the last time step, scale = sqrt(opt_iter /
+        niter): toward dtmax by at most a fifth of the way, and to at most
+        5 `dtp`, for scale >= 1, toward dtmin below. `niter` 0 (before the
+        first time step) only applies the limits; with `dtforce` the size is
+        dtmax always. A must point or `tend` shortens the one time step: `dtp`, from
+        which the next size is taken, keeps the size before that."""
         dtn = max(self.dtp, self.dtmin)
         dtmax = self.must_curve.value(time) if self.must_curve is not None else self.dtmax
         counted = niter > 0 and not self.dtforce
@@ -483,8 +501,8 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
     plot_stride = PlotStride()
     plot_stride.start_step(control)
     # The reference state: evaluate once so the stresses (zero) are defined.
-    # FEBio writes the initial state at time 0 (seen in its output for the
-    # reference inputs of this draft).
+    # FEBio writes the initial state at time 0 (seen in its output
+    # for the reference inputs).
     evaluate(cm, state, tangent=False)
     initial = collect(cm, state)
     if plot_level != "PLOT_NEVER":

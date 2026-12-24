@@ -568,6 +568,9 @@ class LazyCudssSolver(PaddedCudssSolver):
         return True
 
     def _load(self, A) -> None:
+        """Put A's blocks into the analysed pattern. Blocks outside it that are
+        zero are left out; others cause a new analysis, unless the gate
+        keeps the old one, and then they too are left out of what is factored."""
         cp = self.cp
         keys, nnz = self._block_keys(A)
         values = cp.asarray(A.values)[:nnz]

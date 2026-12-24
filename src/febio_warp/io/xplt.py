@@ -334,6 +334,8 @@ def _counted_string(b):
 
 
 def read_xplt(path) -> PlotFile:
+    """Read a FEBio plot file: the dictionary of its variables, the mesh with
+    its domains, surfaces and sets, then every state."""
     buf = memoryview(Path(path).read_bytes())
     if len(buf) < 4 or struct.unpack_from("<I", buf)[0] != SIGNATURE:
         raise ValueError(f"{path}: not a FEBio plot file")
