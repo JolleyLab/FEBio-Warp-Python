@@ -1,7 +1,7 @@
 """FEBio's linear truss material.
 
 FEBio material type : "linear truss"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETrussMaterial.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FETrussMaterial.cpp
 Used by             : the "linear-truss" domain, FEBioMech/FELinearTrussDomain.cpp
 
 The Kirchhoff stress of the truss is linear in the logarithmic stretch,

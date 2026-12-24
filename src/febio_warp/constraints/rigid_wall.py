@@ -8,7 +8,7 @@ FEBio counterpart
     FERigidWallInterface ("rigid_wall"), a surface constraint of the
     Constraints section, with FERigidWallSurface. No rigid body is involved:
     the wall is a plane.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidWallInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FERigidWallInterface.cpp
 
 Same as FEBio (source at e4df3f8)
     plane       `plane` holds (a, b, c, d): the plane a . x = d, with the

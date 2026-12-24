@@ -4,9 +4,9 @@ FEBio material types : "prestrain elastic"            (FEPrestrainElastic, coupl
                        "uncoupled prestrain elastic"  (FEPreStrainUncoupledElastic)
                        with the prestrain generator "prestrain gradient"
                        (FEConstPrestrainGradient)
-FEBio source         : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPreStrainElastic.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPreStrainUncoupledElastic.cpp
-                       https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEConstPrestrain.cpp
+FEBio source         : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEPreStrainElastic.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEPreStrainUncoupledElastic.cpp
+                       https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEConstPrestrain.cpp
 Used for             : tissue that is under strain in the configuration the
                        mesh was made in: a vessel held at an axial
                        prestretch (Kizilski et al., Ann Biomed Eng 2025,
@@ -195,7 +195,7 @@ def prestrain_elastic(child: MaterialModel) -> MaterialModel:
         # model is the wrapper's own, whatever the child's class sets.
         options=(("pressure_model", "default"),) if uncoupled else (),
         authored="composed",
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEPreStrainElastic.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEPreStrainElastic.cpp",
     )
     _MODELS[child] = model
     return model

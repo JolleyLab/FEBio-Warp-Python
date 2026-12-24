@@ -21,9 +21,9 @@ FEBio counterpart
     vector. In the published mitral clip repairs it is the grasp: the
     primary is the surface of a clip arm, the secondary a leaflet (Aslan et
     al., arXiv:2509.22865; FEBio model repository, project 134).
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEStickyInterface.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEClosestPointProjection.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FESurface.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEStickyInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEClosestPointProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FESurface.cpp
 
     For primary node i with current position x_i (FEStickyInterface::Update,
     which FEBio calls in every update of the model, so also inside the

@@ -66,7 +66,8 @@ flowchart LR
   ignored, and cuts the step on an active pair at zero distance.
 * The tangent is the full pair Hessian. `exclude_neighbors` is 1 unless set: element pairs sharing a
   node are skipped. `R0_min` and `w_tol` (against the primary point's current normal) are
-  element-pair gates: one passing point pair activates the element pair, summed without further test.
+  element-pair gates: one passing point pair activates the element pair, summed without further test
+  through 4.13.0; since `f1a2b86` point pairs within `R0_min` are left out of the sum.
 * **Pair multiplicity.** `Update` activates element pairs from each primary element and
   `ElementForce` adds each to both elements, so where one surface is both primary and secondary a
   self-contact pair enters twice against an unordered sum.

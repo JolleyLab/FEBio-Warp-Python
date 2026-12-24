@@ -34,6 +34,8 @@ time step FEBio develop's own runs with 8 and with 4 threads part (18 and 19
 iterations, 1.3e-6 apart in the next state), and so do this code's runs on
 CPU and on the GPU: the strips are at the convergence floor there (residual
 1e-7 of 6e13) and the path of BFGS after an augmentation turns on round-off.
+The end of this run depends on the order of summation in FEBio itself: one
+and two threads of one build take 1,539 and 1,611 iterations.
 After it the run is only required to end at FEBio's end time.
 In stage b of the mini clip (times 0.0115 to 0.0175) the values are looser,
 as in tests/test_rigid_revolute.py (SNAP), for the same reason.

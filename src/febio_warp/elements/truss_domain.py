@@ -7,8 +7,8 @@ inertia and mass damping are applied by the system through it
 FEBio counterpart
     FELinearTrussDomain ("linear-truss") with a truss material ("linear
     truss"): Update, InternalForces, StiffnessMatrix.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FELinearTrussDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FETrussMaterial.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FELinearTrussDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FETrussMaterial.cpp
 
 Same as FEBio
     With L the reference length, l the current length, lambda = l / L,

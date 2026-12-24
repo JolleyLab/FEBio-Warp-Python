@@ -8,9 +8,9 @@ FEBio counterpart
     FEBioOutputSection::ParseLogfile reads them from the input, and the log
     data classes of FEBioMech/FEBioMechData.cpp, registered by name in
     FEBioMech/FEBioMechModule.cpp.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/DataRecord.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioXML/FEBioOutputSection.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEBioMechData.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/DataRecord.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioXML/FEBioOutputSection.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEBioMechData.cpp
 
 Same as FEBio
     A record is one child of <logfile>: `node_data`, `element_data`,

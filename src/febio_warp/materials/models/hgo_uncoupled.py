@@ -1,7 +1,7 @@
 """Holzapfel-Gasser-Ogden, uncoupled: the deviatoric part.
 
 FEBio material type : "Holzapfel-Gasser-Ogden"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelGasserOgden.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEHolzapfelGasserOgden.cpp
 
 This is the model the published outflow tract simulations name (Zelonis et
 al., arXiv 2507.06337, Table 1). It is FEBio's uncoupled form:
@@ -164,16 +164,17 @@ HGO_UNCOUPLED = register(
         formulation="uncoupled",
         # FEHolzapfelGasserOgden's constructor sets m_npmodel = 3.
         options=(("pressure_model", "Abaqus (GOH)"),),
-        # FEHolzapfelGasserOgden.cpp: c, k1, k2 use FE_RANGE_GREATER_OR_EQUAL(0);
+        # FEHolzapfelGasserOgden.cpp: c, k1 use FE_RANGE_GREATER_OR_EQUAL(0) and
+        # k2 FE_RANGE_GREATER(0) (4.13.0 also admits 0, by which its energy divides);
         # kappa uses FE_RANGE_CLOSED(0, 1/3); gamma is unchecked.
         # FEUncoupledMaterial.cpp: k uses FE_RANGE_GREATER_OR_EQUAL(0).
         param_ranges=(
             ParamRange("c", low=0.0),
             ParamRange("k1", low=0.0),
-            ParamRange("k2", low=0.0),
+            ParamRange("k2", low=0.0, low_closed=False),
             ParamRange("kappa", low=0.0, high=1.0 / 3.0),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelGasserOgden.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEHolzapfelGasserOgden.cpp",
     )
 )

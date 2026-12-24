@@ -9,8 +9,8 @@ FEBio counterpart
     set, m_dom = elset->GetDomainList(), and FEBodyForce::LoadVector and
     StiffnessMatrix then call BodyForce and BodyForceStiffness of each of
     those domains, which loop over all their elements.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEBodyLoad.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEBodyForce.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEBodyLoad.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEBodyForce.cpp
 
 Same as FEBio
     So a body load acts on the WHOLE of every part its element set touches,

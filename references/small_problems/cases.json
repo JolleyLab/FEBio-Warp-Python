@@ -592,6 +592,14 @@
   ]
  },
  {
+  "case": "bk_contact_potential_r0_min",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "R0_min"
+  ]
+ },
+ {
   "case": "bk_contact_potential_w_tol",
   "tier": 2,
   "tags": [
@@ -688,6 +696,17 @@
    "contact potential",
    "self-contact",
    "elastic-shell"
+  ]
+ },
+ {
+  "case": "sh_self_contact_fold_r0_min",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "elastic-shell",
+   "R0_min",
+   "w_tol"
   ]
  },
  {

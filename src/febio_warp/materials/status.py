@@ -3,7 +3,7 @@
 FEBio reports a failed material point by throwing: an element with a
 non-positive Jacobian raises NegativeJacobian, the domain collects these and
 raises NegativeJacobianDetected, and the solver cuts the time step
-(https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticSolidDomain.cpp).
+(https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticSolidDomain.cpp).
 
 A Warp kernel cannot throw, and one bad point must not stop or corrupt the
 other points in the same launch. So every kernel that evaluates a material

@@ -4,12 +4,12 @@ One kernel serves two FEBio element types.
 
 hex8 solid
     FEBio: FEElasticSolidDomain with the FEHex8G8 rule (2x2x2 Gauss).
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticSolidDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticSolidDomain.cpp
 
 quad4 shell ("elastic-shell")
     FEBio: FEElasticShellDomain with the FEShellQuad4G8 rule.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticShellDomain.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FESSIShellDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticShellDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FESSIShellDomain.cpp
     A FEBio shell node carries a front-face displacement (x, y, z) and a
     back-face displacement (sx, sy, sz). The position inside the shell is
         x(r, s, t) = sum_i M_i(r, s) [ x_i - D_i (1 - t) / 2 ],
@@ -41,7 +41,7 @@ from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 # (materials/status.py). A kernel cannot throw; the host reads these after the
 # launch and treats a failure as FEBio treats its NegativeJacobian exception.
 # FEHex8G8 / FEShellQuad4G8 integration points, in FEBio's order.
-# https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEElementTraits.cpp
+# https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEElementTraits.cpp
 _A = 1.0 / np.sqrt(3.0)
 GAUSS_POINTS = _A * np.array(
     [

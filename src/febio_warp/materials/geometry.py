@@ -12,7 +12,7 @@ def axes_from_vectors(a, d):
     """Material axes from FEBio's <mat_axis type="vector"> with vectors a and d.
 
     Follows FEMat3dVectorMap::Init
-    (https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEMat3dValuator.cpp):
+    (https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEMat3dValuator.cpp):
     the first axis is a; the third is a x d; the second is (a x d) x a. If a and
     d are nearly parallel, d is replaced by the x axis, or by the y axis if a is
     along x. Returns Q (3x3) whose columns are the three axes.
@@ -38,7 +38,7 @@ def axes_from_element_vectors(a, d):
 
     Follows the constructor mat3d(a, d) that FEBio's reader calls
     (FEBioMeshDataSection4::ParseMaterialAxes;
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/mat3d.hpp):
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/mat3d.hpp):
     e1 = a, e3 = a x d, e2 = e3 x e1, each normalized. Unlike the material's
     own <mat_axis type="vector"> (axes_from_vectors), FEBio has no
     replacement for a d that is parallel to a: the frame is then not a

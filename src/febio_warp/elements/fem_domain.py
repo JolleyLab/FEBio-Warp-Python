@@ -40,7 +40,7 @@ Mass
     mass is density V / 16. This is FEBio's mass and not the textbook
     consistent mass of a linear tetrahedron (density V / 10 on the diagonal,
     density V / 20 off it), which needs a rule exact for quadratics.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEElasticSolidDomain.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEElasticSolidDomain.cpp
 
 Limits
     One element type per domain. No per-point history, no `tangent_scale`,

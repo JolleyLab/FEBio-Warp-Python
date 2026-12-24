@@ -15,8 +15,8 @@ FEBio counterpart
                              AssembleResidual carry them to the child
                              degrees of freedom
 
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FERigidSolver.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FELinearConstraintManager.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FERigidSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FELinearConstraintManager.cpp
 
 Same as FEBio
     The reduced matrix and residual. With u_i = sum over masters m of

@@ -17,8 +17,8 @@ FEBio counterpart
     (AssembleResidual: R_k += a_k R_parent; AssembleStiffness:
     a_k K a_l on both sides), adds their entries to the matrix profile, and
     writes the parent's value after every update of the solution (Update).
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FELinearConstraint.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FELinearConstraintManager.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FELinearConstraint.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FELinearConstraintManager.cpp
     Read at commit e4df3f8.
 
     This is not the constraint of the same name in the Constraints section
