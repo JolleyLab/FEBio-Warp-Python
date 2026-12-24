@@ -919,6 +919,9 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                         elif q.tag not in QN_SETTINGS:
                             note = "not a setting of qn_method: FEBio does not read the input"
                             rep.add("solver setting", f"qn_method {q.tag}", NOT_SUPPORTED, where, note)
+                        elif (s.type or s.value) not in ("BFGS", "Broyden"):
+                            note = "of BFGS and Broyden; with this type FEBio does not read the input"
+                            rep.add("solver setting", f"qn_method {q.tag}", NO_EFFECT, where, note)
                 elif dynamic and dynamic_support is not None and s.tag in TIME_INTEGRATION_SETTINGS:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")
                 elif s.tag == "arc_length" and s.value != 0:

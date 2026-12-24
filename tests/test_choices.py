@@ -310,6 +310,16 @@ class ChoiceTests(unittest.TestCase):
         self.assertFalse(report.runnable)
         rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method ")}
         self.assertEqual(rows, {"qn_method max_upz": "not yet supported"})
+        # With another type the four do nothing, and the report says so.
+        for method in ("full Newton", "modified Newton"):
+            model = model_of("sh_self_contact_fold")
+            qn = model.steps[0].control.child("solver").child("qn_method")
+            qn.attrs["type"] = method
+            qn.set("max_ups", 5)
+            report = inspect_model(model)
+            self.assertTrue(report.runnable)
+            rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method ")}
+            self.assertEqual(rows["qn_method max_ups"], "no effect here")
         # jfnk_eps belongs to JFNK, which is run as full Newton on request.
         model = model_of("sh_self_contact_fold")
         qn = model.steps[0].control.child("solver").child("qn_method")
