@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""A dynamic step in which nothing moves and no load acts.
+"""A dynamic step in which nothing moves and no load acts, and a static model
+that comes to rest long before its run ends (`ReleasedWireTests`).
 
 `sh_two_step_idle_map` of references/small_problems: the dome of
 `sh_two_step_held_map` with every value of its maps zero, so step 1 (ten
@@ -35,9 +36,11 @@ import unittest
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from test_beam_contact import wire_over_plate
 
+from febio_warp.analysis.choices import FEBIO_WARP
 from febio_warp.analysis.steps import build_system, run
-from febio_warp.io import read_feb
+from febio_warp.io import read_feb, read_feb_string
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 CASE = "sh_two_step_idle_map"
@@ -93,6 +96,45 @@ class IdleDynamicStepTests(unittest.TestCase):
         self.assertLess(abs(stress - logged_s).max() / abs(logged_s).max(), AGAINST_FEBIO)
         iterations = sum(s.iterations for s in self.results.states[STEP_1 + 1 :])
         self.assertLessEqual(abs(iterations - FEBIO_STEP_2), LONG_RUN_COUNT)
+
+
+class ReleasedWireTests(unittest.TestCase):
+    """A static model that settles completely before the end of the run: a
+    cantilever wire pressed by a rigid cylinder and let go at t = 1, with no
+    other load. FEBio-Warp only (the cylinder and the beam are not FEBio's)."""
+
+    def test_it_stays_at_rest_to_the_end(self):
+        """Every time step converges at the size asked. Each solve shrinks
+        the right-hand side by about 13 decades, to numbers below the normal
+        range of FP64, where cuDSS's check of its solution refused the
+        rounding of the smallest number and ended the run (11 of 11 runs on a
+        GPU; solvers/linear/cudss.py, UNDERFLOW)."""
+        text = wire_over_plate(height=5.0, force=0.0, steps=40, min_residual=1e-20)
+        for old, new in (
+            ("<step_size>0.025<", "<step_size>0.1<"),
+            (
+                "</Control>",
+                '<time_stepper type="default"><max_retries>5</max_retries><opt_iter>25</opt_iter><dtmin>1e-9</dtmin>'
+                "<dtmax>0.1</dtmax><aggressiveness>1</aggressiveness></time_stepper></Control>",
+            ),
+            (
+                "</Constraints>",
+                '<constraint name="tool" type="rigid cylinder" node_set="tip"><penalty>2000.0</penalty>'
+                '<radius lc="3">1.0</radius><point>0,0,4</point><axis>1,0,0</axis></constraint></Constraints>',
+            ),
+            (
+                "</LoadData>",
+                '<load_controller id="3" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
+                "<points><pt>0,1.01</pt><pt>1,0.85</pt><pt>1.000001,1.15</pt></points></load_controller></LoadData>",
+            ),
+        ):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
+        states = run(system, keep_states=True)[1]
+        np.testing.assert_allclose([s.time for s in states], 0.1 * np.arange(41), atol=1e-12)
+        self.assertGreater(abs(states[10].u.numpy()).max(), 0.1)  # pressed
+        self.assertLess(abs(states[-1].u.numpy()).max(), AT_REST)
 
 
 if __name__ == "__main__":

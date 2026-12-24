@@ -25,7 +25,9 @@ to its normwise backward error against the current matrix instead.
              the host solution; a zero row with b not zero still raises; one
              bad column of several is refined with the others
     edges    NaN and infinity in x, b and M (not refined); rows with 0/0;
-             near misses
+             near misses; numbers below the normal range of FP64, where the
+             test allows an absolute residual (cudss.UNDERFLOW), and just
+             above it, where it does not
     pivots   a factorization with perturbed pivots whose solution passes:
              a warning and a counter, no error
     no false alarm   badly scaled matrices (D M D with D from 1e-4 to 1e4,
@@ -508,6 +510,47 @@ class Edges(unittest.TestCase):
         self.assertEqual(self.cudss.STATS["near_misses"], before + 1)
         b[0] = self.b[0] * (1.0 + 1e-4)  # 2.5e-5: fails (without the refinement, which would correct it)
         self.raises(self.M, self.x, b, refine=False)
+
+    def test_residuals_below_the_normal_range_pass(self):
+        """One smallest number of error where the scale of the row is itself
+        subnormal: passes, is not refined (these owners have no factors), and
+        leaves the recorded errors at zero."""
+        cp = self.cp
+        self.cudss.reset_stats()
+        x = cp.full(6, 1e-320)
+        b = self.M @ x
+        b[0] += 5e-324  # 1.2e-4 of the row's scale
+        self.assertNotEqual(float((self.M @ x - b)[0]), 0.0)
+        self.assertEqual(self.cudss.check(self.owner, self.M, x, b), 0.0)
+        self.assertEqual(self.cudss.check(self.owner, self.M, x, b, rowwise=False), 0.0)  # as for a Krylov solution
+        # A row with b = 0 and a coupling that small beside rows of order one.
+        M = self.M.copy()
+        M.data[M.indptr[2] : M.indptr[3]] = cp.asarray([1e-320, 1.0, 0.0])
+        x = self.x.copy()
+        x[2] = -1.5e-320
+        b = M @ x
+        b[2] = 0.0
+        self.assertNotEqual(float((M @ x)[2]), 0.0)
+        self.cudss.check(self.owner, M, x, b)
+        for name in ("refined_solves", "near_misses", "check_failures", "rowwise_max", "normwise_max"):
+            self.assertEqual(self.cudss.STATS[name], 0, name)
+
+    def test_the_allowance_ends_at_the_normal_range(self):
+        """Wrong solutions with tiny numbers are refused as any other: a row
+        in error by 2.5e-5 of a scale of 1e-290, and a zero row with b
+        1e-300. A zero row with b below the allowance is the one that passes."""
+        cp = self.cp
+        x = self.x * 1e-290
+        b = self.M @ x
+        b[0] *= 1.0 + 1e-4
+        self.raises(self.M, x, b, refine=False)
+        M = self.M.copy()
+        M.data[M.indptr[2] : M.indptr[3]] = 0.0
+        b = cp.zeros(6)
+        b[2] = 1e-300
+        self.raises(M, cp.zeros(6), b, refine=False)
+        b[2] = 1e-310
+        self.cudss.check(self.owner, M, cp.zeros(6), b)
 
 
 @needs_cudss

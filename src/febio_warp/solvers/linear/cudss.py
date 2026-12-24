@@ -933,6 +933,24 @@ ROWWISE_TOL = 1.0e-6
 #: 4.6e-7 to 9.8e-7 and were left there without it), and a row still above
 #: it after that is counted (STATS["near_misses"]) and accepted.
 NEAR_TOL = 1.0e-9
+#: The underflow allowance of the test, absolute and per row: a row passes when
+#: |M x - b|_i <= ROWWISE_TOL (|M| |x| + |b|)_i + UNDERFLOW (and is no near
+#: miss within NEAR_TOL's bound plus the same). The smallest normal FP64
+#: number. Below it a number loses its relative precision (the spacing is
+#: 4.9e-324 throughout), and in a row of scale below about 2.5e-318 the bound
+#: rounds to zero: the test asks for a residual of exactly zero, which no
+#: refinement gives. That happens in a
+#: model that comes to rest with no load: every solve shrinks the right-hand
+#: side by about 13 decades, to 1e-320 (or rows with b_i = 0 have couplings
+#: that small beside a b of 1e-160), and healthy solutions with residuals of
+#: 1 to 5 times 4.9e-324 were refused at every cut of the time step (a wire
+#: released by a rigid cylinder, 11 runs of 11; tests/test_idle_dynamic_step.py,
+#: ReleasedWireTests). It decides nothing in a row whose bound is above it by the
+#: precision of FP64: |M| |x| + |b| above about 1e-286 for ROWWISE_TOL, 1e-283
+#: for NEAR_TOL. Each product that underflows adds an absolute
+#: error of up to half the smallest number (Higham, chapter 2). FP32 factors leave
+#: their range at 1e-38 already and are not covered.
+UNDERFLOW = 2.2250738585072014e-308
 
 #: Counters, for measurements: analyses (reordering and symbolic
 #: factorization) by CudssSolver, and the seconds in them; the backward
@@ -1034,11 +1052,12 @@ def _backward_error_rows(
     maxima: wp.array(dtype=wp.float64),
 ):
     """One thread per row i and column j of X (CSR M, n rows; X and B of
-    shape (n, k), column-major, flattened). With r = |M x - b|_i and
-    s = (|M| |x| + |b|)_i: counts[0] counts the failing rows (a non-finite r
-    or s, and with `rowwise` r > tol s), counts[1] the rows above near s that
-    pass, counts[2] the rows with a non-finite r or s; maxima[0] is the
-    largest finite r / s, and per column j, maxima[1 + 4j : 5 + 4j] are the
+    shape (n, k), column-major, flattened). With r = |M x - b|_i,
+    s = (|M| |x| + |b|)_i and u = UNDERFLOW: counts[0] counts the failing
+    rows (a non-finite r or s, and with `rowwise` r > tol s + u), counts[1]
+    the rows above near s + u that pass, counts[2] the rows with a non-finite
+    r or s; maxima[0] is the largest finite r / s of the rows with r > u (0
+    without one), and per column j, maxima[1 + 4j : 5 + 4j] are the
     largest r, row sum of |M|, |x| and |b|, for the normwise error.
     A count, not a maximum, decides: an atomic maximum does not carry NaN.
     Counts and maxima are two arrays (two parts of one buffer) so that the
@@ -1060,11 +1079,11 @@ def _backward_error_rows(
     if not finite:
         wp.atomic_add(counts, 0, wp.float64(1.0))
         wp.atomic_add(counts, 2, wp.float64(1.0))
-    elif rowwise != 0 and not (r <= tol * s):
+    elif rowwise != 0 and not (r <= tol * s + wp.float64(UNDERFLOW)):
         wp.atomic_add(counts, 0, wp.float64(1.0))
-    elif rowwise != 0 and not (r <= near * s):
+    elif rowwise != 0 and not (r <= near * s + wp.float64(UNDERFLOW)):
         wp.atomic_add(counts, 1, wp.float64(1.0))
-    if finite and s > wp.float64(0.0):
+    if finite and r > wp.float64(UNDERFLOW):
         wp.atomic_max(maxima, 0, r / s)
     wp.atomic_max(maxima, 1 + 4 * j, r)
     wp.atomic_max(maxima, 2 + 4 * j, m)
@@ -1211,7 +1230,7 @@ def _measure(owner, matrix, X, B, rowwise: bool, tol: float, near: float):
     """One launch of `_backward_error_rows` and one read to the host, with
     the thresholds `tol` and `near`. Returns the host buffer (counts[0:3],
     then maxima; see the kernel) and the largest normwise error over the
-    columns."""
+    columns, 0 for a column whose residuals are all within UNDERFLOW."""
     n = matrix.shape[0]
     k = 1 if X.ndim == 1 else X.shape[1]
     device = owner.device
@@ -1241,7 +1260,8 @@ def _measure(owner, matrix, X, B, rowwise: bool, tol: float, near: float):
     for j in range(k):
         rmax, mmax, xmax, bmax = host[4 + 4 * j : 8 + 4 * j]
         bound = mmax * xmax + bmax
-        normwise = max(normwise, rmax / bound if bound > 0.0 else (0.0 if rmax == 0.0 else float("inf")))
+        if not (rmax <= UNDERFLOW):
+            normwise = max(normwise, rmax / bound if bound > 0.0 else float("inf"))
     return host, normwise
 
 
@@ -1274,7 +1294,8 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
 
     Returns:
         The largest normwise error ||M x - b|| / (||M|| ||x|| + ||b||) over
-        the columns of the X accepted (infinity norms; 0 where both are 0).
+        the columns of the X accepted (infinity norms; 0 where the residual is
+        within UNDERFLOW).
 
     Raises CudssNumericalError when a row fails (after the refinement, for a
     finite X). One launch over (row, column) and one read to the host, and
