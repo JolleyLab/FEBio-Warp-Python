@@ -168,6 +168,23 @@ COUNT_INTERSECTIONS = True
 #: zero until that has been measured on the FEBio comparisons.
 FEBIO_SKIN = 0.0
 _FACETS = ("quad4", "tri3")
+#: The settings `inspect_contact` and the term read. Any other is refused by
+#: name, so that a setting is never passed over without a word.
+_SETTINGS = (
+    "laugon",
+    "kc",
+    "p",
+    "R_in",
+    "R_out",
+    "R0_min",
+    "w_tol",
+    "check_intersections",
+    "integration_rule",
+    "exclude_neighbors",
+)
+#: Hidden parameters every contact interface of FEBio inherits
+#: (FEContactInterface) and FEContactPotential does not use.
+_NO_EFFECT = ("penalty_sf", "max_penalty_sf")
 
 
 def _surface_pair(record, model):
@@ -192,6 +209,9 @@ def inspect_contact(record, model):
     if record.type not in TYPES:
         return NOT_SUPPORTED, ""
     smooth = record.type == SMOOTH_TYPE
+    unknown = [c.tag for c in record.children if c.tag not in _SETTINGS + _NO_EFFECT]
+    if unknown:
+        return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     if smooth and float(record.get("w_tol", 0.0)) != 0.0:
         return NOT_SUPPORTED, (
             "w_tol: the smooth form of the law has no normal test; leave it out or set it to 0 "
@@ -231,6 +251,9 @@ def inspect_contact(record, model):
         number = 0.0
     if number != 0.0:
         note += f"; laugon {laugon}: no effect, as in FEBio (the interface has no augmentation)"
+    unused = [c.tag for c in record.children if c.tag in _NO_EFFECT]
+    if unused:
+        note += f"; {', '.join(unused)}: no effect, as in FEBio"
     if smooth:
         note = (
             FEBIO_WARP_ONLY + ". The smooth form of the contact potential: no normal test, pairs excluded by "

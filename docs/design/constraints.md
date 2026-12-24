@@ -207,8 +207,8 @@ The iteration goes on with its count, reference norms and total increment.
   gets FEBio's stiffness; `linearize(exact=True)` the derivative.
 - **History**: the multipliers, and the distance at activation. An attempt starts from those of the
   last converged time step; they are in a State's restart record ([restart.md](restart.md)).
-- **In a step**: a `Constraints` section in a step is read for these two and for edge-to-surface
-  sliding contact (`STEP_CONSTRAINTS`, `analysis/steps.py`); the term acts in that step only.
+- **In a step**: a `Constraints` section in a step is read for these two, for edge-to-surface
+  sliding contact and for the slide line (`STEP_CONSTRAINTS`, `analysis/steps.py`); the term acts in that step only.
 - **Refused**: LAGMULT (an unknown per equation); other degrees of freedom; a setting not read.
 
 ### 8.3 The `linear constraint` boundary condition
