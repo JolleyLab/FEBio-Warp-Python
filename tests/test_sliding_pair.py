@@ -522,6 +522,24 @@ class TermTests(unittest.TestCase):
         # FEBio keeps the gap of a released point (ProjectSurface).
         self.assertLess(plain.passes[0].gap.numpy().min(), 0.0)
 
+    def test_facet_kept_at_zero_traction(self):
+        """With a normal traction of exactly zero (here a penalty of zero) a
+        point has no force and keeps its facet, through the residual and the
+        next update. FEBio's ContactTraction releases it (deviations.md, row 9)."""
+        model, system, term = self.system()
+        down = pressed(system, model)
+        term.update(down)
+        term.commit(None)
+        before = term.passes[0].hit.numpy().copy()
+        self.assertGreater(int((before >= 0).sum()), 0)
+        term.penalty.zero_()
+        R = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+        for _ in range(2):
+            term.update(down)
+            term.residual(down, None, R)
+            np.testing.assert_array_equal(term.passes[0].hit.numpy()[before >= 0], before[before >= 0])
+        self.assertEqual(abs(R.numpy()).max(), 0.0)
+
 
 class CoverageTests(unittest.TestCase):
     def test_the_cases_are_runnable(self):

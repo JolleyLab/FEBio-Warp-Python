@@ -164,7 +164,8 @@ FEBio's forms keep FEBio's rule.
 An input may name one set of facets as two surfaces, primary and secondary; the public FINESSE
 inputs (project 137) do so for leaflet self-contact. FEBio excludes an element pair by shared nodes
 and by `R0_min` whichever surface each element is listed under (`FEContactPotential::
-BuildNeighborTable`, `Update`), and the search here does the same. Between two surfaces that share
+BuildNeighborTable`, `Update`), and the search here does the same, but for a facet listed twice with
+its nodes in another order under `exclude_neighbors` 0 ([deviations.md](deviations.md), row 5d). Between two surfaces that share
 nodes the smooth form's reference-distance exclusion applies as within one. The fold written with
 two names runs as with one, in both forms (`OneSurfaceUnderTwoNamesTests` of `test_contact_in_run`
 and of `test_contact_potential`), and as in FEBio, also with `exclude_neighbors` 0 (`cp_fold_*`,
