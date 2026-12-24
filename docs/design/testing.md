@@ -171,6 +171,7 @@ of rounds, not the length of one.
 | While working | `--tier quick --domain <area>`, and the test files being changed, by name | The same |
 | After a review fix | The named files and the touched area | The same; the whole tier again only if the fix reaches shared code outside that area |
 | Once, at the final commit | `--tier comprehensive --domain <areas>` on CPU, and on a GPU for code that runs on the device; `--tier ci`; pre-commit (5 to 10 minutes) | The whole comprehensive tier on CPU and on a GPU, and the scoreboard compare on the device the change reaches, side by side (25 to 30 minutes) |
+| Before the merge | The branch contains the present `main`, with `lint` and `cpu` green at that commit (`tools/merge_pr.sh`). If source came in: the branch's areas again, comprehensive tier | The same |
 | A test that failed once and passed on a rerun | Repeat that test only | The same |
 | Sweeps, probes and timings made as evidence | Not needed | Once per series of pull requests, and again for the change that alters what is measured; a sweep of the small inputs with `tools/ab_sweep.py` (TT11) |
 | The CUDA 12 check (`gpu-cu12`) | Not needed | Only when the pinned GPU packages change, on any GPU. Cards below compute capability 7.5 are not checked per change ([compatibility](../compatibility.md#version-policy)) |
