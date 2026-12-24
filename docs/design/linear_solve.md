@@ -223,19 +223,19 @@ Test:
 
 ### Every direct back-solve is tested
 
-A solution x of M x = b, M the matrix factored, is used only if every row passes Oettli and
-Prager's componentwise backward error test, |M x - b|_i <= 1e-6 (|M| |x| + |b|)_i (`cudss.check`,
-`ROWWISE_TOL`); non-finite fails. A finite solution with a row above 1e-9 (`NEAR_TOL`) is refined
-once on the same factors and tested again; still failing, it raises `CudssNumericalError`, the
-solver is dropped and Newton cuts the step. One step of refinement makes LU row-wise stable (Skeel,
-Math. Comp. 35, 1980). FEBio's Pardiso refines once
-(`m_iparm[7] = 1`, NumCore/PardisoSolver.cpp) and refuses nothing (A27 of
-[beyond_febio.md](beyond_febio.md)). By rows, because with the matching off a matrix with a zero row
-comes back finite with a healthy normwise error. The test covers `back_solve`, `back_solve_many`,
-`solve_columns` (sensitivities, adjoint) and each substitution inside "cudss-reuse"'s GMRES, whose
-solution is held normwise against the current matrix (`KRYLOV_NORMWISE_TOL`, 1e-7); a failure there
-refactors. Perturbed pivots are counted and warned of (`CudssPivotWarning`), not refused. Tests:
-`tests/test_cudss_guard.py`.
+A solution x of M x = b, M the matrix factored, is used only if every row passes Oettli and Prager's
+componentwise backward error test, |M x - b|_i <= 1e-6 (|M| |x| + |b|)_i (`cudss.check`,
+`ROWWISE_TOL`), plus 2.2e-308 for underflow in a model at rest with no load (`UNDERFLOW`);
+non-finite fails. A finite solution with a row above 1e-9 (`NEAR_TOL`) is refined once on the same
+factors and tested again; still failing, it raises `CudssNumericalError`, the solver is dropped and
+Newton cuts the step. One step of refinement makes LU row-wise stable (Skeel, Math. Comp. 35, 1980).
+FEBio's Pardiso refines once (`m_iparm[7] = 1`, NumCore/PardisoSolver.cpp) and refuses nothing (A27
+of [beyond_febio.md](beyond_febio.md)). By rows, because with the matching off a matrix with a zero
+row comes back finite with a healthy normwise error. The test covers `back_solve`,
+`back_solve_many`, `solve_columns` (sensitivities, adjoint) and each substitution inside
+"cudss-reuse"'s GMRES, whose solution is held normwise against the current matrix
+(`KRYLOV_NORMWISE_TOL`, 1e-7); a failure there refactors. Perturbed pivots are counted and warned of
+(`CudssPivotWarning`), not refused. Tests: `tests/test_cudss_guard.py`.
 
 ### Every factored matrix is scaled first
 
