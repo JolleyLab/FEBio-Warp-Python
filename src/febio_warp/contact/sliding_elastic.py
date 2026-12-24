@@ -66,13 +66,12 @@ Different, and why
     match. The blocks couple the nodes of each primary facet with each other
     whatever the projection, so they go into the system's fixed block buffer.
 
-    The search. FEBio limits the candidates with an octree and the search
-    radius; here a facet is a candidate if its ray parameter lies within the
-    search radius on both sides, which is this code's reading of that limit
-    and not FEBio's code. The candidates come from Warp's bounding volume
-    hierarchy of the fixed target (a wp.Mesh, built once), each tried with
-    the same double precision test; `search = "all"` tries every facet
-    instead and chooses the same one.
+    The search. The candidates are those of FEBio's octree of the target
+    (contact/octree.py), which reach farther than `search_radius` ahead of a
+    point where the boxes are large. The leaves near a point are found on the
+    device with a hierarchy of their boxes, built once with the octree;
+    `search = "all"` tries every leaf instead and chooses the same facet. Of
+    facets met at the same parameter the lowest index is taken.
 
 Augmented Lagrangian (`laugon` AUGLAG or 1; `SlidingElasticAugmented`, handoff AM, part AM2)
     FESlidingElasticInterface::Augment, frictionless, one pass, `tension` 1,
@@ -132,6 +131,7 @@ from ..assembly.system import BlockTangent, State, Term
 from ..constraints.rigid_parts import fixed_rigid_nodes
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
+from .octree import Leaves, leaf_is_met, leaf_is_near
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -396,10 +396,12 @@ def _project(
     targets: wp.array(dtype=wp.vec4i),
     tol: wp.float64,
     radius: wp.float64,
-    mesh: wp.uint64,
-    face_facet: wp.array(dtype=wp.int32),
-    pieces: int,
-    pad: wp.float32,
+    leaves: wp.uint64,
+    leaf_count: int,
+    lower: wp.array(dtype=vec3d),
+    upper: wp.array(dtype=vec3d),
+    first: wp.array(dtype=wp.int32),
+    members: wp.array(dtype=wp.int32),
     hit: wp.array(dtype=wp.int32),
     where: wp.array(dtype=wp.vec2d),
 ):
@@ -419,40 +421,36 @@ def _project(
     best = int(-1)
     best_g = wp.float64(0.0)
     best_where = wp.vec2d(wp.float64(0.0), wp.float64(0.0))
-    if mesh == wp.uint64(0):
-        # Every facet of the target.
-        for k in range(targets.shape[0]):
-            ok, g, c0, c1 = _ray_facet(X, targets[k], r, nu, tol)
-            if ok == 1 and g > -radius and g < radius:
-                if best < 0 or g < best_g:  # the lowest index wins a tie: k rises
-                    best = k
-                    best_g = g
-                    best_where = wp.vec2d(c0, c1)
+    # The facets of FEBio's octree leaves near the point and on its line
+    # (contact/octree.py). Of those met above -radius the one with the
+    # smallest ray parameter is taken: there is no limit ahead of the point.
+    if leaves == wp.uint64(0):
+        # Every leaf.
+        for leaf in range(leaf_count):
+            if leaf_is_near(lower[leaf], upper[leaf], r, radius) and leaf_is_met(lower[leaf], upper[leaf], r, nu):
+                for at in range(first[leaf], first[leaf + 1]):
+                    k = members[at]
+                    ok, g, c0, c1 = _ray_facet(X, targets[k], r, nu, tol)
+                    if ok == 1 and g > -radius:
+                        if best < 0 or g < best_g or (g == best_g and k < best):
+                            best = k
+                            best_g = g
+                            best_where = wp.vec2d(c0, c1)
     else:
-        # Candidates from the bounding volume hierarchy of the target (a
-        # wp.Mesh, single precision): the part of the line within the search
-        # radius is cut into pieces and the facets whose boxes overlap the
-        # box of a piece are tried, each with the same double precision test
-        # as above. `pad` covers `search_tol` and the rounding of the boxes,
-        # so no facet that the full loop would accept is missed.
+        # The leaves a hierarchy of the grown boxes proposes.
         r32 = wp.vec3(wp.float32(r[0]), wp.float32(r[1]), wp.float32(r[2]))
-        n32 = wp.vec3(wp.float32(nu[0]), wp.float32(nu[1]), wp.float32(nu[2]))
-        rad32 = wp.float32(radius)
-        step = wp.float32(2.0) * rad32 / wp.float32(pieces)
-        margin = wp.vec3(pad, pad, pad)
-        for piece in range(pieces):
-            a = r32 + (-rad32 + step * wp.float32(piece)) * n32
-            b = a + step * n32
-            query = wp.mesh_query_aabb(mesh, wp.min(a, b) - margin, wp.max(a, b) + margin)
-            face = int(0)
-            while wp.mesh_query_aabb_next(query, face):
-                k = face_facet[face]
-                ok, g, c0, c1 = _ray_facet(X, targets[k], r, nu, tol)
-                if ok == 1 and g > -radius and g < radius:
-                    if best < 0 or g < best_g or (g == best_g and k < best):
-                        best = k
-                        best_g = g
-                        best_where = wp.vec2d(c0, c1)
+        query = wp.bvh_query_aabb(leaves, r32, r32)
+        leaf = int(0)
+        while wp.bvh_query_next(query, leaf):
+            if leaf_is_near(lower[leaf], upper[leaf], r, radius) and leaf_is_met(lower[leaf], upper[leaf], r, nu):
+                for at in range(first[leaf], first[leaf + 1]):
+                    k = members[at]
+                    ok, g, c0, c1 = _ray_facet(X, targets[k], r, nu, tol)
+                    if ok == 1 and g > -radius:
+                        if best < 0 or g < best_g or (g == best_g and k < best):
+                            best = k
+                            best_g = g
+                            best_where = wp.vec2d(c0, c1)
     hit[4 * f + j] = best
     where[4 * f + j] = best_where
 
@@ -682,32 +680,9 @@ class SlidingElastic(Term):
         self.X = wp.array(X, dtype=vec3d, device=device)
         self.facets = wp.array(facets, dtype=wp.vec4i, device=device)
         self.targets = wp.array(targets, dtype=wp.vec4i, device=device)
-        #: How candidates for a lost projection are found: "bvh" (a wp.Mesh
-        #: of the fixed target, built once) or "all" (every facet). Both
-        #: apply the same test and choose the same facet.
+        #: How the octree leaves near a point are found: "bvh" (a hierarchy
+        #: of their boxes) or "all" (every leaf). Both choose the same facet.
         self.search = "bvh"
-        # The target as triangles for the hierarchy: a quad4 gives its two
-        # triangles 0-1-3 and 2-3-1 (as IntersectQuad splits it), each
-        # pointing back to its facet.
-        triangles, face_facet, longest = [], [], 0.0
-        for k, facet in enumerate(targets):
-            corners = X[facet[facet >= 0]]
-            longest = max(longest, float(np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1).max()))
-            for tri in [facet[:3]] if facet[3] < 0 else [facet[[0, 1, 3]], facet[[2, 3, 1]]]:
-                triangles.append(tri)
-                face_facet.append(k)
-        used = np.unique(np.array(triangles))
-        local = np.full(self.n, -1, dtype=np.int32)
-        local[used] = np.arange(len(used), dtype=np.int32)
-        self._mesh = wp.Mesh(
-            points=wp.array(X[used].astype(np.float32), dtype=wp.vec3, device=device),
-            indices=wp.array(local[np.array(triangles)].ravel(), dtype=wp.int32, device=device),
-        )
-        self._face_facet = wp.array(np.array(face_facet, dtype=np.int32), dtype=wp.int32, device=device)
-        # A quad4 is a bilinear patch, which bulges out of its two triangles
-        # by at most a quarter of its warp; half the longest edge bounds that
-        # and the tolerance band together, generously.
-        self._longest = longest
         self.H = wp.array(_H, dtype=wp.vec4d, device=device)
         self.Gr = wp.array(_GR, dtype=wp.vec4d, device=device)
         self.Gs = wp.array(_GS, dtype=wp.vec4d, device=device)
@@ -717,8 +692,8 @@ class SlidingElastic(Term):
         self.sign = -1.0 if int(float(record.get("flip_primary", 0))) else 1.0
         self.search_tol = float(record.get("search_tol", 0.01))
         self.search_radius = float(record.get("search_radius", 1.0))
-        # Pieces of the search line: each about as long as a target facet.
-        self.search_pieces = int(np.clip(np.ceil(2.0 * self.search_radius / max(longest, 1e-12)), 1, 64))
+        # The target does not move, so its octree is built once.
+        self.leaves = Leaves(X, targets, self.search_tol, self.search_radius, device)
         self.tension = int(float(record.get("tension", 0)))
         self.hit = wp.full(4 * self.count, -1, dtype=wp.int32, device=device)
         # Facet coordinates of each projection: where a quad4 target is met.
@@ -757,10 +732,12 @@ class SlidingElastic(Term):
                 self.targets,
                 self.search_tol,
                 self.search_radius,
-                self._mesh.id if self.search == "bvh" else 0,
-                self._face_facet,
-                self.search_pieces,
-                (self.search_tol + 0.5) * self._longest,
+                self.leaves.id if self.search == "bvh" else 0,
+                self.leaves.count,
+                self.leaves.lower,
+                self.leaves.upper,
+                self.leaves.first,
+                self.leaves.members,
             ],
             outputs=[self.hit, self.where],
             device=self.device,

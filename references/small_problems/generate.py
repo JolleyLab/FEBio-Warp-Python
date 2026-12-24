@@ -4366,6 +4366,10 @@ def main() -> None:
     from generate_contact_names import cases as contact_names_cases
 
     cases.update(contact_names_cases())
+    # A target farther away than `search_radius` (generate_search_radius.py).
+    from generate_search_radius import cases as search_radius_cases
+
+    cases.update(search_radius_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

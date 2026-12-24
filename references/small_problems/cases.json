@@ -2395,6 +2395,36 @@
   ]
  },
  {
+  "case": "se_short_radius",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "search_radius"
+  ]
+ },
+ {
+  "case": "se_short_radius_quad",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "search_radius",
+   "quad4 target"
+  ]
+ },
+ {
+  "case": "se_short_radius_flipped",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "search_radius",
+   "flip_primary",
+   "flip_secondary"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

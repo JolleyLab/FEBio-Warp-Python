@@ -110,6 +110,7 @@ DOMAINS = {
         "test_closest_point.py",
         "test_contact_element_pairs.py",
         "test_contact_names.py",
+        "test_search_radius.py",
         "test_contact_febio_dev.py",
         "test_contact_from_model.py",
         "test_contact_moved_rigid.py",
