@@ -250,6 +250,7 @@
   "FEElasticShellDomain::UpdateElementStress",
   "FEElasticSolidDomain::BodyForce",
   "FEElasticSolidDomain::BodyForceStiffness",
+  "FEElasticSolidDomain::ElementInternalForce",
   "FEElasticSolidDomain::MassMatrix",
   "FEElasticSolidDomain::UpdateElementStress",
   "FEElemElemList::Create",

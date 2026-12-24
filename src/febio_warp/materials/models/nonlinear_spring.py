@@ -97,6 +97,9 @@ def make_point_function(n_points: int, extend: str = "extrapolate", offset: int 
 
     @wp.func
     def value_and_slope(s: Any, p: Any):
+        """f and the slope of the segment that holds s. Beyond the ends: the end
+        segment carried on, or with "constant" the end value and slope 0.
+        FEBio's slope is a finite difference (deviations.md, row 4)."""
         zero = s.dtype(0.0)
         # Active segment: the last one whose left end is not beyond s, or the
         # first segment when s lies before the first point. Chosen with
@@ -195,6 +198,8 @@ def _math_node(node):
 
 
 def _math_binary(op, a, b, exponent_is_constant):
+    """The Warp function s -> (value, derivative) of `a op b`, by the sum,
+    product, quotient and power rules."""
     if op is ast.Add:
 
         @wp.func
@@ -254,6 +259,8 @@ def _math_binary(op, a, b, exponent_is_constant):
 
 
 def _math_call(name, a):
+    """The Warp function s -> (value, derivative) of name(a(s)), by the chain
+    rule. "ln" is the natural logarithm and "log" base 10, as in FEBio."""
     one = 1.0
     if name == "exp":
 
@@ -416,6 +423,9 @@ def make_spring_function(model: UniaxialModel):
 
     @wp.func
     def force_and_stiffness(r0: Any, rt: Any, p: Any):
+        """FENonlinearSpringMaterial::Force and ::Stiffness: F e, the internal
+        force on the second node, positive in tension; its derivative
+        K = (E - F/l) e (x) e + (F/l) 1 with E = dF/dl; and the measure s."""
         zero = r0.dtype(0.0)
         one = r0.dtype(1.0)
         L0 = wp.length(r0)

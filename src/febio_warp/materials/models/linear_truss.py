@@ -164,6 +164,10 @@ def make_truss_function(model: UniaxialModel = LINEAR_TRUSS):
 
     @wp.func
     def force_and_stiffness(r0: Any, rt: Any, area: Any, p: Any):
+        """The internal force +T n on the second node, positive in tension
+        (FELinearTrussDomain::ElementInternalForces writes the residual, -T n
+        there), its derivative with respect to rt (ElementStiffness, without its
+        alpha_f), and the Kirchhoff stress tau."""
         zero = r0.dtype(0.0)
         two = r0.dtype(2.0)
         L = wp.length(r0)

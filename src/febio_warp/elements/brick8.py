@@ -239,6 +239,10 @@ def make_brick_kernel(material):
         sigma: wp.array2d(dtype=wp.mat33d),  # (E, Q) Cauchy stress
         status: wp.array(dtype=wp.int32),  # (E,)
     ):
+        """Internal force fe = +int sigma grad N_i dv, its derivative ke and the
+        Cauchy stress of one element (module docstring).
+        FEElasticSolidDomain::ElementInternalForce accumulates -fe. FEBio's rule
+        for J <= 0 is a status here, not an exception."""
         e = wp.tid()
         nn = X.shape[1]
         nq = gw.shape[0]
