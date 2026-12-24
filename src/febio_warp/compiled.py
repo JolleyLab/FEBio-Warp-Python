@@ -652,7 +652,7 @@ def inspect(
                 # when the interface is activated (it calls Update). The term
                 # against a fixed rigid target projects in every update, the
                 # first of its step included, and was compared with FEBio
-                # declared in step 2 (se_al_two_steps, December 2026); the
+                # declared in step 2 (se_al_two_steps); the
                 # term between two surfaces that move was not
                 # (docs/design/steps.md, section 9).
                 status = NOT_SUPPORTED

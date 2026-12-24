@@ -4,8 +4,8 @@
 
 FEBio's `sticky` interface with `laugon` PENALTY, compared with FEBio 4.13.0
 on stored cases and on one input of FEBio's test suite (tests/test_sticky.py);
-with `laugon` AUGLAG (`StickyAugmented`, December 2026), compared with FEBio
-develop on stored cases (tests/test_sticky_auglag.py).
+with `laugon` AUGLAG (`StickyAugmented`), compared with FEBio develop on
+stored cases (tests/test_sticky_auglag.py).
 Design note: docs/design/contact.md, "Sticky contact" and "Sticky contact by
 augmented Lagrangian".
 

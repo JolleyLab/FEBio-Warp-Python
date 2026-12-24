@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Starting from a given state: solving again after a parameter change.
 
-TEMPLATE (restart draft, November 2026). Structure for discussion, not final.
 Design note: docs/design/restart.md.
 
 FEBio counterpart

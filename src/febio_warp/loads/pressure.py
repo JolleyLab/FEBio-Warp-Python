@@ -1,7 +1,5 @@
 """Pressure on a surface, as a term.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     FEPressureLoad (surface_load type "pressure"), integrated by
     FESurface::LoadVector and FESurface::LoadStiffness.

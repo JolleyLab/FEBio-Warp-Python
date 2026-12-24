@@ -18,7 +18,7 @@ Different, and why
     read or written; its layout follows FEBio's classes and is not, to our
     knowledge, documented apart from the source (decision RS6).
 
-Version 2 (December 2026; restart.md, RS6 and D8)
+Version 2 (restart.md, RS6 and D8)
     The file knows the structure it was written for: `structure`, a sha256
     over what a State must fit, with the parts it was taken from, so that
     `read_state` refuses a State of another mesh by naming the first thing

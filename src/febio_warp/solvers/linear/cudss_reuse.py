@@ -1,6 +1,5 @@
 """cuDSS with a pattern that only grows, and factors reused across solves.
 
-TEMPLATE (linear solve draft, November 2026). Structure for discussion, not final.
 Design note: docs/design/linear_solve.md, section 6. It stands beside cudss.py
 and changes nothing there. Optional, as cudss.py is: it needs nvmath-python,
 CuPy and a CUDA device.
@@ -80,10 +79,10 @@ MAX_INNER = 12
 #: RTOL sqrt(N) (||r||_inf <= ||r||_2 <= RTOL ||b||_2 <= RTOL sqrt(N)
 #: ||b||_inf), so 1e-7 refuses none for N up to 1e6; what it catches is a
 #: solution whose true residual differs from GMRES's recurrence for it.
-#: Measured (December 19, 2026, cuDSS 1.0.0, Quadro RTX
-#: 8000): 1,391 Krylov solutions of seven healthy runs ("cudss-reuse",
-#: `febio_warp` preset: tv_small_deploy and its short form, mc_clip_d,
-#: ou_rigid_lock and three valve closures) gave 2.4e-12 to 1.0e-10 normwise,
+#: Measured (cuDSS 1.0.0, Quadro RTX 8000): 1,391 Krylov solutions of seven
+#: healthy runs ("cudss-reuse", `febio_warp` preset: tv_small_deploy and its
+#: short form, mc_clip_d, ou_rigid_lock and three valve closures) gave 2.4e-12
+#: to 1.0e-10 normwise,
 #: and up to 0.997 row-wise. Each substitution inside the Krylov solve is a
 #: direct back-solve and passes cudss.check against the matrix factored.
 KRYLOV_NORMWISE_TOL = 1.0e-7

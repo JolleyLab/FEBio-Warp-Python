@@ -19,10 +19,9 @@ The rule (issue 70, with Steve Maas). An existing FEBio input is run as
 FEBio would run it: a default differs from FEBio's value only where the
 input is silent, the converged solution is the same, and the difference was
 measured and written down (docs/design/deviations.md, "Defaults, and
-FEBio's value for each"). Since December 2, 2026 no default does: the two
-that did, the exact tangents of mass damping and of the slide-line, are
-FEBio's own since its commits 95263fa and e71ed38 (develop, December 1,
-2026, after 4.13.0). FEBio 4.13.0, which the stored references were made
+FEBio's value for each"). No default does: the exact tangents
+of mass damping and of the slide-line are FEBio's own since its commits
+95263fa and e71ed38 (develop, after 4.13.0). FEBio 4.13.0, which the stored references were made
 with, has the earlier forms; they stay as the values "febio-4.13", and
 FEBIO_4_13 (`--preset febio_4_13`) asks for them, to follow the iteration
 counts of those references. A formulation that differs substantially has a

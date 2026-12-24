@@ -24,7 +24,7 @@ version is pinned exactly (pyproject.toml) and why this module is the only
 one that reads them or imports `nvmath.bindings.cudss`: a change there is a
 change in this file.
 
-Measured here (December 2026, nvmath-python 1.0.1, cuDSS 0.8.0.10, Quadro RTX
+Measured here (nvmath-python 1.0.1, cuDSS 0.8.0.10, Quadro RTX
 8000): factors of a solver made for one vector solve 1, 8 and 256 columns
 in one call to the accuracy of column-by-column solves
 (tests/test_cudss_reuse.py).

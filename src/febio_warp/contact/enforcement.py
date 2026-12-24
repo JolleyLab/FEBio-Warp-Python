@@ -6,9 +6,8 @@ convention, internal plus contact minus external: the contact residual is
 +dE_c/dx, the negative of the repulsive nodal force.
 
 State is a ``wp.array(dtype=wp.vec3d)`` of nodal positions. The potential has no
-history, so ``commit`` and ``rollback`` do nothing; they exist so that a
-frictional law (``sliding.py``, planned) can slot in behind the same interface
-with a committed footprint and slip state.
+history, so ``commit`` and ``rollback`` do nothing. The laws with a history
+(sliding with friction, sticky) are terms of a run, listed in interface.py.
 
 Pair selection is explicit: call ``update_pairs(state)`` once per Newton
 iteration (or per step, for a frozen-pairing adjoint), then ``residual`` and

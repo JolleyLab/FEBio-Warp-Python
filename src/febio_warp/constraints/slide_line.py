@@ -46,7 +46,7 @@ The tangent, and where it differs
     differs at an end of the secondary line (it keeps the projector across
     the segment where the true stiffness is isotropic), when the secondary
     line moves (the d terms), and with a multiplier. FEBio's commit e71ed38
-    (develop, December 1, 2026) replaced it with the linearization of the
+    (develop, after 4.13.0) replaced it with the linearization of the
     force, and FEBio at that commit takes the iterations of the exact
     tangent here on the three stored cases (47 where 4.13.0 takes 105 or
     111; docs/design/shape_enforcement.md). `SlideLine.tangent` selects
@@ -60,7 +60,7 @@ Different, and why
     they form a matrix of their own (`contact_matrix`) which the system adds
     to the structural matrix; the structural pattern stays fixed.
 
-Augmented Lagrangian (`laugon` AUGLAG or 1; `SlideLineAugmented`, handoff AM, part AM3)
+Augmented Lagrangian (`laugon` AUGLAG or 1; `SlideLineAugmented`)
     FESlideLineConstraint::Augment, read at e4df3f8 and the same at e71ed38
     and develop 101d2b0 (docs/design/shape_enforcement.md, section 3). The
     multiplier Lm of each primary node, zero at the start, is in the force
@@ -497,7 +497,7 @@ class SlideLineAugmented(SlideLine):
         device: The Warp device.
     """
 
-    #: Gradients with multipliers are not built (handoff AM, part AM6).
+    #: Gradients with multipliers are not built.
     adjoint_ready = False
     adjoint_refusal = (
         "augmented Lagrangian enforcement: gradients with multipliers are not designed yet "
