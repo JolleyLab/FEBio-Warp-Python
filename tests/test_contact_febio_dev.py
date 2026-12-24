@@ -25,7 +25,11 @@ with contact (the fold: 106 against 101; vl_fold_truss_chords: 260 against
 gated beyond that. The edge-to-surface inputs agree to 2e-12 with FEBio's
 iterations in every step: `bk_edge_on_plate` (R0_min 0), and its copy with
 R0_min 0.65, where FEBio develop compares the distance with R0_min per
-element pair (4.13.0 compared its square). No input of the
+element pair (4.13.0 compared its square). `bk_contact_potential_r0_min` is of FEBio
+develop at 32f11dd1: since its commit f1a2b86 a contact potential between
+surfaces leaves out each point pair closer than R0_min in the reference
+configuration, not only element pairs; the other references are the same in
+that build. No input of the
 FEBio test suite has an edge-to-surface contact potential.
 """
 
@@ -59,18 +63,23 @@ DEV = {
     "vo_fold_with_chords": (1e-7, None, 101),
     "bk_edge_on_plate": (1e-10, None, 35),
     "bk_edge_on_plate_r0_min": (1e-10, None, 36),
+    "bk_contact_potential_r0_min": (1e-10, None, 39),
 }
+#: The commit of the build of a reference, where it is not a2a2bdac.
+BUILDS = {"bk_contact_potential_r0_min": "32f11dd1"}
 #: The block inputs, whose iterations equal FEBio develop's in every step.
 SAME_ITERATIONS = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "bk_contact_potential_ramped_kc",
-                   "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min")  # fmt: skip
-QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords", "bk_edge_on_plate_r0_min")
+                   "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min",
+                   "bk_contact_potential_r0_min")  # fmt: skip
+QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords", "bk_edge_on_plate_r0_min",
+         "bk_contact_potential_r0_min")  # fmt: skip
 
 
 def compare(test, case):
     """Run `case` with FEBio's value in every area and compare every record
     of FEBio develop's log, at every time. Returns the results."""
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
-    test.assertIn("a2a2bdac", ref["febio"]["build"])
+    test.assertIn(BUILDS.get(case, "a2a2bdac"), ref["febio"]["build"])
     model = read_feb(CASES / ref["input"])
     system = build_system(model, device=DEVICE, **FEBIO)
     test.assertEqual(system.choices["contact"], "febio-dev")

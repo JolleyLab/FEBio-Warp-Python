@@ -10,8 +10,9 @@ e1 and one m of e2 have
     |x_n - x_m| < R_out,  |e . n_n| >= w_tol,  |X_n - X_m| >= R0_min,
 
 with e the unit vector between them and n_n the current normal at the point
-of e1. Every point pair of an active element pair is then summed, with no
-test of its own.
+of e1. Every point pair of an active element pair is then summed, in FEBio
+4.13.0 with no test of its own; FEBio develop since its commit f1a2b86 leaves
+out a point pair with |X_n - X_m| < R0_min (`gate_points`).
 
 Here: a pair of facets built by hand, where some point pairs pass the normal
 test and others fail, so that the rule per element pair and the rule per
@@ -50,7 +51,7 @@ def facet_tables(points):
     return facet, table
 
 
-def potential(nodes, points, same, w_tol, r0_min=0.0, element_pairs=True, exclusion="neighbors"):
+def potential(nodes, points, same, w_tol, r0_min=0.0, element_pairs=True, exclusion="neighbors", gate_points=False):
     """The law with FEBio's current weights, with or without the element rule."""
     pair_class = np.array([[0]]) if same else np.array([[-1, 0], [0, -1]])
     by_element = dict(scale=1.0) if element_pairs else dict(scale=2.0 if same else 1.0)
@@ -59,6 +60,7 @@ def potential(nodes, points, same, w_tol, r0_min=0.0, element_pairs=True, exclus
     if element_pairs:
         facet, table = facet_tables(points)
         extra["element_gate"] = (facet, table, r0_min, 0)
+        extra["gate_points"] = gate_points
     else:
         extra["r_cross"] = r0_min
     return ContactPotential(
@@ -75,9 +77,10 @@ def pairs_and_counts(contact, nodes):
     return {tuple(p): int(on) for p, on in zip(pairs.tolist(), s.pair_on.numpy()[: len(pairs)])}
 
 
-def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True):
+def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True, gate_points=False):
     """Nodal forces by FEBio's loops, on the host: Update (the active
-    elements of every primary element), then LoadVector with ElementForce."""
+    elements of every primary element), then LoadVector with ElementForce,
+    which skips a point pair within R0_min with `gate_points`."""
     facet, table = facet_tables(points)
     X = nodes[points.pt_nodes]  # (points, 4, 3); here the reference is the current configuration
     x = np.einsum("pa,pai->pi", points.pt_w, X)
@@ -118,6 +121,8 @@ def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True):
                 for m in table[e2]:
                     d = x[n] - x[m]
                     r = np.linalg.norm(d)
+                    if gate_points and r < r0_min:
+                        continue
                     F = d / r * derive(r) * Jw[n] * Jw[m]
                     np.add.at(forces, points.pt_nodes[n], points.pt_w[n][:, None] * F)
                     np.add.at(forces, points.pt_nodes[m], -points.pt_w[m][:, None] * F)
@@ -224,6 +229,9 @@ class HandBuiltPairTests(unittest.TestCase):
         self.assertGreater(len(by_point), 0)
         self.assertGreater(len(by_element), len(by_point))
         self.assertTrue(all(on == 1 for on in by_element.values()))
+        # FEBio develop: the element pair is active and the near pairs are left out.
+        both = pairs_and_counts(potential(nodes, points, False, 0.0, r0_min=0.7, gate_points=True), nodes)
+        self.assertEqual({pair for pair, on in both.items() if on}, set(by_point))
 
 
 class SelfContactCountTests(unittest.TestCase):
@@ -269,12 +277,12 @@ class ForceTests(unittest.TestCase):
             [quad_facet_points(index[:half], nodes, body=0), quad_facet_points(index[half:], nodes, body=1)]
         )
 
-    def check(self, same, w_tol, r0_min):
+    def check(self, same, w_tol, r0_min, gate_points=False):
         for seed in range(3):
             with self.subTest(seed=seed):
                 nodes, points = self.random_facets(seed, 8, same)
-                expected, active = febio_forces(nodes, points, same, w_tol, r0_min)
-                ours = our_forces(potential(nodes, points, same, w_tol, r0_min), nodes)
+                expected, active = febio_forces(nodes, points, same, w_tol, r0_min, gate_points=gate_points)
+                ours = our_forces(potential(nodes, points, same, w_tol, r0_min, gate_points=gate_points), nodes)
                 self.assertGreater(abs(expected).max(), 0.0)
                 np.testing.assert_allclose(ours, expected, rtol=0, atol=1e-12 * abs(expected).max())
                 if w_tol > 0.0:
@@ -290,6 +298,16 @@ class ForceTests(unittest.TestCase):
 
     def test_with_a_reference_distance(self):
         self.check(True, 0.3, 0.45)
+
+    def test_with_a_reference_distance_per_point_pair_too(self):
+        """FEBio develop since f1a2b86, on two surfaces and on one, and not
+        the forces of 4.13.0 on the same facets."""
+        self.check(True, 0.3, 0.45, gate_points=True)
+        self.check(False, 0.3, 0.45, gate_points=True)
+        nodes, points = self.random_facets(0, 8, True)
+        with_points = our_forces(potential(nodes, points, True, 0.3, 0.45, gate_points=True), nodes)
+        without = our_forces(potential(nodes, points, True, 0.3, 0.45), nodes)
+        self.assertGreater(abs(with_points - without).max(), 1e-3 * abs(without).max())
 
     def test_without_the_tests_the_two_rules_are_one(self):
         """w_tol 0 and R0_min 0: every element pair with a point pair in

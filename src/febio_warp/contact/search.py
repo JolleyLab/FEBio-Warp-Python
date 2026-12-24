@@ -416,6 +416,7 @@ def flag_pairs_by_element(
     facet: wp.array(dtype=int),
     facet_points: wp.array2d(dtype=int),
     primary_body: int,
+    point_r0_min: f64,
     pair_on: wp.array(dtype=int),
 ):
     """pair_on[k] = the number of times FEBio sums the point pair k: once for
@@ -424,8 +425,11 @@ def flag_pairs_by_element(
 
     FEContactPotential::LoadVector and StiffnessMatrix go over the elements
     of the primary surface and, for each, over its active elements, and sum
-    every point pair of the two elements (ElementForce: all those within
-    R_out, with no test of their own). Between two surfaces a point pair is
+    every point pair of the two elements within R_out (ElementForce,
+    ElementStiffness). In FEBio 4.13.0 a point pair has no test of its own;
+    FEBio develop since f1a2b86 skips one closer than R0_min in the
+    reference configuration, which is `point_r0_min` above zero here.
+    Between two surfaces a point pair is
     therefore summed once or not at all. Where one surface is both primary
     and secondary, element e1 may have e2 active, e2 may have e1 active, or
     both, each by the normals of its own points: the pair is summed 0, 1 or
@@ -437,6 +441,8 @@ def flag_pairs_by_element(
     j = pairs[k][1]
     c = pair_class[body[i], body[j]]
     on = int(0)
+    if point_r0_min > f64(0.0) and wp.length(ref_pts[i] - ref_pts[j]) < point_r0_min:
+        c = -1
     if c >= 0:
         if body[i] == primary_body:
             on += element_reaches(i, j, pts, normals, ref_pts, facet, facet_points, r_out[c], w_tol, r0_min)
@@ -483,6 +489,7 @@ class PairSearch:
         skin: float = 0.0,
         r_cross: float = 0.0,
         element_gate: tuple | None = None,
+        gate_points: bool = False,
     ):
         self.points = points
         self.device = device
@@ -510,6 +517,9 @@ class PairSearch:
         #: says how often each is summed. Without it the two tests are made
         #: per point pair (module notes).
         self.element_gate = element_gate is not None
+        #: With `element_gate`: whether R0_min is a test of each point pair
+        #: of an active element pair as well (`flag_pairs_by_element`).
+        self.gate_points = bool(gate_points)
         if self.element_gate:
             point_facet, facet_points, r0_min, primary_body = element_gate
             self.point_facet = wp.array(np.asarray(point_facet, dtype=np.int32), dtype=int, device=device)
@@ -711,6 +721,7 @@ class PairSearch:
                     self.point_facet,
                     self.facet_points,
                     self.primary_body,
+                    f64(self.gate_r0_min if self.gate_points else 0.0),
                 ],
                 outputs=[self.pair_on],
                 device=self.device,
