@@ -499,7 +499,7 @@ FEBIO = {c.argument: c.febio for c in CHOICES}
 #: FEBio's behavior as of 4.13.0 (the pinned reference build, commit e4df3f8),
 #: where FEBio has changed since: the stiffness of mass damping and of the
 #: slide-line as they were before FEBio's commits 95263fa and e71ed38. A
-#: material is the same with every preset: Arruda-Boyce has the coefficients
+#: material's law is the same with every preset: Arruda-Boyce has the coefficients
 #: FEBio corrected in 2be6e71 (docs/design/deviations.md, row 8ab). What a
 #: comparison of iteration counts with a stored reference asks for:
 #: build_system(model, **FEBIO_4_13), `--preset febio_4_13`.
