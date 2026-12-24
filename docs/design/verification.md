@@ -86,8 +86,9 @@ not `counts` (`di03`, `mi31`, `sh58`, `sh52`; `sh05` on a GPU) is in section 5 a
 `bt04` differs as far as [beams.md](beams.md), section 9, says it can be held. `ms04` differs on the
 scoreboard only: the suite's norm counts a rigid body's translation from the start of the step, and
 the test compares it so ([rigid_bodies.md](rigid_bodies.md), section 13; [deviations.md](deviations.md),
-row 8r). `ma61` takes 199 iterations against FEBio's 195 with the norm 1.4e-6 from FEBio's; the
-cause is not known.
+row 8r). `ma61` takes 199 iterations against FEBio 4.13.0's 195 with the norm 1.4e-6 from its value:
+4.13.0 has another Yeoh tangent. FEBio develop from `ac168ad` takes 199 and gives our norm
+([deviations.md](deviations.md), row 8i).
 
 The scoreboard is a tool for the working loop; the lists in the tests are the record of what is
 verified (section 6).
