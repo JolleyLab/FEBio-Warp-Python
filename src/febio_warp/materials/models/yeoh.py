@@ -14,14 +14,13 @@ volumetric.py and the bulk modulus k does not enter the functions here.
 Parameters follow FEBio: c1 .. c6 [pressure] and k [pressure]. A term an
 input leaves out is zero.
 
-One difference from FEBio, in the tangent only
-    FEYeoh::DevTangent starts from (2 / J) W11 dyad1s(b~), with
-    W11 = d2W/dI1~^2, before the deviatoric projection. The derivative of
-    FEYeoh::DevStress has 4 / J there (as FEMooneyRivlin, FEVerondaWestmann
-    and FEArrudaBoyce have for the same term). The tangent here is the
-    derivative of the stress, which the adjoint needs, so a run with c2 ..
-    c6 not all zero can take other iterations than FEBio; what it converges
-    to is the same (docs/design/deviations.md).
+The tangent, and FEBio 4.13.0
+    The tangent is the derivative of FEYeoh::DevStress. It starts from
+    (4 / J) W11 dyad1s(b~), with W11 = d2W/dI1~^2, before the deviatoric
+    projection, as FEYeoh::DevTangent does since FEBio's commit ac168ad.
+    FEBio 4.13.0 has 2 / J there, so a run with c2 .. c6 not all zero can
+    take other iterations than 4.13.0; what it converges to is the same
+    (docs/design/deviations.md).
 """
 
 from typing import Any

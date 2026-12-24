@@ -310,9 +310,10 @@ class ParameterRangeTests(unittest.TestCase):
 
     def test_ranges_follow_febio(self):
         neo = model_api.get("neo_hookean")
-        neo.pack(E=1.0, v=-1.0)  # FE_RANGE_RIGHT_OPEN(-1, 0.5): -1 is allowed
+        neo.pack(E=1.0, v=-0.99)
         for bad in (
             dict(E=0.0, v=0.3),
+            dict(E=1.0, v=-1.0),  # FE_RANGE_OPEN(-1, 0.5)
             dict(E=1.0, v=0.5),
             dict(E=1.0, v=0.6),
             dict(E=float("nan"), v=0.3),
@@ -325,6 +326,15 @@ class ParameterRangeTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             hgo.pack(**{**good, "kappa": 0.4})
         self.assertIn("kappa", str(caught.exception))
+        # The ranges FEBio develop closed after 4.13.0; k2 = 0 stays for the unconstrained HGO.
+        hgo.pack(**{**good, "k2": 0.0})
+        for name, values in (
+            ("isotropic_elastic", dict(E=1.0, v=-1.0)),
+            ("hgo_uncoupled", {**good, "k2": 0.0}),
+            ("coupled_veronda_westmann", dict(c1=1.0, c2=0.0, k=10.0)),
+        ):
+            with self.subTest(name), self.assertRaises(ValueError):
+                model_api.get(name).pack(**values)
 
     def test_ranges_carry_into_mixtures(self):
         mix = solid_mixture(

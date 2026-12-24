@@ -326,10 +326,10 @@ def arruda_boyce(F, mu, N, k, febio_4_13=False):
 def yeoh(F, k, febio_tangent=False, **c):
     """FEYeoh::DevStress and ::DevTangent (the deviatoric part; k is not used).
 
-    FEBio's tangent starts from dyad1s(b~) * (2 W11 / J); the derivative of
-    its stress has 4 W11 / J there. `febio_tangent=True` gives FEBio's line
-    as written, and the default the derivative, which the model implements
-    (docs/design/deviations.md)."""
+    The tangent of FEBio 4.13.0 starts from dyad1s(b~) * (2 W11 / J); the
+    derivative of the stress has 4 W11 / J there, and so has FEBio develop.
+    `febio_tangent=True` gives the line of 4.13.0, and the default the
+    derivative, which the model implements (docs/design/deviations.md)."""
     c = [c[f"c{i}"] for i in range(1, 7)]
     J = np.linalg.det(F)
     B = J ** (-2.0 / 3.0) * (F @ F.T)

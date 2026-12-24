@@ -31,7 +31,7 @@ from ..voigt import add_identity4s, add_identity_dyad, zeros66
 # isotropic_elastic.py, which declares the same two parameters.
 ELASTIC_CONSTANT_RANGES = (
     ParamRange("E", low=0.0, low_closed=False),
-    ParamRange("v", low=-1.0, high=0.5, low_closed=True, high_closed=False),
+    ParamRange("v", low=-1.0, high=0.5, low_closed=False, high_closed=False),
 )
 
 
@@ -124,7 +124,8 @@ NEO_HOOKEAN = register(
         cauchy=cauchy,
         spatial_tangent_action=spatial_tangent_action,
         stress_and_tangent=stress_and_tangent,
-        # FENeoHookean.cpp: E uses FE_RANGE_GREATER(0), v uses FE_RANGE_RIGHT_OPEN(-1, 0.5).
+        # FENeoHookean.cpp: E uses FE_RANGE_GREATER(0), v uses FE_RANGE_OPEN(-1, 0.5)
+        # (FEBio 4.13.0 also admits v = -1, where the Lame constants divide by zero).
         param_ranges=ELASTIC_CONSTANT_RANGES,
         source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FENeoHookean.cpp",
     )

@@ -241,12 +241,11 @@ pointer path has not been run (T9).
 
 ### 4.1 Where the derivative is kept
 
-- **`Yeoh`'s tangent** ([deviations.md](deviations.md), row 8i). `FEYeoh::DevTangent` starts from
-  (2 W11 / J) dyad1s(b~), where the derivative of `FEYeoh::DevStress` has 4 W11 / J, as
-  `FEMooneyRivlin`, `FEVerondaWestmann` and `FEArrudaBoyce` have. The model keeps the derivative.
-  FEBio's logged tangent equals it plus exactly that difference (`mp_yeoh_uniaxial`,
-  `mp_yeoh_general`); the stress is FEBio's. A run with c2 to c6 not all zero can take other
-  iterations and converges to the same.
+- **`Yeoh`'s tangent** ([deviations.md](deviations.md), row 8i) is the derivative of
+  `FEYeoh::DevStress`, and FEBio develop's since `ac168ad`. FEBio 4.13.0 has half the term in W11;
+  its logged tangent equals the one here plus exactly that difference. The preset `febio_4_13`
+  keeps the derivative, so there a run with c2 to c6 not all zero can take other iterations and
+  converges to the same.
 - **`Ogden`'s eigenvalues** (row 8h). FEBio sets two eigenvalues of b equal when closer than 1e-12
   (`FEOgdenMaterial::EigenValues`). Here the tangent takes its branch on the corrected values, and
   stress and energy use the computed ones, since a corrected value sends the adjoint of one
