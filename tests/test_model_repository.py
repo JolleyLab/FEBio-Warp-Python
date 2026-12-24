@@ -32,6 +32,9 @@ cuDSS the "direct" solve is SciPy's sparse LU on one CPU core and the same
 run takes about 18 minutes on that GPU and 34 on CPU (FEBio: 2 hours 42
 minutes on one thread), which is why the test does not run that way. It
 prints a line every 50 time steps.
+
+A second reference for the same input, from FEBio develop at 32f11dd1 (MKL
+Pardiso, 8 threads), is compared with the preset of this code.
 """
 
 import hashlib
@@ -198,6 +201,38 @@ class Project153(unittest.TestCase):
         for part, values in ref["axial_force"].items():
             self.assertGreater(max(values), 100.0)
             self.assertLess(found["axial_force"][part], 1e-2, part)
+
+    @all_tier("Parametric_Mitral of project 153 against FEBio develop, on the preset of this code: about 70 s on a GPU")
+    @unittest.skipUnless(
+        wp.get_device(DEVICE).is_cuda and HAVE_CUDSS,
+        "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N",
+    )
+    def test_parametric_mitral_on_the_preset_against_febio_develop(self):
+        """How close the preset comes to FEBio's result on a whole valve.
+
+        The two contact models differ, so the counts are not compared and
+        the tolerances allow for the smooth form's difference. Measured on
+        a Quadro RTX 8000 (130 steps): displacement 0.41 percent of the
+        largest at the nodes of the reference, 0.05 and 0.01 percent in the
+        largest and the root mean square over all nodes; chord force 0.63
+        and 0.32 percent of the largest of each part. The reference and the
+        one from FEBio 4.13.0 differ by 0.07, 0.41 and 0.07 percent.
+        """
+        path = project_file(153, "Parametric_Mitral.feb")
+        ref = json.loads((REFERENCES / "project_153_Parametric_Mitral_febio_dev.json").read_text())
+        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+            self.skipTest(f"{path} is not the file the reference was made from")
+        model = read_feb(path)
+        last = run(build_system(model, device=DEVICE, **FEBIO_WARP)).states[-1]
+        self.assertAlmostEqual(last.time, ref["time"], places=8)
+        found = compare_with_reference().differences(model, ref, last.displacement, last.axial_force)
+        d = found["displacement"]
+        self.assertLess(d["at_nodes"], 1e-2, d)
+        self.assertLess(d["largest"], 2e-3, d)
+        self.assertLess(d["root_mean_square"], 1e-3, d)
+        self.assertEqual(sorted(ref["axial_force"]), sorted(last.axial_force))
+        for part in ref["axial_force"]:
+            self.assertLess(found["axial_force"][part], 1.5e-2, part)
 
 
 class Project134(unittest.TestCase):

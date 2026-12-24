@@ -1,7 +1,7 @@
 """Holzapfel-Gasser-Ogden, unconstrained (coupled), written in FEBio's spatial form.
 
 FEBio material type : "HGO unconstrained"
-FEBio source        : https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelUnconstrained.cpp
+FEBio source        : https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEHolzapfelUnconstrained.cpp
 FEBio feature manual: https://febiosoftware.github.io/febio-feature-manual/features/solid_material_hgo_unconstrained
 Model reference     : Gasser, Ogden and Holzapfel, J. R. Soc. Interface 3 (2006) 15-35.
 Used for            : arterial and outflow tract wall. This is the coupled
@@ -270,6 +270,6 @@ HGO_UNCONSTRAINED = register(
             ParamRange("kappa", low=0.0, high=1.0 / 3.0),
             ParamRange("k", low=0.0),
         ),
-        source="https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEHolzapfelUnconstrained.cpp",
+        source="https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEHolzapfelUnconstrained.cpp",
     )
 )

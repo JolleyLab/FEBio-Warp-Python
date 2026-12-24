@@ -38,7 +38,7 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 | Preset | What it is |
 |---|---|
 | `--preset febio` | FEBio's value in every area, as on FEBio's develop branch, where methods that proved useful in FEBio-Warp are being built into FEBio. The defaults. |
-| `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line and the contact potentials as FEBio 4.13.0 has them; `Arruda-Boyce` keeps its corrected coefficients. Slower and less stable in FEBio-Warp; used only for testing against the stored 4.13.0 references. |
+| `--preset febio_4_13` | FEBio 4.13.0's form where there is a choice: the tangents of mass damping and of the slide-line, and the contact potentials. Not a replica of 4.13.0: `Arruda-Boyce`, the `Yeoh` tangent and the accepted range of a few material constants are those of FEBio's develop branch ([deviations.md](docs/design/deviations.md), rows 8ab, 8i, 8ac). Slower and less stable in FEBio-Warp; used only for testing against the stored 4.13.0 references. |
 | `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's. |
 
 The linear solve has presets of its own, beside these (`--linear-preset`); they are listed under

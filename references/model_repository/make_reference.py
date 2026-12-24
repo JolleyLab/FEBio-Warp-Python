@@ -149,6 +149,7 @@ def main() -> None:
     parser.add_argument("--build", required=True, help="description of the FEBio build")
     parser.add_argument("--stride", type=int, default=50, help="keep the displacement of every n-th node")
     parser.add_argument("--work", type=Path, help="folder for FEBio's files, kept; a temporary one otherwise")
+    parser.add_argument("--suffix", default="", help="added to the name of the reference, for a second FEBio build of one input")
     parser.add_argument("--reuse", action="store_true", help="read a finished run in --work instead of running FEBio again")
     parser.add_argument("--ran", type=Path, help="with --reuse: the edited copy of the input that FEBio ran")
     parser.add_argument("--note", help="with --ran: what was edited, and why the problem solved is the same")
@@ -160,7 +161,7 @@ def main() -> None:
         work = args.work or Path(folder)
         work.mkdir(parents=True, exist_ok=True)
         ref = make(febio, args.input, args.project, args.build, args.stride, work, args.reuse, args.ran, args.note)
-    out = HERE / f"project_{args.project}_{args.input.stem}.json"
+    out = HERE / f"project_{args.project}_{args.input.stem}{args.suffix}.json"
     out.write_text(json.dumps(ref, separators=(",", ":")) + "\n")
     print(out)
 

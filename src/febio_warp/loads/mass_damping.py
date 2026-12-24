@@ -3,7 +3,7 @@
 FEBio counterpart: FEMassDamping, a body force C v per unit mass on an element
 set; its stiffness is C / dt per unit mass in 4.13.0 and C gamma / (beta dt)
 since FEBio's commit 95263fa (docs/design/dynamics.md, decision D4).
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FEBioMech/FEMassDamping.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FEMassDamping.cpp
 
 The domains integrate density times shape function times C v, with v
 interpolated from the nodes (BodyForce of the elastic domains), which is

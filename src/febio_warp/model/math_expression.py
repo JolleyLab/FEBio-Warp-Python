@@ -9,14 +9,14 @@ FEBio counterpart
     FEMathController, whose <math> is parsed by FEBio's own expression
     library (FECore/MathObject, MObjBuilder) into a function of the variable
     `t`, the current time, and of any model parameters its `var` entries name.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEMathController.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/MObjBuilder.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEMathController.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/MObjBuilder.cpp
 
     FEMathFunction (FECore/FEFunction1D.cpp), the 1D function: the one name
     of its expression that is not a model parameter is the variable, and its
     derivative is the expression's derivative taken symbolically
     (MathObject's derive), which a nonlinear spring uses for its stiffness.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEFunction1D.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEFunction1D.cpp
 
 Read here
     Numbers; the variable (`t`; X, Y, Z and t; or for a 1D function any one

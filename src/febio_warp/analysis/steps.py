@@ -7,8 +7,8 @@ FEBio counterpart
     FEModel::Init builds the domains and numbers the equations; FEAnalysis
     activates a step's features and loops over time; FETimeStepController
     adapts the step size.
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEModel.cpp
-    https://github.com/febiosoftware/FEBio/blob/a2a2bdacd26ff76144e0c8b692fb7d492b20ddc4/FECore/FEAnalysis.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEModel.cpp
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FECore/FEAnalysis.cpp
 
 Same as FEBio
     Steps, control settings and their names; load controllers evaluated at
