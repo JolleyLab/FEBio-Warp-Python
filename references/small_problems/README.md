@@ -98,7 +98,8 @@ blocks with every hex8 split into six tet4 (`ps_tet4_block_held`, `ps_gpa_tet4_b
 `ps_in_situ_constraint_tet4_block`; the pinned build); sixteen material point
 inputs added December 2 for leaflet and patch materials (the pinned build): `mp_mooney_rivlin_*`,
 `mp_coupled_mooney_rivlin_*`, `mp_veronda_westmann_general`, `mp_coupled_veronda_westmann_general`,
-`mp_arruda_boyce_general`, `mp_yeoh_*`, a fiber on its own (`mp_fiber_exp_pow_uniaxial`) and fibers in
+`mp_arruda_boyce_general` (also in `febio_dev/`, from FEBio develop at `2be6e71`, which corrected its
+coefficients), `mp_yeoh_*`, a fiber on its own (`mp_fiber_exp_pow_uniaxial`) and fibers in
 a `solid mixture` and an `uncoupled solid mixture` with material axes on the mixture
 (`mp_mix_fiber_exp_pow_*`, `mp_mix_fiber_pow_linear_*`, `mp_mix_uncoupled_fibers_*`); four inputs with a
 prestrain material, `ps_neo_hookean_point`, `ps_fung_point`, `ps_ogden_uncoupled_point` and

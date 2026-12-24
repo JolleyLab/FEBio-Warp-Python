@@ -309,9 +309,14 @@ def coupled_veronda_westmann(F, c1, c2, k):
     return s, _voigt(c4)
 
 
-def arruda_boyce(F, mu, N, k):
-    """FEArrudaBoyce::DevStress and ::DevTangent (the deviatoric part; k is not used)."""
-    a = (0.5, 0.1, 11.0 / 350.0, 19.0 / 1750.0, 519.0 / 134750.0)
+def arruda_boyce(F, mu, N, k, febio_4_13=False):
+    """FEArrudaBoyce::DevStress and ::DevTangent (the deviatoric part; k is not used).
+
+    FEBio corrected the coefficients in commit 2be6e71. `febio_4_13=True`
+    gives those of 4.13.0, i a_i for a_i (docs/design/deviations.md)."""
+    a = (0.5, 1.0 / 20.0, 11.0 / 1050.0, 19.0 / 7000.0, 519.0 / 673750.0)
+    if febio_4_13:
+        a = tuple(i * ai for i, ai in enumerate(a, start=1))
     f = _dev_i1(F) / N
     W1 = mu * (a[0] + (2.0 * a[1] + (3 * a[2] + (4 * a[3] + 5 * a[4] * f) * f) * f) * f)
     W11 = 2.0 * mu * (a[1] + (3 * a[2] + (6 * a[3] + 10 * a[4] * f) * f) * f) / N

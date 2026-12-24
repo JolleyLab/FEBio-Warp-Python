@@ -141,7 +141,8 @@ The references of FEBio develop are in `references/small_problems/febio_dev/`. A
 after 4.13.0, in what this package has: the contact potential and the edge-to-surface contact
 potential integrated over the reference configuration (`95d1998a` and `a2a2bdac`), the stiffness of
 mass damping and the sign of the body force stiffness on shells (`95263fa`), the slide-line
-linearization (`e71ed38`, the build of two references), the Euler angles of rigid bodies
+linearization (`e71ed38`, the build of two references), the coefficients of `Arruda-Boyce`
+(`2be6e71`, the build of one reference), the Euler angles of rigid bodies
 (`df85bba`), and the range of Poisson's ratio of `neo-Hookean`, now open at -1 (`ed7c80f`).
 `make_references.py` records what FEBio produced, with its version, build and the input's hash,
 and checks nothing.
@@ -208,8 +209,8 @@ What each compares. The numbers are in the tests, with their reasons.
 
 | Test | Compares | Against |
 | --- | --- | --- |
-| `test_febio_agreement_material_point.py`: `MaterialPointAgreementTest`, `ChordAgreementTest` | Cauchy stress and spatial tangent of each `mp_*` input at the logged deformation and axes; the spring of `ch_chord_slack_tension` at FEBio's logged elongations | FEBio 4.13.0 log |
-| `test_prescribed_deformation.py`: `FebioAgreementTests` | The same `mp_*` inputs through the run path | FEBio 4.13.0 log |
+| `test_febio_agreement_material_point.py`: `MaterialPointAgreementTest`, `ChordAgreementTest` | Cauchy stress and spatial tangent of each `mp_*` input at the logged deformation and axes; the spring of `ch_chord_slack_tension` at FEBio's logged elongations | FEBio 4.13.0 log; `Arruda-Boyce` also develop's |
+| `test_prescribed_deformation.py`: `FebioAgreementTests` | The same `mp_*` inputs through the run path | FEBio 4.13.0 log; `Arruda-Boyce` develop's |
 | The area tests named in [references/small_problems/README.md](../../references/small_problems/README.md) | Logged nodal and element values, and iterations where stated, of each small input | FEBio 4.13.0 or develop log |
 | `test_shell_closed_forms.py`: `FebioAgreement`, `ClosedForms` | Displacement and stress at every state of `sh_cf_*`; the closed form | FEBio 4.13.0 log; closed form |
 | `test_febio_suite.py`: `SuiteProblems` | Steps, iterations and norm: `EXACT` (FEBio ran full Newton), `NORM` (norm only), `FEBIO_STRATEGY` (FEBio's BFGS path, `**FEBIO_4_13`), `ROUND_OFF` | The suite's stored values |
