@@ -300,6 +300,8 @@ class TimeStepController:
         self.ddt = 0.0
         self.must_curve = None
         self.must_points = []
+        self.must_repeat = False
+        self.must_offset = 0.0
         self.next_must = -1
         self.at_must = False
         #: The sizes `auto` took from an iteration count (StepCounts). Such a
@@ -312,6 +314,10 @@ class TimeStepController:
             # A load curve on dtmax gives the must points and the step limit.
             self.must_curve = model.load_controller(int(dtmax.attrs["lc"]))
             self.must_points = [float(t) for t in self.must_curve.points[:, 0]]
+            # REPEAT alone, not REPEAT OFFSET, as in FEBio. With a last point
+            # at or before zero FEBio's search for the next one does not end;
+            # here the points are then passed once.
+            self.must_repeat = self.must_curve.extend == "REPEAT" and self.must_points[-1] > 0.0
 
     def auto(self, niter, time, dt):
         dtn = max(self.dtp, self.dtmin)
@@ -350,18 +356,28 @@ class TimeStepController:
         return dtn
 
     def _check_must_points(self, t, dt):
+        """FETimeStepController::CheckMustPoints: `dt`, cut where t + dt would
+        pass the next must point. Points of a REPEAT curve come again, each
+        pass later than the one before by the time of the last point (not by
+        the curve's span, which is what repeats its values)."""
         eps = self.tend * 1e-12
         self.at_must = False
         points = self.must_points
         if self.next_must >= len(points):
-            return dt
+            if not self.must_repeat:
+                return dt
+            self.must_offset += points[-1]
+            self.next_must = -1
         if self.next_must < 0:
             self.next_must = 0
-            while self.next_must < len(points) and points[self.next_must] < t + eps:
+            while points[self.next_must] + self.must_offset < t + eps:
                 self.next_must += 1
                 if self.next_must >= len(points):
-                    return dt
-        tmust = points[self.next_must]
+                    if not self.must_repeat:
+                        return dt
+                    self.next_must = 0
+                    self.must_offset += points[-1]
+        tmust = points[self.next_must] + self.must_offset
         if tmust < t + dt + eps:
             dt = tmust - t
             self.at_must = True

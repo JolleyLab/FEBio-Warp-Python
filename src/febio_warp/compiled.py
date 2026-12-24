@@ -57,6 +57,7 @@ from .coverage import (
     NOT_SUPPORTED,
     NOT_WRITTEN,
     QN_METHODS,
+    QN_SETTINGS,
     SOLVER_IMPLEMENTED,
     SOLVER_NO_EFFECT,
     SOLVER_WITH_INPUT,
@@ -912,6 +913,12 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                             'nonlinear="newton" runs the input with full Newton'
                         )
                     rep.add("solver setting", s.tag, IMPLEMENTED if known else NO_EFFECT, where, note)
+                    for q in s.children if s.tag == "qn_method" else ():
+                        if q.tag == "jfnk_eps" and s.type == "JFNK":
+                            rep.add("solver setting", "qn_method jfnk_eps", NO_EFFECT, where, "of JFNK, not built")
+                        elif q.tag not in QN_SETTINGS:
+                            note = "not a setting of qn_method: FEBio does not read the input"
+                            rep.add("solver setting", f"qn_method {q.tag}", NOT_SUPPORTED, where, note)
                 elif dynamic and dynamic_support is not None and s.tag in TIME_INTEGRATION_SETTINGS:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")
                 elif s.tag == "arc_length" and s.value != 0:

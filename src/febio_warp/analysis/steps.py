@@ -2094,9 +2094,9 @@ def roll_back(system: System) -> None:
 
 
 #: What a time step controller keeps from one time step to the next
-#: (FETimeStepController::Serialize: m_dtp, m_ddt, m_next_must; `at_must` is
-#: FEBio's m_nmust >= 0).
-CONTROLLER_STATE = ("dtp", "ddt", "next_must", "at_must")
+#: (FETimeStepController::Serialize: m_dtp, m_ddt, m_next_must,
+#: m_mp_toff; `at_must` is FEBio's m_nmust >= 0).
+CONTROLLER_STATE = ("dtp", "ddt", "next_must", "must_offset", "at_must")
 
 
 def check_start(system: System, start: State) -> RestartRecord:

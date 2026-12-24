@@ -126,8 +126,10 @@ _WITH_INPUT = 'followed by a run, as in FEBio (nonlinear="input"); not by a run 
 #: The one list of them: the coverage report, `build_system` and the
 #: strategy factory all read it.
 QN_METHODS = ("BFGS", "Broyden", "full Newton", "modified Newton")
+#: The settings inside `qn_method` (BFGSSolver.cpp, FEBroydenStrategy.cpp).
+QN_SETTINGS = ("max_ups", "max_buffer_size", "cycle_buffer", "cmax")
 SOLVER_WITH_INPUT = {
-    "qn_method": ", ".join(QN_METHODS) + ", with max_ups, max_buffer_size, cycle_buffer and cmax; " + _WITH_INPUT,
+    "qn_method": ", ".join(QN_METHODS) + ", with " + ", ".join(QN_SETTINGS) + "; " + _WITH_INPUT,
     "reform_each_time_step": _WITH_INPUT,
     "diverge_reform": _WITH_INPUT,
     "max_residual": _WITH_INPUT,

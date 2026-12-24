@@ -70,7 +70,7 @@ class RestartRecord:
     FEBio counterpart: the parts of its dump file that are not nodal or
     material point data: FEAnalysis::Serialize (m_ntimesteps, m_tend),
     FESolver::Serialize (m_niter) and FETimeStepController::Serialize
-    (m_dtp, m_ddt, m_next_must). Taken where FEBio writes its dump: after
+    (m_dtp, m_ddt, m_next_must, m_mp_toff). Taken where FEBio writes its dump: after
     the time step converged and before the time step controller chooses the
     next step size, which a restart then asks for again (FEAnalysis::Solve).
     """

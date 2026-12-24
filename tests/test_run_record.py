@@ -34,7 +34,7 @@ ON_GPU = str(DEVICE).startswith("cuda")
 class Controller(unittest.TestCase):
     """Which sizes `auto` counts as taken from an iteration count."""
 
-    def controller(self, dt0=0.01, tend=1.0, curve=None, **values):
+    def controller(self, dt0=0.01, tend=1.0, curve=None, extend="CONSTANT", **values):
         from febio_warp.analysis.static import TimeStepController
         from febio_warp.model.model import Record
 
@@ -45,7 +45,8 @@ class Controller(unittest.TestCase):
         if curve is not None:
             record.child("dtmax").attrs["lc"] = "1"
             points = np.asarray(curve)
-            controller = mock.Mock(points=points, value=lambda t: float(np.interp(t, points[:, 0], points[:, 1])))
+            value = lambda t: float(np.interp(t, points[:, 0], points[:, 1]))
+            controller = mock.Mock(points=points, value=value, extend=extend)
             model = mock.Mock(load_controller=lambda _: controller)
         return TimeStepController(record, model, dt0, tend)
 
@@ -87,6 +88,33 @@ class Controller(unittest.TestCase):
         self.assertEqual((c.at_must, c.sizes_from_iterations), (True, 0))
         c.auto(5, 0.105, 0.005)
         self.assertEqual(c.sizes_from_iterations, 1)
+
+    def test_must_points_that_repeat(self):
+        """Each pass adds the time of the last point (0.3), for a REPEAT
+        curve alone; a controller that starts later finds the pass it is in;
+        a must point that failed is met again."""
+        curve = [[0.1, 1.0], [0.3, 1.0]]
+        for extend, start, expected in (
+            ("REPEAT", 0.0, [0.1, 0.3, 0.4, 0.6, 0.7, 0.9, 1.0]),
+            ("REPEAT", 0.65, [0.7, 0.9, 1.0]),
+            ("REPEAT OFFSET", 0.0, [0.1, 0.3, 1.0]),
+            ("CONSTANT", 0.0, [0.1, 0.3, 1.0]),
+        ):
+            with self.subTest(extend=extend, start=start):
+                c = self.controller(dt0=1.0, dtmax=1.0, curve=curve, extend=extend)
+                times = [start]
+                while times[-1] < 1.0 - 1e-9:
+                    times.append(times[-1] + c.auto(10, times[-1], 1.0))
+                np.testing.assert_allclose(times[1:], expected, atol=1e-12)
+        c = self.controller(dt0=1.0, dtmax=1.0, curve=curve, extend="REPEAT")
+        self.assertAlmostEqual(c.auto(10, 0.3, 1.0), 0.1)  # to 0.4, in the second pass
+        self.assertLess(c.retry(0.1), 0.1)
+        c.dtp = 1.0
+        self.assertAlmostEqual(c.auto(10, 0.35, 1.0), 0.05)
+        self.assertTrue(c.at_must)
+        # A last point at zero: passed once (FEBio's search would not end).
+        c = self.controller(dt0=0.2, dtmax=0.2, curve=[[-1.0, 0.2], [0.0, 0.2]], extend="REPEAT")
+        self.assertAlmostEqual(c.auto(10, 0.1, 0.2), 0.2)
 
     def test_dtforce_and_the_end_of_the_step(self):
         c = self.controller(dtforce=1)
