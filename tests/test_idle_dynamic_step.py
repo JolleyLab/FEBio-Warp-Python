@@ -104,11 +104,13 @@ class ReleasedWireTests(unittest.TestCase):
     other load. FEBio-Warp only (the cylinder and the beam are not FEBio's)."""
 
     def test_it_stays_at_rest_to_the_end(self):
-        """Every time step converges at the size asked. Each solve shrinks
-        the right-hand side by about 13 decades, to numbers below the normal
-        range of FP64, where cuDSS's check of its solution refused the
-        rounding of the smallest number and ended the run (11 of 11 runs on a
-        GPU; solvers/linear/cudss.py, UNDERFLOW)."""
+        """Every time step at rest converges at its first size. At rest a solve
+        can shrink the right-hand side by about 13 decades, to numbers below
+        the normal range of FP64, where cuDSS's check of its solution once
+        refused the rounding of the smallest number and ended this run. Since
+        the cylinder holds the pressing nodes as it opens, the run comes to
+        rest without such a solve; tests/test_cudss_guard.py holds the check
+        itself (solvers/linear/cudss.py, UNDERFLOW)."""
         text = wire_over_plate(height=5.0, force=0.0, steps=40, min_residual=1e-20)
         for old, new in (
             ("<step_size>0.025<", "<step_size>0.1<"),
@@ -132,7 +134,15 @@ class ReleasedWireTests(unittest.TestCase):
             text = text.replace(old, new)
         system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_WARP)
         states = run(system, keep_states=True)[1]
-        np.testing.assert_allclose([s.time for s in states], 0.1 * np.arange(41), atol=1e-12)
+        times = np.array([s.time for s in states])
+        np.testing.assert_allclose(times[:11], 0.1 * np.arange(11), atol=1e-12)
+        self.assertAlmostEqual(times[-1], 4.0, delta=1e-12)
+        # The jump of the radius costs one retry, at half the size
+        # (constraints/rigid_cylinder.py); at rest the size only grows again.
+        # The last time step is cut to the end time.
+        sizes = np.diff(times)[10:-1]
+        self.assertGreater(sizes[0], 0.05 - 1e-9)
+        self.assertGreater(np.diff(sizes).min(), -1e-9)
         self.assertGreater(abs(states[10].u.numpy()).max(), 0.1)  # pressed
         self.assertLess(abs(states[-1].u.numpy()).max(), AT_REST)
 
