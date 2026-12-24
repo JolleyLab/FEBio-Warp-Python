@@ -690,6 +690,17 @@
   ]
  },
  {
+  "case": "sh_self_contact_fold_r0_min",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "elastic-shell",
+   "R0_min",
+   "w_tol"
+  ]
+ },
+ {
   "case": "vo_fold_with_chords",
   "tier": 2,
   "tags": [

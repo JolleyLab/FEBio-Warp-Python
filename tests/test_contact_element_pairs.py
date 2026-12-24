@@ -77,13 +77,15 @@ def pairs_and_counts(contact, nodes):
     return {tuple(p): int(on) for p, on in zip(pairs.tolist(), s.pair_on.numpy()[: len(pairs)])}
 
 
-def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True, gate_points=False):
+def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True, gate_points=False, reference=None):
     """Nodal forces by FEBio's loops, on the host: Update (the active
     elements of every primary element), then LoadVector with ElementForce,
-    which skips a point pair within R0_min with `gate_points`."""
+    which skips a point pair within R0_min with `gate_points`. R0_min is
+    compared in the configuration `reference`, `nodes` without it."""
     facet, table = facet_tables(points)
-    X = nodes[points.pt_nodes]  # (points, 4, 3); here the reference is the current configuration
+    X = nodes[points.pt_nodes]  # (points, 4, 3)
     x = np.einsum("pa,pai->pi", points.pt_w, X)
+    x0 = x if reference is None else np.einsum("pa,pai->pi", points.pt_w, reference[points.pt_nodes])
     t1 = np.einsum("pa,pai->pi", points.pt_dw1, X)
     t2 = np.einsum("pa,pai->pi", points.pt_dw2, X)
     normal = np.cross(t1, t2)
@@ -113,15 +115,15 @@ def febio_forces(nodes, points, same, w_tol, r0_min, neighbors=True, gate_points
                 for m in table[e2]:
                     d = x[n] - x[m]
                     dist = np.linalg.norm(d)
-                    # the reference distance is the current one in these tests
-                    if dist < R_OUT and abs(d @ normal[n]) / dist >= w_tol and dist >= r0_min:
+                    apart = np.linalg.norm(x0[n] - x0[m]) >= r0_min
+                    if dist < R_OUT and abs(d @ normal[n]) / dist >= w_tol and apart:
                         active[e1].add(e2)
         for e2 in active[e1]:
             for n in table[e1]:
                 for m in table[e2]:
                     d = x[n] - x[m]
                     r = np.linalg.norm(d)
-                    if gate_points and r < r0_min:
+                    if gate_points and np.linalg.norm(x0[n] - x0[m]) < r0_min:
                         continue
                     F = d / r * derive(r) * Jw[n] * Jw[m]
                     np.add.at(forces, points.pt_nodes[n], points.pt_w[n][:, None] * F)
@@ -308,6 +310,23 @@ class ForceTests(unittest.TestCase):
         with_points = our_forces(potential(nodes, points, True, 0.3, 0.45, gate_points=True), nodes)
         without = our_forces(potential(nodes, points, True, 0.3, 0.45), nodes)
         self.assertGreater(abs(with_points - without).max(), 1e-3 * abs(without).max())
+
+    def test_the_reference_distance_is_not_the_current_one(self):
+        """The facets moved apart from where they were built: R0_min is
+        compared where they were built, and comparing it in the current
+        configuration gives other forces."""
+        for same in (True, False):
+            with self.subTest(same=same):
+                reference, points = self.random_facets(0, 8, same)
+                shift = np.random.default_rng(7).uniform(-0.25, 0.25, size=(8, 3))
+                nodes = reference + np.repeat(shift, 4, axis=0)
+                contact = potential(reference, points, same, 0.3, 0.45, gate_points=True)
+                ours = our_forces(contact, nodes)
+                expected, _ = febio_forces(nodes, points, same, 0.3, 0.45, gate_points=True, reference=reference)
+                scale = abs(expected).max()
+                np.testing.assert_allclose(ours, expected, rtol=0, atol=1e-12 * scale)
+                current, _ = febio_forces(nodes, points, same, 0.3, 0.45, gate_points=True)
+                self.assertGreater(abs(current - expected).max(), 1e-3 * scale)
 
     def test_without_the_tests_the_two_rules_are_one(self):
         """w_tol 0 and R0_min 0: every element pair with a point pair in

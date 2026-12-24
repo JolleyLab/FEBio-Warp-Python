@@ -2209,6 +2209,25 @@ def contact_potential_r0_min():
     return text
 
 
+def shell_self_contact_r0_min():
+    """The reference distance and the normal test together, in self-contact.
+
+    The folded strip of sh_self_contact_fold with `R_out` 1.5, `R0_min` 2.1
+    and `w_tol` 0.5, for the first 20 of its 30 steps. The flaps start 2 mm
+    apart, so the points that face each other are closer than `R0_min` in
+    the reference configuration, and they alone come within `R_out` first.
+    FEBio develop since its commit f1a2b86 leaves their pairs out in an
+    active element pair too; with the rule per element pair alone (FEBio
+    develop at a2a2bdac) this input stops after 12 steps.
+    """
+    text = shell_self_contact(inspect.cleandoc(shell_self_contact_r0_min.__doc__))
+    for old, new in (("<R_out>0.5<", "<R_out>1.5<"), ("<R0_min>0<", "<R0_min>2.1<"), ("<w_tol>0.6<", "<w_tol>0.5<"),
+                     ("<time_steps>30<", "<time_steps>20<")):  # fmt: skip
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    return text
+
+
 def contact_potential_ramped_kc():
     """The contact potential with kc on a load curve.
 
@@ -4233,6 +4252,8 @@ def main() -> None:
         shell_patch_to_rigid_target(facets="quad4"), 2, ["sliding-elastic", "tension", "quad4 target"])  # fmt: skip
     cases["sh_self_contact_fold"] = (
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
+    cases["sh_self_contact_fold_r0_min"] = (
+        shell_self_contact_r0_min(), 2, ["contact potential", "self-contact", "elastic-shell", "R0_min", "w_tol"])  # fmt: skip
     cases["vo_fold_with_chords"] = (
         valve_outputs_fold(), 2, ["contact potential", "self-contact", "discrete", "plot variables", "logfile"])  # fmt: skip
     cases["bk_ring_in_tube"] = (
