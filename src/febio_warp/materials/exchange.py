@@ -52,6 +52,9 @@ def make_exchange_kernel(model, dtype=wp.float64, combined=None):
         c: wp.array(dtype=mat66),
         status: wp.array(dtype=int),
     ):
+        """Cauchy stress and spatial tangent of one point, c[a, b] = c_ijkl in
+        tens4ds order, from F at the time level the caller chose. Both are zero
+        where the status is not OK."""
         n = wp.tid()
         # The caller chooses the time level of F. FEBioMFEMiFSI, for example,
         # passes the generalized-alpha intermediate value.

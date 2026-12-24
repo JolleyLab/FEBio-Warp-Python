@@ -377,6 +377,9 @@ def _make_energy_kernels(bound, kind: int, nodes: int, points: int):
         W_dev: wp.array2d(dtype=wp.float64),  # (E, Q) DevStrainEnergyDensity, 0 for a coupled material
         W_dv: wp.array2d(dtype=wp.float64),  # (E, Q) W detJ0 w
     ):
+        """Strain energy per reference volume at one point, W, and W times the
+        reference volume of the point. An uncoupled material: W = W_dev + U(J)
+        (FEUncoupledMaterial::StrainEnergyDensity). W_dev is 0 for any other."""
         e, q = wp.tid()
         J0 = mat33d()
         Jt = mat33d()
@@ -1038,6 +1041,10 @@ class BrickDomain(Term):
         return state.alpha_f == 0.5 and state.u_previous is not None and state.dt > 0.0
 
     def update(self, state: State) -> int:
+        """Cauchy stress (FEElasticSolidDomain::UpdateElementStress), spatial
+        tangent, shape gradients and weight of every point at State.domain_u.
+        Returns the largest status. Three routes: a material with history, FEBio's
+        energy-conserving stress at alpha_f = 1/2, and every other case."""
         self.apply_curves(state.time)
         self._copy_prestrain()
         if self.history:

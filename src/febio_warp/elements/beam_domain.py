@@ -146,6 +146,9 @@ def _section_in_use(
     round_wire: int,
     live: wp.array(dtype=f64),
 ):
+    """live = the beam parameters in use: density, E, G, A, A1, A2, I1, I2. With
+    `round_wire`, A = A1 = A2 = pi r^2 and I1 = I2 = pi r^4 / 4. Each is times
+    its load curve, and E and G times `release` when `released`."""
     i = wp.tid()
     value = params[i]
     if round_wire != 0 and i >= 3:  # A, A1, A2, I1, I2 of a round wire
@@ -452,6 +455,9 @@ def _update_points(
     t: wp.array2d(dtype=vec3d),
     m: wp.array2d(dtype=vec3d),
 ):
+    """G0, Gamma, Kappa, t and m at the Gauss points of each element, from the
+    displacement u and the rotation R and curvature k already updated
+    (FEElasticBeamDomain::UpdateElement, without its dynamic terms)."""
     e = wp.tid()
     J = f64(0.5) * L0[e]
     for q in range(POINTS):

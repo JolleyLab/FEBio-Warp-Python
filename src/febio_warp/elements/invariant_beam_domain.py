@@ -240,6 +240,9 @@ def left_jacobian(v: vec3d) -> mat33d:
 
 @wp.func
 def left_jacobian_inverse(v: vec3d) -> mat33d:
+    """Jl(v)^-1 = 1 - K/2 + c K K, K = skew(v), a = |v|,
+    c = 1/a^2 - (1 + cos a) / (2 a sin a); its series near a = 0. Singular at
+    a = 2 pi."""
     a2 = wp.dot(v, v)
     small = a2 < f64(SMALL)
     a = wp.sqrt(wp.where(small, f64(1.0), a2))
@@ -288,6 +291,9 @@ def _strains(
     Gamma: wp.array(dtype=vec3d),  # (E,) material strain, in the frame of the section
     Kappa: wp.array(dtype=vec3d),  # (E,) material curvature, in the frame of the section
 ):
+    """Gamma = Q^T (Lambda_m^T (x_b - x_a) / L - E3) and Kappa = Q^T phi / L, the
+    strains of the one section of an element (module docstring) in the
+    section's own axes; the third component is along the beam."""
     e = wp.tid()
     L = L0[e]
     xa = X[e, 0] + u[emap[e, 0]] + de[e, 0]
@@ -354,6 +360,9 @@ def _make_fibers(model: UniaxialModel):
         T: wp.array(dtype=mat33d),  # (E,) sum of area E_t b b^T, b = (1, y2, -y1); zero on entry
         trial: wp.array(dtype=svec),
     ):
+        """One fiber of one section: its strain Gamma_3 + Kappa_1 y2 - Kappa_2 y1,
+        the law's stress s and slope E_t, and its share of N3 = sum(area s),
+        M1 = sum(area s y2), M2 = -sum(area s y1) and of T."""
         e, f = wp.tid()
         A = params[3]
         y1 = wp.sqrt(params[7] / A) * xi[f]
@@ -422,6 +431,10 @@ def _forces(
     m: wp.array(dtype=vec3d),  # (E,) spatial moment of the section
     frame: wp.array(dtype=mat33d),  # (E,) the frame of the section, turned: Lambda_m Q
 ):
+    """Internal force fe of an element from N and M in the section's axes:
+    -n and n at the nodes, moments c - mu and mu taken to the rotation
+    vectors by Jl(theta)^T (module docstring, "Internal force"). t and m are
+    the section's force and moment in space. No FEBio counterpart."""
     e = wp.tid()
     L = L0[e]
     xa = X[e, 0] + u[emap[e, 0]] + de[e, 0]

@@ -474,6 +474,10 @@ class ThreeFieldDomain(BrickDomain):
         self.Lk.assign(self._committed_Lk)
 
     def update(self, state: State) -> int:
+        """Two passes: eJ = v / V and the pressure ep of each element, then sigma =
+        dev(F) + ep 1 (FE3FieldElasticSolidDomain::UpdateElementStress; at alpha_f
+        = 1/2 its energy-conserving stress) and the tangent of each point
+        (ElementMaterialStiffness). Returns the largest status."""
         self.apply_curves(state.time)
         # Where FEBio evaluates the domain: the end of the time step, or
         # alpha_f x + (1 - alpha_f) x_n when alpha_f is below 1.

@@ -98,6 +98,9 @@ def is_truss(block, dom) -> bool:
 
 
 def truss_coverage(model, block, dom) -> list:
+    """Coverage rows of one truss part: its domain settings, its material and
+    load curves, and a density, reported as without effect in a static
+    analysis (although a body force uses it there too)."""
     where = f"part {block.name}"
     rows = [("domain", f"linear-truss, {block.febio_type}", IMPLEMENTED, where, "")]
     for c in dom.params.children:
@@ -265,6 +268,8 @@ def _discrete_entries(model):
 
 
 def discrete_coverage(model) -> list:
+    """Coverage rows of the Discrete section: each <discrete> entry with its
+    set and material; what is not read, and a set without springs, is refused."""
     rows = []
     section = next((s for s in model.other_sections if s.tag == "Discrete"), None)
     if section is None:

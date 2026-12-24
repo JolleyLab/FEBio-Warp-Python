@@ -162,6 +162,10 @@ def _make_update(model: UniaxialModel):
         D: wp.array2d(dtype=mat33d),  # (E, POINTS) tangent of (N3, M1, M2) to (g3, c1, c2)
         trial: wp.array2d(dtype=svec),
     ):
+        """Points of one element: strains and shear and torsion as in
+        FEElasticBeamDomain::UpdateElement; N3, M1 and M2 summed over the
+        fibers from `committed` (module docstring, "The section"). `trial` is
+        the fibers' new history, D the tangent of (N3, M1, M2)."""
         e = wp.tid()
         J = f64(0.5) * L0[e]
         Qe = Q[e]
@@ -336,6 +340,9 @@ class FiberBeamDomain(BeamDomain):
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
+        """Strains, resultants, section tangent and trial history of every point
+        at state.u, from the committed history. NON_FINITE if a resultant is not
+        finite, else OK. The rotations are those of `incremental_update`."""
         wp.launch(
             self._fiber_update,
             dim=self.count,

@@ -166,6 +166,8 @@ def one_pass(model: material_model.MaterialModel) -> Callable:
     cauchy, action = model.cauchy, model.spatial_tangent_action
 
     def stress_and_tangent(F: Any, g: Any, p: Any):
+        """Cauchy stress and the spatial tangent, column b being c : d for the
+        b-th symmetric unit tensor d."""
         sigma = cauchy(F, g, p)
         half = F.dtype(0.5)
         c = zeros66(F)
