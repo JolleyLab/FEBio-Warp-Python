@@ -5,7 +5,8 @@ with one line of why. The rule is in [README.md](README.md).
 
 | Date | Finding | Area | Status | Record |
 | --- | --- | --- | --- | --- |
-| 2026-12-23 | Smooth contact's R_out rule with BFGS: stale directions after a truss goes taut overshoot and are rejected; full Newton 2-5x fewer iterations, 1.2-2.4x faster on four public valves (RTX 6000 Ada); scaling the step stalls | contact, Newton | current | [record](2026-12-23_r-out-rule-quasi-newton.md) |
+| 2026-12-23 | Full Newton against BFGS under the R_out rule: 2.3-6.7 times fewer solves, 1.2-2.2 times faster on three public valves, no gain on Parametric_Mitral; one lengthened-chord closure settles in two shapes | contact, Newton | current | [record](2026-12-23_r-out-rule-reread.md) |
+| 2026-12-23 | Smooth contact's R_out rule with BFGS: stale directions overshoot and are rejected; full Newton 2-5x fewer iterations on four public valves | contact, Newton | superseded by [reread](2026-12-23_r-out-rule-reread.md): failed attempts not counted | [record](2026-12-23_r-out-rule-quasi-newton.md) |
 | 2026-12-22 | A static finish on the mitral closure fails from the end time and converges from 2.8 ms later, all solves to one root; `equilibrium_gradient` there agrees with differences | restart, sensitivity | current | [record](2026-12-22_static-finish-mitral-closure.md) |
 | 2026-12-21 | cuDSS's FP64 emulation on the public mitral tangents: each mantissa slice removed costs about 10² in accuracy, time flat at 0.88× native LDLᵀ; no useful setting below 53 bits | linear solve | current | [record](2026-12-21_cudss-emulation-mantissa-bits.md) |
 | 2026-12-21 | Warp's cuTile interop: Warp's backward error kernel 164 µs, cuTile's best 240 µs; one-way, CUDA 13.5 `tileiras` only, breaks CuPy's kernels, no Turing; not adopted | kernels | current | [record](2026-12-21_warp-cutile-interop.md) |
