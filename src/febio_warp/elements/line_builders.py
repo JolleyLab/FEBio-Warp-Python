@@ -97,10 +97,10 @@ def is_truss(block, dom) -> bool:
     )
 
 
-def truss_coverage(model, block, dom) -> list:
+def truss_coverage(model, block, dom, body_force: bool = False) -> list:
     """Coverage rows of one truss part: its domain settings, its material and
-    load curves, and a density, reported as without effect in a static
-    analysis (although a body force uses it there too)."""
+    load curves, and a density, which acts in a dynamic step or through a
+    body force on the part (`body_force`)."""
     where = f"part {block.name}"
     rows = [("domain", f"linear-truss, {block.febio_type}", IMPLEMENTED, where, "")]
     for c in dom.params.children:
@@ -126,9 +126,9 @@ def truss_coverage(model, block, dom) -> list:
             (
                 "material parameter",
                 "density",
-                IMPLEMENTED if dynamic else NO_EFFECT,
+                IMPLEMENTED if dynamic or body_force else NO_EFFECT,
                 f"material {material.name}",
-                "" if dynamic else "static analysis",
+                "" if dynamic else "through the body force" if body_force else "static analysis",
             )
         )
     return rows

@@ -71,7 +71,7 @@ from typing import Any
 
 import warp as wp
 
-from ...model.math_expression import _CONSTANTS, MathFunction, constant_exponent
+from ...model.math_expression import MathFunction, constant_exponent, constant_value
 from ..uniaxial import UniaxialModel
 
 MEASURES = ("elongation", "strain", "stretch")
@@ -166,8 +166,8 @@ def _math_node(node):
     """A Warp function s -> (value, derivative) for one checked node of a
     math expression (model/math_expression.py): the forward mode of
     MathFunction.value_and_derivative, node by node, as closures."""
-    if isinstance(node, ast.Constant) or (isinstance(node, ast.Name) and node.id in _CONSTANTS):
-        c = float(node.value) if isinstance(node, ast.Constant) else float(_CONSTANTS[node.id])
+    c = constant_value(node)
+    if c is not None:
 
         @wp.func
         def constant(s: Any):

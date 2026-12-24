@@ -221,7 +221,8 @@ class MathFunction:
 
     Raises:
         MathExpressionError: If the expression has more than one variable,
-            or anything else the module docstring does not list.
+            or anything else the module docstring does not list, or a
+            constant part without a finite value (1/0, sqrt(-1)).
     """
 
     def __init__(self, text: str):
@@ -235,6 +236,14 @@ class MathFunction:
             )
         self.variable = names[0] if names else None
         _check(self.tree, text, (self.variable,) if self.variable else ())
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.Constant, ast.UnaryOp, ast.BinOp, ast.Call)):
+                try:
+                    finite = math.isfinite(constant_value(node) or 0.0)
+                except (ArithmeticError, ValueError, TypeError):
+                    finite = False
+                if not finite:
+                    raise MathExpressionError(f"{text!r}: a constant part of it has no finite value")
 
     def value(self, x: float) -> float:
         return self.value_and_derivative(x)[0]
@@ -247,10 +256,11 @@ class MathFunction:
 
 def _dual(node, x: float) -> tuple:
     """(value, derivative with respect to the variable) of a checked node."""
-    if isinstance(node, ast.Constant):
-        return float(node.value), 0.0
+    fixed = constant_value(node)
+    if fixed is not None:
+        return fixed, 0.0
     if isinstance(node, ast.Name):
-        return (_CONSTANTS[node.id], 0.0) if node.id in _CONSTANTS else (x, 1.0)
+        return x, 1.0
     if isinstance(node, ast.UnaryOp):
         v, d = _dual(node.operand, x)
         return (-v, -d) if isinstance(node.op, ast.USub) else (v, d)
@@ -290,6 +300,17 @@ def _dual(node, x: float) -> tuple:
         "abs": lambda: math.copysign(1.0, v) if v != 0.0 else 0.0,
     }[name]
     return _FUNCTIONS[name](v), slope() * d
+
+
+def constant_value(node) -> float | None:
+    """The value of a checked node that does not depend on the variable, else
+    None. x^0 is 1 for every x, as FEBio has it (MItem.cpp). FEBio's
+    derivative of such a node is 0 (MDerive), whatever is inside it."""
+    if _names(node) - set(_CONSTANTS):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow) and constant_value(node.right) == 0.0:
+            return 1.0
+        return None
+    return float(_evaluate(node, {}, _FUNCTIONS))
 
 
 def constant_exponent(node) -> bool:
