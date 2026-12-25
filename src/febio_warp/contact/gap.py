@@ -47,6 +47,7 @@ Here
     with the normal test on the primary point only, as FEBio has it. With
     the smooth form of the law the tests are that tier's (no normal test, its
     reference-distance exclusion), so the gap is over the pairs that can act.
+    Its quad4 points keep the order of contact/points.py.
 """
 
 from __future__ import annotations
