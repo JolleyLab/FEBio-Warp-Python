@@ -61,7 +61,13 @@ import time
 import numpy as np
 import warp as wp
 
-from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESET_CHOICES, PRESETS, linear_settings
+from febio_warp.analysis.choices import (
+    DEFAULTS,
+    LINEAR_OPTIONAL_KEYS,
+    LINEAR_PRESET_CHOICES,
+    PRESETS,
+    linear_settings,
+)
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -210,8 +216,8 @@ def main(argv=None):
     # preset < a setting given by itself (a --choice contact_pattern over the
     # run file's). The gradients after it are solved with its linear solver
     # and the module's factor settings and pivoting, FP64 and AUTO unless
-    # changed: a run's `pivot`, `symmetric`, `analysis_gate`, `pattern_pad`
-    # and `stagnation_fp64_after` hold for the forward run only.
+    # changed: a run's `pivot`, `symmetric` and the keys of
+    # LINEAR_OPTIONAL_KEYS hold for the forward run only.
     given = {key: getattr(run_file, key) for key in LINEAR_FILE_KEYS} if run_file else {}
     pattern = None
     for item in args.choice:  # the last one given, as in `chosen`
@@ -226,7 +232,7 @@ def main(argv=None):
             PRESETS[preset]["contact_pattern"],
         )
         settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
-        if any(getattr(settings, key) is not None for key in ("analysis_gate", "pattern_pad", "stagnation_fp64_after")):
+        if any(getattr(settings, key) is not None for key in LINEAR_OPTIONAL_KEYS):
             # As the command line: refused before the model is built, here
             # where --linear-preset changes the run file's solve.
             settings.check_factors(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
@@ -266,6 +272,9 @@ def main(argv=None):
         "analysis_gate": settings.analysis_gate,
         "pattern_pad": settings.pattern_pad,
         "stagnation_fp64_after": settings.stagnation_fp64_after,
+        # Its dissection levels and constrained rows; None: not given.
+        "nd_nlevels": settings.nd_nlevels,
+        "constrained_rows": settings.constrained_rows,
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,

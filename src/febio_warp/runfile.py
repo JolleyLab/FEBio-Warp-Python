@@ -19,6 +19,8 @@ A run file is TOML::
     stagnation_fp64_after = (
         2  # refine "stagnation": FP64 retries after this many failed attempts; --stagnation-fp64-after
     )
+    nd_nlevels = 10  # the levels of cuDSS's nested dissection: the time of a solve, not its solution; --nd-nlevels
+    constrained_rows = "keep"  # "leave_out": "cudss-lazy" factors without the constrained nodes' rows; --constrained-rows
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -42,7 +44,7 @@ A run file is TOML::
 
 The linear solve goes by precedence: the physics preset, then the linear
 preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric`, `analysis_gate`,
-`pattern_pad`, `stagnation_fp64_after` and a `contact_pattern` of [choices] given by themselves; at each level the command line comes first
+`pattern_pad`, `stagnation_fp64_after`, `nd_nlevels`, `constrained_rows` and a `contact_pattern` of [choices] given by themselves; at each level the command line comes first
 (analysis/choices.py, linear_settings). Every key: docs/solver_options.md.
 
 `[step.N]` has the keys of STEP_KEYS (`read_step_tables`), N the `id` of the
@@ -100,6 +102,8 @@ KEYS = {
     "analysis_gate",
     "pattern_pad",
     "stagnation_fp64_after",
+    "nd_nlevels",
+    "constrained_rows",
     "output",
     "reference",
     "choices",
@@ -155,6 +159,10 @@ class RunFile:
     analysis_gate: float | None = None
     pattern_pad: str | None = None
     stagnation_fp64_after: int | None = None
+    #: The levels of cuDSS's nested dissection, and "keep" or "leave_out" for
+    #: the constrained rows with "cudss-lazy"; None: not given.
+    nd_nlevels: int | None = None
+    constrained_rows: str | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -229,6 +237,8 @@ LINEAR_FILE_KEYS = (
     "analysis_gate",
     "pattern_pad",
     "stagnation_fp64_after",
+    "nd_nlevels",
+    "constrained_rows",
 )
 
 
@@ -340,7 +350,7 @@ def read_step_tables(data, fixed_grid: bool = False) -> dict:
 
 def load(path) -> RunFile:
     """Read and check a run file (the module docstring)."""
-    from .analysis.choices import CHOICES, PRESETS, linear_preset_names
+    from .analysis.choices import CHOICES, LINEAR_OPTIONAL_KEYS, PRESETS, linear_preset_names
     from .analysis.choices import check as check_choice
 
     path = Path(path).resolve()
@@ -381,7 +391,7 @@ def load(path) -> RunFile:
             raise RunFileError(f"{path}: {err}") from err
     if "symmetric" in data and not isinstance(data["symmetric"], bool):
         raise RunFileError(f"{path}: symmetric must be true or false")
-    if any(name in data for name in ("analysis_gate", "pattern_pad", "stagnation_fp64_after")):
+    if any(name in data for name in LINEAR_OPTIONAL_KEYS):
         from .solvers.linear import cudss
 
         try:
@@ -392,6 +402,10 @@ def load(path) -> RunFile:
                 cudss.check_gate(cudss.ANALYSIS_GATE, data["pattern_pad"])
             if "stagnation_fp64_after" in data:
                 cudss.check_stagnation_fp64_after(data["stagnation_fp64_after"])
+            if "nd_nlevels" in data:
+                cudss.check_nd_nlevels(data["nd_nlevels"])
+            if "constrained_rows" in data:
+                cudss.check_constrained_rows(data["constrained_rows"])
         except ValueError as err:
             raise RunFileError(f"{path}: {err}") from err
     for name in ("choices", "control"):
@@ -469,6 +483,8 @@ def load(path) -> RunFile:
         analysis_gate=data.get("analysis_gate"),
         pattern_pad=data.get("pattern_pad"),
         stagnation_fp64_after=data.get("stagnation_fp64_after"),
+        nd_nlevels=data.get("nd_nlevels"),
+        constrained_rows=data.get("constrained_rows"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,

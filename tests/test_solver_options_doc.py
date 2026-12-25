@@ -50,8 +50,8 @@ OWNERS = ("cuDSS", "ours", "both")
 #: The terms of the matrix type a cell may name beside a parameter:
 #: nvmath-python's DirectSolverMatrixType and its view, as `make_solver` sets them.
 MATRIX_TYPE = ("GENERAL", "SYMMETRIC", "LOWER")
-#: Parameters pinned outside SETTINGS (`_pinned_values`): the matching and the deterministic mode.
-PINNED_OUTSIDE_SETTINGS = ("MATCHING_ALG", "DETERMINISTIC_MODE")
+#: Parameters pinned outside SETTINGS (`_pinned_values`): the matching, the deterministic mode and the levels of a run.
+PINNED_OUTSIDE_SETTINGS = ("MATCHING_ALG", "DETERMINISTIC_MODE", "ND_NLEVELS")
 TEST_FILE = re.compile(r"`(tests/[\w/]+\.py)`")
 CODE = re.compile(r"`([^`]+)`")
 

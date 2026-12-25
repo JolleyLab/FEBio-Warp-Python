@@ -171,6 +171,8 @@ class Expand(unittest.TestCase):
                 "analysis_gate": 0.1,
                 "pattern_pad": "keep_last",
                 "stagnation_fp64_after": None,
+                "nd_nlevels": None,
+                "constrained_rows": None,
             },
         )
         self.assertEqual(expand("fp32-refine0-gated-symmetric"), {**expand("fp32-refine0-gated"), "symmetric": True})

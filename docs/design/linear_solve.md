@@ -73,7 +73,8 @@ and read back by `tests/test_cudss_settings.py`; why, in section 6, "Every cuDSS
 | `REORDERING_ALG`, `HOST_NTHREADS` | `DEFAULT`, not set; `cudss_reuse.REORDERING`, `HOST_THREADS` change them | the same | |
 | The rest of `SETTINGS` (pivoting, superpanels, hybrid modes, memory, downcasting, algorithms) | cuDSS 1.0.0's defaults | | So that a new release changes no solve unseen |
 
-Parameters not set are held at their read-back values (`cudss.READ_BACK`). With the matching off
+Parameters not set are held at their read-back values (`cudss.READ_BACK`); `ND_NLEVELS` is one, unless
+a run gives `nd_nlevels`. With the matching off
 the analyses of the valve runs take about half the time and the runs 19 to 23 % less, every count
 unchanged ([record](../../findings/2026-12-19_cudss-matching-off.md)).
 
@@ -207,6 +208,17 @@ baseline with `"neighbours"` too in 0.43, with 99 analyses for 1,088, counts and
 ([record](../../findings/2026-12-07_cudss-lazy-neighbours.md)). A Woodbury correction for the blocks
 outside is shelved
 ([record](../../findings/2026-12-20_woodbury-out-of-pattern.md)).
+
+### Constrained rows left out
+
+A constrained unknown keeps its row, with a 1 on the diagonal and stored zeros beside it, so cuDSS
+orders and factors rows that are solved already. With `constrained_rows="leave_out"`,
+`cudss-lazy` (`cudss_reuse.LazyCudssSolver`) finds the block rows that are identity rows, in the row
+and the column, from the values at each analysis, and gives cuDSS the others. The solution of a row
+left out is its right-hand side. Every later matrix is checked by one launch over its blocks: a row
+left out that is no longer an identity row brings a new analysis. The rule reads the matrix and not
+the constraints, so it holds for any matrix, a transposed one included. Nodes constrained in part
+stay. Off by default.
 
 ### CuPy's pool and a pattern that changes size
 

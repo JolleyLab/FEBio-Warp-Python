@@ -111,7 +111,7 @@ class ARunsBlock(unittest.TestCase):
 
     def test_the_defaults_change_nothing(self):
         outside = cudss.settings_key()
-        self.assertEqual(outside[:2], (0.0, "none"))
+        self.assertEqual(outside[:4], (None, "keep", 0.0, "none"))
         self.assertEqual(len(outside), cudss.SETTINGS_KEY_LENGTH)
         with cudss_factors() as label:
             self.assertEqual(cudss.gate_in_force(), (0.0, "none"))
@@ -119,13 +119,13 @@ class ARunsBlock(unittest.TestCase):
             self.assertEqual(cudss.settings_key(), outside)
         self.assertEqual(label, "FP64 factors, no refinement")
         with cudss_factors("float32", 0, analysis_gate=0.0, pattern_pad="none") as label:
-            self.assertEqual(cudss.settings_key()[:2], (0.0, "none"))
+            self.assertEqual(cudss.settings_key()[2:4], (0.0, "none"))
         self.assertEqual(label, "FP32 factors, no refinement")
 
     def test_the_block_sets_them_for_the_run(self):
         with cudss_factors("float32", 0, analysis_gate=0.1, pattern_pad="keep_last") as label:
             self.assertEqual(cudss.gate_in_force(), (0.1, "keep_last"))
-            self.assertEqual(cudss.settings_key()[:2], (0.1, "keep_last"))
+            self.assertEqual(cudss.settings_key()[2:4], (0.1, "keep_last"))
             self.assertEqual(cudss.settings_key()[-2:], ("float32", 0))
         self.assertEqual(cudss.gate_in_force(), (cudss.ANALYSIS_GATE, cudss.PATTERN_PAD))
         self.assertEqual(

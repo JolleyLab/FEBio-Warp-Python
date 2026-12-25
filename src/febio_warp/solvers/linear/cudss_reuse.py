@@ -92,7 +92,10 @@ KRYLOV_NORMWISE_TOL = 1.0e-7
 #: iterations; the largest normwise error of a Krylov solution accepted, and
 #: the reused solves whose Krylov solve failed a backward error test and
 #: were solved again on new factors (`krylov_refused`); the loads of
-#: "cudss-lazy" whose analysis an analysis gate kept (`gate_kept`).
+#: "cudss-lazy" whose analysis an analysis gate kept (`gate_kept`); with
+#: constrained_rows="leave_out", the block rows the last analysis left out
+#: (`rows_left_out`) and the analyses made because a row left out was no
+#: longer an identity row (`freed_reanalysed`).
 STATS = {
     "analyses": 0,
     "factorizations": 0,
@@ -109,6 +112,8 @@ STATS = {
     "krylov_normwise_max": 0.0,
     "krylov_refused": 0,
     "gate_kept": 0,
+    "rows_left_out": 0,
+    "freed_reanalysed": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for the one of cudss.SETTINGS (DEFAULT); and the host threads it
@@ -151,6 +156,33 @@ def _scalar_pattern(cp, n, off, col):
     indptr = cp.zeros(3 * n + 1, dtype=cp.int32)
     indptr[1:] = cp.cumsum(cp.repeat(3 * per_row, 3)).astype(cp.int32)
     return indptr, indices, gather
+
+
+@wp.kernel(enable_backward=False)
+def _identity_mismatch(
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    values: wp.array3d(dtype=wp.float64),
+    left_out: wp.array(dtype=wp.int32),
+    found: wp.array(dtype=wp.int32),
+):
+    """Over the blocks in a row or column left out: found[0] counts those that
+    differ from the identity (a zero block off the diagonal, the unit block
+    on it; a NaN differs), found[1] the diagonal ones."""
+    k = wp.tid()
+    r, c = rows[k], cols[k]
+    if left_out[r] == 0 and left_out[c] == 0:
+        return
+    if r == c:
+        wp.atomic_add(found, 1, 1)
+    for i in range(3):
+        for j in range(3):
+            want = wp.float64(0.0)
+            if r == c and i == j:
+                want = wp.float64(1.0)
+            if not (values[k, i, j] == want):
+                wp.atomic_add(found, 0, 1)
+                return
 
 
 class PaddedCudssSolver(cudss.FactorOptions):
@@ -208,6 +240,11 @@ class PaddedCudssSolver(cudss.FactorOptions):
         rows = cp.asarray(A.uncompress_rows())[:nnz].astype(cp.int64)
         return rows * self.n + col, nnz
 
+    def _numbering(self, keys) -> tuple:
+        """(block rows, block columns, block rows of the matrix factored) of
+        the pattern `keys` in the matrix that cuDSS is given: A's own."""
+        return keys // self.n, (keys % self.n).astype(self.cp.int32), self.n
+
     def _plan(self, keys):
         """A new analysis for the union pattern `keys`."""
         cp, csp = self.cp, self.csp
@@ -220,17 +257,16 @@ class PaddedCudssSolver(cudss.FactorOptions):
         # fails to allocate.
         cp.get_default_memory_pool().free_all_blocks()
         self.keys = keys
-        rows = keys // self.n
-        col = (keys % self.n).astype(cp.int32)
-        off = cp.zeros(self.n + 1, dtype=cp.int64)
-        off[1:] = cp.cumsum(cp.bincount(rows, minlength=self.n))
-        indptr, indices, self.gather = _scalar_pattern(cp, self.n, off, col)
+        rows, col, n = self._numbering(keys)
+        off = cp.zeros(n + 1, dtype=cp.int64)
+        off[1:] = cp.cumsum(cp.bincount(rows, minlength=n))
+        indptr, indices, self.gather = _scalar_pattern(cp, n, off, col)
         self.blocks = cp.zeros((int(keys.shape[0]), 3, 3), dtype=cp.float64)
         data = cp.zeros(9 * int(keys.shape[0]), dtype=cp.float64)
         # Two matrices on one pattern: the one cuDSS factors, and the
         # current one, which the Krylov solve multiplies with.
-        self.factored_matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
-        self.current = csp.csr_matrix((data.copy(), indices, indptr), shape=(3 * self.n, 3 * self.n))
+        self.factored_matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * n, 3 * n))
+        self.current = csp.csr_matrix((data.copy(), indices, indptr), shape=(3 * n, 3 * n))
         self._check_views, self._check_out = {}, {}
         # The FP64 `factored_matrix` is the one tested against; the solver
         # factors it, or a float32 copy of it (cudss.FactorOptions).
@@ -318,6 +354,10 @@ class PaddedCudssSolver(cudss.FactorOptions):
         CudssNumericalError, and s y is returned, unscaled."""
         return cudss.solve_held(self, r * self.scale) * self.scale
 
+    def _substitute_many(self, rows_in, rows_out, chunk: int) -> None:
+        """rows_out[j] = M^-1 rows_in[j] for every row j (cudss.solve_columns)."""
+        cudss.solve_columns(self, rows_in, rows_out, chunk)
+
     def _check_krylov(self, x, b) -> None:
         """The Krylov solution x of A x = b against the current A: finite, and
         its normwise backward error within KRYLOV_NORMWISE_TOL."""
@@ -369,9 +409,7 @@ class PaddedCudssSolver(cudss.FactorOptions):
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
         with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
             cudss.check_symmetry(self, self.factored_matrix, force=True)
-            cudss.solve_columns(
-                self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
-            )
+            self._substitute_many(cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk)
         STATS["solves"] += k
         return out
 
@@ -503,10 +541,24 @@ class LazyCudssSolver(PaddedCudssSolver):
     and "none", the solver is the lazy rule above, to the last bit: no norm
     is taken and no pattern kept beyond the one analysed.
 
+    With `constrained_rows` "leave_out" (cudss.CONSTRAINED_ROWS), cuDSS is
+    given A without its identity rows: the block rows with the unit block on
+    the diagonal and nothing but zeros beside it, in the row and in the
+    column, which is what the tangent has for a node whose three components
+    are constrained. Such a row is an equation by itself, x_i = b_i, so the
+    solution is that of A, and the ordering and the factors are of fewer
+    rows. They are found from A's values at each analysis, and every later
+    matrix is checked: where a row left out is no longer an identity row (a
+    constraint released), the analysis is made again and the row is in it. A
+    node constrained in one or two components stays, and so does a row that
+    becomes an identity row after the analysis, until the next one. The
+    backward error test is on the rows cuDSS solves; the others are exact.
+
     Args:
         n, device, symmetric, factor_dtype, refine: as PaddedCudssSolver.
         analysis_gate: The gate, a number >= 0; None: the one in force.
         pattern_pad: "none" or "keep_last"; None: the one in force.
+        constrained_rows: "keep" or "leave_out"; None: the one in force.
         first_keys: The first pattern of a solver this one replaces after a
             failure (the gate's reference), or None: its own first.
     """
@@ -521,11 +573,14 @@ class LazyCudssSolver(PaddedCudssSolver):
         analysis_gate: float | None = None,
         pattern_pad: str | None = None,
         first_keys=None,
+        constrained_rows: str | None = None,
     ):
         gate, pad = cudss.gate_in_force()
         gate = gate if analysis_gate is None else analysis_gate
         pad = pad if pattern_pad is None else pattern_pad
         cudss.check_gate(gate, pad)
+        rows = cudss.constrained_rows_in_force() if constrained_rows is None else constrained_rows
+        cudss.check_constrained_rows(rows)
         super().__init__(n, device, symmetric=symmetric, factor_dtype=factor_dtype, refine=refine)
         self.analysis_gate, self.pattern_pad = float(gate), pad
         #: The first pattern the solver analysed (the gate's reference), kept
@@ -535,6 +590,93 @@ class LazyCudssSolver(PaddedCudssSolver):
         self.first_patterns, self.where = None, None
         #: A's own pattern at the last analysis, kept only with "keep_last".
         self._last_own = None
+        self.constrained_rows = rows
+        #: With "leave_out", where the last analysis left rows out: a flag per
+        #: block row of A (int32, on the device), else None; the unknowns
+        #: kept, and the new number of each block row kept.
+        self.left_out = self._kept = self._renumber = None
+
+    # -- identity rows left out ----------------------------------------------
+
+    def _find_left_out(self, keys, values) -> None:
+        """The identity rows of A (its block keys and values), to leave out
+        of the analysis about to be made; none where every row is one."""
+        self.left_out = self._kept = self._renumber = None
+        if self.constrained_rows != "leave_out":
+            return
+        cp = self.cp
+        rows, cols = keys // self.n, keys % self.n
+        diagonal = rows == cols
+        unit = cp.zeros(self.n, dtype=bool)
+        unit[rows[diagonal]] = (values[diagonal] == cp.eye(3)).all(axis=(1, 2))
+        beside = (values != 0.0).any(axis=(1, 2)) & ~diagonal  # a NaN is not zero
+        coupled = cp.bincount(cp.concatenate([rows[beside], cols[beside]]), minlength=self.n) > 0
+        out = unit & ~coupled
+        count = int(out.sum())
+        STATS["rows_left_out"] = count if count < self.n else 0
+        if 0 < count < self.n:
+            self.left_out = out.astype(cp.int32)
+            kept = cp.flatnonzero(~out)
+            self._kept = (3 * kept[:, None] + cp.arange(3)[None, :]).reshape(-1)
+            self._renumber = cp.cumsum(~out) - 1
+
+    def _still_left_out(self, A, nnz: int) -> bool:
+        """Whether every row left out is still an identity row of A."""
+        found = wp.zeros(2, dtype=wp.int32, device=self.device)
+        # `left_out` was written by CuPy; the launch runs on Warp's stream.
+        self.cp.cuda.get_current_stream().synchronize()
+        wp.launch(
+            _identity_mismatch,
+            dim=nnz,
+            inputs=[A.uncompress_rows(), A.columns, A.scalar_values, cudss._view(self.left_out, wp.int32, self.device)],
+            outputs=[found],
+            device=self.device,
+            record_tape=False,
+        )
+        mismatched, diagonal = found.numpy()
+        return mismatched == 0 and diagonal == self.n - self._kept.shape[0] // 3
+
+    def _of_kept_rows(self, keys):
+        """A flag per block of `keys`: in a row and a column that are kept."""
+        return (self.left_out[keys // self.n] | self.left_out[keys % self.n]) == 0
+
+    def _numbering(self, keys) -> tuple:
+        rows, cols, n = super()._numbering(keys)
+        if self.left_out is None:
+            return rows, cols, n
+        return self._renumber[rows], self._renumber[cols].astype(self.cp.int32), self._kept.shape[0] // 3
+
+    def _analyse(self, A, keys, values):
+        """A new analysis on A's own pattern, padded as asked and without the
+        rows left out. Returns A's own pattern."""
+        own = self._own_pattern(A, keys)
+        pattern = self._new_pattern(own)
+        self._find_left_out(keys, values)
+        self._plan(pattern if self.left_out is None else pattern[self._of_kept_rows(pattern)])
+        return own
+
+    def _substitute(self, r):
+        if self.left_out is None:
+            return super()._substitute(r)
+        x = r.copy()  # x_i = b_i in the rows left out
+        x[self._kept] = super()._substitute(r[self._kept])
+        return x
+
+    def _substitute_many(self, rows_in, rows_out, chunk: int) -> None:
+        if self.left_out is None:
+            super()._substitute_many(rows_in, rows_out, chunk)
+            return
+        kept = self.cp.empty((rows_in.shape[0], self._kept.shape[0]), dtype=self.cp.float64)
+        super()._substitute_many(rows_in[:, self._kept], kept, chunk)
+        rows_out[...] = rows_in
+        rows_out[:, self._kept] = kept
+
+    def _krylov(self, b):
+        # The Krylov solve multiplies with A's own rows: with rows left out
+        # the matrix is factored instead ("cudss-lazy" itself never reuses).
+        return super()._krylov(b) if self.left_out is None else None
+
+    # -- pattern --------------------------------------------------------------
 
     def _own_pattern(self, A, keys):
         """A's own pattern for a new analysis: its block keys, sorted and
@@ -584,31 +726,45 @@ class LazyCudssSolver(PaddedCudssSolver):
         record["gate_ratio_max"] = max(record["gate_ratio_max"], ratio)
         return True
 
+    def _place(self, keys, values) -> tuple:
+        """(keys, values, position, inside): A's blocks without those of the
+        rows left out, where each is in the analysed pattern, and whether it
+        is there."""
+        cp = self.cp
+        if self.left_out is not None:
+            kept = self._of_kept_rows(keys)
+            keys, values = keys[kept], values[kept]
+        position = cp.searchsorted(self.keys, keys)
+        inside = position < self.keys.shape[0]
+        inside &= self.keys[cp.minimum(position, self.keys.shape[0] - 1)] == keys
+        return keys, values, position, inside
+
     def _load(self, A) -> None:
         """Put A's blocks into the analysed pattern. Blocks outside it that are
         zero are left out; others cause a new analysis, unless the gate
         keeps the old one, and then they too are left out of what is factored."""
         cp = self.cp
-        keys, nnz = self._block_keys(A)
-        values = cp.asarray(A.values)[:nnz]
+        all_keys, nnz = self._block_keys(A)
+        all_values = cp.asarray(A.values)[:nnz]
         if self.keys is None:
-            own = self._own_pattern(A, keys)
-            self._plan(self._new_pattern(own))
+            own = self._analyse(A, all_keys, all_values)
             if self.analysis_gate > 0.0 and self.first_keys is None:
                 self.first_keys = own
                 if self.first_patterns is not None:
                     self.first_patterns[self.where] = own
-        position = cp.searchsorted(self.keys, keys)
-        inside = position < self.keys.shape[0]
-        inside &= self.keys[cp.minimum(position, self.keys.shape[0] - 1)] == keys
+        elif self.left_out is not None and not self._still_left_out(A, nnz):
+            self._analyse(A, all_keys, all_values)
+            STATS["lazy_reanalysed"] += 1
+            STATS["freed_reanalysed"] += 1
+        keys, values, position, inside = self._place(all_keys, all_values)
         keep = None
         if not bool(inside.all()):
             if bool(cp.any(values[~inside] != 0.0)):
                 if self._gate_keeps(keys, values, inside):
                     keep = inside
                 else:
-                    self._plan(self._new_pattern(self._own_pattern(A, keys)))
-                    position = cp.searchsorted(self.keys, keys)
+                    self._analyse(A, all_keys, all_values)
+                    keys, values, position, inside = self._place(all_keys, all_values)
                     STATS["lazy_reanalysed"] += 1
             else:
                 keep = inside
@@ -623,6 +779,7 @@ class LazyCudssSolver(PaddedCudssSolver):
     def close(self) -> None:
         super().close()
         self.first_keys = self._last_own = None
+        self.left_out = self._kept = self._renumber = None
 
 
 # A solver whose analysis, factorization or solve fails leaves the cache
