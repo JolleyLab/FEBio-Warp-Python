@@ -1,9 +1,11 @@
 # Linear solve, nonlinear strategy and the GPU runs
 
-How the tangent is solved: the methods behind one call, cuDSS on the device and the rules every
-cuDSS solve follows, the linear presets, and FEBio's quasi-Newton strategies around them. It leans
-on [run_path.md](run_path.md) (the Newton step) and [contact_in_run.md](contact_in_run.md) (the
-contact matrix). The form and its rules are in [README.md](README.md#the-form-of-a-note).
+Why the tangent is solved as it is: the methods behind one call, cuDSS on the device and the rules
+every cuDSS solve follows, the linear presets, and FEBio's quasi-Newton strategies around them. It
+leans on [run_path.md](run_path.md) (the Newton step) and [contact_in_run.md](contact_in_run.md)
+(the contact matrix). Which solver to use, and what each option does, is told once, in
+[linear_solvers.md](../linear_solvers.md). The form and its rules are in
+[README.md](README.md#the-form-of-a-note).
 
 ## 1. Summary
 
@@ -42,21 +44,14 @@ flowchart TB
 ### Linear presets
 
 `analysis/choices.py`: `LINEAR_PRESETS` (the keys), `LINEAR_PRESET_INFO` (status and use),
-`LINEAR_PRESET_ALIASES` (old names, still accepted); A31 of [beyond_febio.md](beyond_febio.md). The
-table of every preset is rendered from them in the [solver options](../solver_options.md#presets):
-`fp64` and `fp64-lazy` for results to report, `fp64-lazy-symmetric` for the same on a symmetric
-stiffness ("The symmetric type"), and the FP32 ones (`fp32-refine1`, `fp32-auto`,
-`fp32-stagnation-symmetric`, `fp32-refine0-gated` and its `-symmetric` form) for exploration. `register_linear_preset` adds a package's own: a
-built-in base with keys over it, under a name not starting with `fp32` or `fp64`.
+`LINEAR_PRESET_ALIASES` (old names, still accepted); A31 of [beyond_febio.md](beyond_febio.md). What
+each preset does and is for is in [linear_solvers.md](../linear_solvers.md); the keys, the order of
+precedence, the refusals and `register_linear_preset` are in the
+[solver options](../solver_options.md#presets).
 
-Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expand(name)`. Without
-one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
-`--contact-pattern`, `--factor-dtype`, `--refine`, `--pivot`, `--symmetric`, or the run file's keys) comes over the preset, and
-the preset over the physics preset. Refused: a cuDSS preset without cuDSS or on the CPU, a preset
-beside `nonlinear="reuse"`, FP32 factors without cuDSS, a `pivot` other than AUTO without cuDSS,
-`symmetric` without cuDSS; a run file that asks for one is refused when it is read
-(`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`, `tests/test_runfile.py`). Every run
-logs one line:
+From Python a preset is `expand(name)`. A run file whose solve would be refused is refused when it is
+read (`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`, `tests/test_runfile.py`). Every
+run logs one line:
 
     linear preset: fp64-lazy → linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, refine 0 (overrides: none)
 
@@ -283,9 +278,9 @@ For this package and any built on it (`cudss.FactorOptions`, the base of both so
 
 ### FP32 factors
 
-For exploration: `run(factor_dtype="float32", refine=1)`, the run-file keys, `--factor-dtype`,
-`--refine`, with any cuDSS method (A29 of [beyond_febio.md](beyond_febio.md)). A float32 copy of the
-matrix scaled in FP64 is factored; the refinement's residual and the backward error test are in FP64. One refinement is the default (`cudss.default_refine`). A solution is refused above 1e-4
+With any cuDSS method, for exploration (A29 of [beyond_febio.md](beyond_febio.md)). A float32 copy
+of the matrix scaled in FP64 is factored; the refinement's residual and the backward error test are
+in FP64. One refinement is the default (`cudss.default_refine`). A solution is refused above 1e-4
 after it (`FP32_ROWWISE_TOL`) or 1e-3 without (`FP32_ROWWISE_TOL_UNREFINED`).
 
 The test does not bound the forward error: on the thin shell of `tests/test_cudss_precision.py`
@@ -301,42 +296,37 @@ in FP32 after an FP64 factorization, saving memory but not time; it is pinned of
 
 ### Automatic refinement
 
-`refine="auto"`, FP32 factors only, by name (`fp32-auto`, `--refine auto`). Each step's
-correction is measured against the solution, delta_k = \|dx_k\|_inf / \|x_k\|_inf; the step ratio is
-delta_k / delta_(k-1), delta_0 = 1; the forward error is estimated as delta_k q / (1 - q), q the
-largest ratio seen (`cudss._refine_auto`). It stops when the estimate is within 1e-6 (`AUTO_TOL`)
-after at least two steps (`AUTO_MIN_STEPS`, so a slow part of the error is seen), or at a correction
-below 1e-12 of the solution. It stalls at a ratio above 0.1, a correction not finite, or 6 steps
-(`AUTO_MAX_STEPS`): the solver then factors the same scaled matrix in FP64 through `make_solver`,
-and every cuDSS solve of the run after it is FP64, with a `CudssFallbackWarning`. A solver
-that fell back is dropped at the next run's start. "auto" is for safety, not speed:
-it was not faster than FP64 on the applications (same record). Tests:
+`refine="auto"`, with FP32 factors only. Each step's correction is measured against the solution,
+delta_k = \|dx_k\|_inf / \|x_k\|_inf; the step ratio is delta_k / delta_(k-1), delta_0 = 1; the
+forward error is estimated as delta_k q / (1 - q), q the largest ratio seen (`cudss._refine_auto`).
+It stops when the estimate is within 1e-6 (`AUTO_TOL`) after at least two steps (`AUTO_MIN_STEPS`,
+so a slow part of the error is seen), or at a correction below 1e-12 of the solution. It stalls at
+a ratio above 0.1, a correction not finite, or 6 steps (`AUTO_MAX_STEPS`): the solver then factors
+the same scaled matrix in FP64 through `make_solver`, and every cuDSS solve of the run after it is
+FP64, with a `CudssFallbackWarning`. A solver that fell back is dropped at the next run's start. It
+was not faster than FP64 on the applications (same record). Tests:
 `tests/test_cudss_refine_auto.py`, `tests/test_cudss_run_options.py`.
 
 ### Refinement to stagnation
 
-`refine="stagnation"`, FP32 factors and cuDSS only (`fp32-stagnation-symmetric`, with
-LDL^T; `--refine stagnation`); exploration only (A33). Each back-solve is refined in FP64 while its
+`refine="stagnation"`, with FP32 factors only (A33). Each back-solve is refined in FP64 while its
 residual is above FP64 round-off or its row-wise backward error above `NEAR_TOL`, and while each step
 halves one of them, up to `STAGNATION_MAX_STEPS` (`cudss.refine_to_stagnation`). A first step that
 contracts the residual by less than `STAGNATION_STALL` stalls: that solve is redone on FP64 factors
 made for it and freed. Each solve is tested at FP64's thresholds. Where "auto" moves the rest of
 the run to FP64 after a stall, this value moves only a time step's retries, after its second failed
 attempt (`STAGNATION_FP64_AFTER`) or on its last retry, one FP64 solver per pattern, FP32 again once
-it converges. It pays on large models of a symmetric stiffness. Gradients and several right-hand
-sides are refused. Counters `STATS["stagnation_*"]`; `tests/test_cudss_refine_stagnation.py`.
+it converges. Counters `STATS["stagnation_*"]`; `tests/test_cudss_refine_stagnation.py`.
 
 ### The symmetric type
 
-`symmetric=True` of the three solver classes, and a run's `symmetric` (`run(symmetric=True)`, the
-run-file key, `--symmetric`; False by default and in every preset but those named `-symmetric`; cuDSS methods only): cuDSS's
-SYMMETRIC type with the LOWER view (LDL^T), for a model whose stiffness is symmetric. Only the lower
-triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
-20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`)
-with a ValueError that ends the run, where FEBio mirrors the lower triangle (A30). The input's
-`symmetric_stiffness` is not read for it: each term reads its own, so the matrix check decides. The
-type is in `settings_key`; a gradient after the run is GENERAL. A symmetric model gains most with
-FP32 factors and refinement beside it.
+`symmetric=True` of the three solver classes, and a run's `symmetric`: cuDSS's SYMMETRIC type with
+the LOWER view (LDL^T). Only the lower triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked
+at each analysis, every 20th factorization and before several right-hand sides, and refused above
+1e-10 (`SYMMETRY_TOL`) with a ValueError that ends the run, where FEBio mirrors the lower triangle
+(A30). The input's `symmetric_stiffness` is not read for it: each term reads its own, so the matrix
+check decides. The type is in `settings_key`; a gradient after the run is GENERAL. A symmetric
+model gains most with FP32 factors and refinement beside it.
 
 ### FEBio's quasi-Newton strategy
 

@@ -1,9 +1,10 @@
 # Options of the linear solve
 
 Every option of the linear solve that a run can ask for, every setting that holds for every cuDSS
-solve, and the linear presets, on one page, with what belongs to NVIDIA cuDSS and what is ours. What
-is said of cuDSS here is our reading of a library that the cuDSS developers know far better than we
-do; corrections are welcome. The design and the measurements behind it are in
+solve, and the linear presets, on one page, with what belongs to NVIDIA cuDSS and what is ours.
+What is said of cuDSS here is our reading of a library that the cuDSS developers know far better
+than we do; corrections are welcome. Which solver to use and what each approach does is in
+[linear_solvers.md](linear_solvers.md); the design and its reasons are in
 [linear_solve.md](design/linear_solve.md#linear-presets); `tests/test_solver_options_doc.py` keeps
 this page in step with the code.
 
@@ -61,11 +62,11 @@ on the cuDSS release installed.
 
 | What | In cuDSS, or ours | Note |
 | --- | --- | --- |
-| The backward error test of every solve, row by row in FP64 | ours | A failing solution is refined once on the same factors; failing again, it is refused and Newton cuts the step (`cudss.check`; `tests/test_cudss_guard.py`) |
+| The backward error test of every solve, row by row in FP64 | ours | With FP64 factors, or `refine="stagnation"`, a failing solution is refined once on the same factors; with other FP32 factors the test does not refine. One that still fails is refused and Newton cuts the step (`cudss.check`; `tests/test_cudss_guard.py`) |
 | The scaling before factoring | ours | A symmetric equilibration of the matrix in FP64 before every analysis and factorization (`cudss.scale_held`; `tests/test_cudss_scaling.py`) |
 | Matching | cuDSS (`MATCHING_ALG`), pinned by us | `NONE`, where cuDSS's own default is `AUTO`: the scaling does its work, and the analysis then depends on the pattern alone. `cudss.MATCHING = "AUTO"` restores it |
 | Reordering | cuDSS (`REORDERING_ALG`), pinned by us | cuDSS's `DEFAULT`; `cudss_reuse.REORDERING` changes it |
-| Deterministic mode | cuDSS (`DETERMINISTIC_MODE`), pinned by us | Off, cuDSS's default: two runs can differ in the last digits. `cudss.DETERMINISTIC = True` for runs that must repeat exactly; it solves one right-hand side at a time |
+| Deterministic mode | cuDSS (`DETERMINISTIC_MODE`), pinned by us | Off, cuDSS's default: two runs can differ in the last digits. `cudss.DETERMINISTIC = True`, with Warp's deterministic mode, for runs that should repeat; it solves one right-hand side at a time |
 | Every other setting of `cudss.SETTINGS` | cuDSS (`PIVOT_THRESHOLD`, `PIVOT_EPSILON_ALG`, `USE_SUPERPANELS`, `HYBRID_MEMORY_MODE`, `HYBRID_EXECUTE_MODE`, `DOWNCAST_FACTORS`, `EMULATION_MANTISSA_BIT_COUNT`, `MEMORY_OPTIMIZATION_SETTING`, `FORCE_NONSYMMETRIC_MATCHING`, `FACTORIZATION_ALG`, `SOLVE_ALG`), pinned by us | cuDSS 1.0.0's defaults. `PIVOT_TYPE`, `PIVOT_EPSILON` and `IR_N_STEPS` are under the keys above |
 
 ## Keys of the start and the States kept
@@ -120,15 +121,7 @@ The package must be imported before the command line parses, by a wrapper that t
 
 ## Choosing
 
-For results to report, use `fp64`, or `fp64-lazy` on a GPU where contact changes often: both give
-the same results. On a model with a symmetric stiffness, `fp64-lazy-symmetric` gives them too, and
-the run refuses a matrix that is not symmetric: LDL^T can cost less than LU where factorization
-dominates the run (large models), but on the public mitral inputs the symmetric type alone measured
-0.95 to 1.01 times as fast as `fp64`, no gain. FP32 factors pay on
-GPUs with low FP64 throughput, where `fp32-refine1` was the fastest on the public mitral inputs; on
-a GPU with high FP64 throughput `fp64-lazy` was faster. Every FP32 preset is exploration only, and
-refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. For
-screening many forward runs where contact changes the pattern often, `fp32-refine0-gated` redoes
-fewer analyses by leaving small contact blocks out of the factored matrix; check its end state
-against `fp64`. Pivoting other than `AUTO` is exploration only, and gradients are refused with it.
-The measurements, on three GPUs: [finding](../findings/2026-12-21_linear-presets-mitral-gpus.md).
+For results to report, `fp64`, or `fp64-lazy` on a GPU where contact changes often. What each preset
+does, when it pays and what it refuses is in [linear_solvers.md](linear_solvers.md#fp64-the-default);
+the measurements, on three GPUs, are in the
+[finding](../findings/2026-12-21_linear-presets-mitral-gpus.md).
