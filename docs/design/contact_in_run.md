@@ -122,7 +122,7 @@ surface without facets, where FEBio stops too. It refuses by name a load curve o
 than `kc` (`curves_not_followed`, `coverage.py`): FEBio follows one on `p`, `R_in`, `R_out`,
 `R0_min` and `w_tol` and stops on one on the rest. The search, the kept list, the exclusion and the
 step limit here take these as constants. Refused on `kc`: a controller the input lacks, and a curve
-on an earlier entry of two, which FEBio keeps.
+on an earlier entry of two when the last has none, which FEBio keeps.
 
 ## 5. What Warp provides
 

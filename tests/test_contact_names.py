@@ -133,16 +133,17 @@ class Settings(unittest.TestCase):
         (record,) = model.contact
         record.attrs["type"] = kind
         record.set("w_tol", 0.0)  # the smooth form refuses another
-        for tag, lc in settings:
-            value = record.get(tag, 0)
-            record.children = [c for c in record.children if c.tag != tag or (tag, None) in settings]
-            record.children.append(Record(tag, attrs={} if lc is None else {"lc": lc}, value=value))
+        entries = [
+            Record(tag, attrs={} if lc is None else {"lc": lc}, value=record.get(tag, 0)) for tag, lc in settings
+        ]
+        given = {tag for tag, _ in settings}
+        record.children = [c for c in record.children if c.tag not in given] + entries
         report = inspect_model(model)
         return report, next(e.note for e in report.entries if e.febio_name == kind)
 
     def test_a_load_curve_that_is_not_followed_is_refused(self):
         """FEBio scales p, R_in, R_out, R0_min and w_tol by their curve at
-        every update and stops on a curve on the others. Here kc follows."""
+        each time step and stops on a curve on the others. Here kc follows."""
         for kind in TYPES:
             for tag in _SETTINGS + _NO_EFFECT:
                 with self.subTest(kind=kind, tag=tag):
@@ -155,7 +156,8 @@ class Settings(unittest.TestCase):
 
     def test_a_load_curve_on_kc_that_would_be_lost_is_refused(self):
         """A controller the input does not have, and a curve on an earlier
-        entry of two, which stays in force in FEBio."""
+        entry of two, which stays in force in FEBio when the last has none.
+        With one on the last, that one holds in both."""
         for kind in TYPES:
             for lc in ("0", "", "99"):
                 with self.subTest(kind=kind, lc=lc):
@@ -166,6 +168,8 @@ class Settings(unittest.TestCase):
                 report, note = self.curve_report(kind, ("kc", "1"), ("kc", None))
                 self.assertFalse(report.runnable)
                 self.assertIn("load curve on kc, which is given twice", note)
+                report, note = self.curve_report(kind, ("kc", "1"), ("kc", "1"))
+                self.assertTrue(report.runnable, msg=note)
 
 
 if __name__ == "__main__":

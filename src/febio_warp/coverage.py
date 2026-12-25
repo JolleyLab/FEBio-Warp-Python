@@ -67,13 +67,14 @@ def curves_not_followed(record, followed, model) -> str:
     it from running, or "" if they do not.
 
     An inspector calls it with the tags whose curve its term follows. FEBio
-    scales any plain double parameter by its curve at every update and stops
-    on a curve on another setting (FEFileSection::ReadParameter,
-    FEBioXML/FileImport.cpp), so a curve that is not followed is refused by
-    name and never passed over. Of a followed tag, two cases are refused: a
-    curve whose controller the input does not have, and a curve on an entry
-    before the last of a tag given more than once, which FEBio keeps and
-    `Record.child` drops.
+    scales a parameter that may vary (FEParam::IsVolatile) by its curve at
+    the start of each time step (FESolver::InitStep) and stops on a curve on
+    any other (FEFileSection::ReadParameter, FEBioXML/FileImport.cpp), so a
+    curve that is not followed is refused by name and never passed over. Of
+    a followed tag, two cases are refused: a curve whose controller the
+    input does not have, and, for a tag given more than once, a curve on an
+    earlier entry when the last has none, which FEBio keeps and
+    `Record.child` drops. With a curve on the last, that one holds in both.
     """
     curved = [c for c in record.children if "lc" in c.attrs]
     others = list(dict.fromkeys(c.tag for c in curved if c.tag not in followed))
@@ -84,8 +85,8 @@ def curves_not_followed(record, followed, model) -> str:
     for c in curved:
         if str(c.attrs["lc"]).strip() not in known:
             return f"a load curve on {c.tag}: no load controller with id {c.attrs['lc']!r}"
-        if c is not record.child(c.tag):
-            return f"a load curve on {c.tag}, which is given twice, with the curve not on the last: give it once"
+        if "lc" not in record.child(c.tag).attrs:
+            return f"a load curve on {c.tag}, which is given twice, with no curve on the last: give it once"
     return ""
 
 
