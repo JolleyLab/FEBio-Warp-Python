@@ -370,7 +370,8 @@ def pair_triplets(
 ):
     """Nodal 3x3 blocks of the contact tangent as COO triplets, 4 K^2 per pair:
     (+) ii, (+) jj, (-) ij, (-) ji, each chained through the point weights.
-    Unused node slots write a zero block at (0, 0), pruned by the BSR build."""
+    Unused node slots write a zero block at (-1, -1), which the BSR build
+    leaves out."""
     k = wp.tid()
     K = pt_nodes.shape[1]
     per_pair = 4 * K * K
@@ -406,8 +407,8 @@ def pair_triplets(
                     cols[idx] = nb
                     vals[idx] = (sign * pt_w[pa, a] * pt_w[pb, b]) * Hk
                 else:
-                    rows[idx] = 0
-                    cols[idx] = 0
+                    rows[idx] = -1
+                    cols[idx] = -1
                     vals[idx] = mat33d()
 
 

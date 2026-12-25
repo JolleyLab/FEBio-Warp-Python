@@ -772,6 +772,36 @@ class AssemblyTests(unittest.TestCase):
             1e-12,
         )
 
+    def test_unused_node_slots_are_left_out(self):
+        """Points of one node against quad4 points: the three unused slots of
+        a node point put no block into the matrix, also with a margin on the
+        list, where zero blocks are kept. Node 0 belongs to no point here, so
+        a block at (0, 0) would be theirs."""
+        import warp.sparse as wps
+
+        P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5)
+        plate, quads = quad_plate(4, 4, 1.0, 0.0, node0=1)
+        above = plate + np.array([0.013, -0.021, 0.3])
+        nodes = np.concatenate([[[50.0, 0.0, 0.0]], plate, above])
+        ids = np.arange(1 + len(plate), len(nodes))
+        points = ContactPoints.concatenate([quad_facet_points(quads, nodes, body=0), node_points(ids, body=1)])
+        cp = ContactPotential(points, P, np.zeros((2, 2), dtype=int), nodes, len(nodes), device=DEVICE, skin=0.2)
+        x = wp_nodes(nodes)
+        self.assertGreater(cp.build_pairs(x), 0)
+        cp.energy_force(x, wp.zeros(len(nodes), dtype=vec3d, device=DEVICE))
+        K = cp.hessian_bsr()
+        nnz = K.nnz_sync()
+        self.assertGreater(nnz, 0)
+        self.assertNotIn(0, K.uncompress_rows().numpy()[:nnz])
+        self.assertNotIn(0, K.columns.numpy()[:nnz])
+        v = np.random.default_rng(4).standard_normal(nodes.shape)
+        expected = wp.zeros(len(nodes), dtype=vec3d, device=DEVICE)
+        cp.hessian_matvec(wp_nodes(v), expected, project=False)
+        expected = expected.numpy()
+        np.testing.assert_allclose(
+            wps.bsr_mv(K, wp_nodes(v)).numpy(), expected, rtol=0, atol=1e-12 * abs(expected).max()
+        )
+
     @unittest.skipUnless(wp.get_cuda_device_count() > 0, "CUDA graph capture needs a GPU")
     def test_newton_body_is_graph_capturable(self):
         device = "cuda:0"
