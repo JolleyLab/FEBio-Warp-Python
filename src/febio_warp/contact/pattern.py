@@ -18,10 +18,26 @@ contact_pattern (analysis/choices.py).
                     puts no force on anything). Should one not be zero, the
                     point keeps its blocks, the count goes to STATS and a
                     warning says so once: never a block of the matrix lost.
+    "near"        as "neighbours", with two differences:
 
-The matrix the solver sees has the same values under both: only zeros are
+                  - U x U is taken for every point with a facet that is not
+                    further than `distance` clear, pressing or not, so a
+                    point that comes into contact stays inside the pattern
+                    (the closest-point form builds no matrix, and so gives
+                    no blocks, until one of its points presses);
+                  - these blocks are not put into the matrix. The matrix
+                    carries a function that gives them (`zero_blocks`), which
+                    "cudss-lazy" calls only when it makes a new analysis.
+
+                  Under a reduction (rigid bodies, eliminated constraints)
+                  the blocks would have to follow their nodes to the masters,
+                  which is not built: the interface then uses "neighbours"
+                  (`effective`).
+
+The matrix the solver sees has the same values under all three: only zeros are
 added or left out, so the solves, the run and the adjoint are the same. With
-any other solver the added zeros only add fill.
+any other solver the zeros of "neighbours" only add fill, and those of "near"
+are not used.
 
 Measured on the project 152 baseline of the FEBio model repository
 (findings/2026-12-07_cudss-lazy-neighbours.md): with "cudss-lazy", 0.60 of the wall
@@ -43,10 +59,36 @@ f64 = wp.float64
 mat33d = wp.mat33d
 
 #: Values of the run choice.
-VALUES = ("pairs", "neighbours")
+VALUES = ("pairs", "neighbours", "near")
 
 #: Counters, for measurements and tests.
 STATS = {"calls": 0, "added_blocks_last": 0, "dropped_points_last": 0, "kept_nonzero_far": 0}
+
+
+def effective(value: str, reduced: bool) -> str:
+    """The pattern an interface uses for the run choice `value`: "neighbours"
+    for "near" in a system with a reduction (module docstring)."""
+    return "neighbours" if value == "near" and reduced else value
+
+
+def zero_blocks(K) -> tuple:
+    """The functions a matrix carries for the zero blocks of "near", each
+    without arguments and returning (rows, cols); () for any other matrix."""
+    return getattr(K, "zero_blocks", ())
+
+
+def with_zero_blocks(K, functions: tuple):
+    """K carrying `functions` (`zero_blocks`). A Warp matrix is a struct whose
+    own attribute setter takes its fields only; a copy of K carries none."""
+    if functions:
+        object.__setattr__(K, "zero_blocks", tuple(functions))
+    return K
+
+
+def carry_zero_blocks(sources, K):
+    """K with the zero blocks of every matrix in `sources`. The set of a point
+    is U x U, so a transpose carries that of its matrix."""
+    return with_zero_blocks(K, tuple(f for source in sources for f in zero_blocks(source)))
 
 
 def neighbour_table(facet_nodes: np.ndarray) -> tuple:
@@ -74,12 +116,23 @@ def neighbour_table(facet_nodes: np.ndarray) -> tuple:
 
 def mean_edge(facet_nodes: np.ndarray, X: np.ndarray) -> float:
     """Mean length of the facet edges in the reference: the distance beyond
-    which "neighbours" leaves a point's blocks out."""
+    which "neighbours" and "near" leave a point's blocks out."""
     lengths = []
     for row in np.asarray(facet_nodes):
         ring = X[row[row >= 0]]
         lengths.append(np.linalg.norm(ring - np.roll(ring, 1, axis=0), axis=1))
     return float(np.mean(np.concatenate(lengths))) if lengths else 0.0
+
+
+@wp.kernel(enable_backward=False)
+def _near(
+    facet: wp.array(dtype=wp.int32),
+    far: wp.array(dtype=wp.int32),
+    near: wp.array(dtype=wp.int32),
+):
+    """near[p] = 1 for a point with a facet that is not far."""
+    p = wp.tid()
+    near[p] = wp.where(facet[p] >= 0 and far[p] == 0, 1, 0)
 
 
 @wp.kernel
@@ -199,16 +252,12 @@ class NeighbourPattern:
         self.nb_nodes = wp.array(nodes, dtype=wp.int32, device=device)
         self.warned = False  # the warning of a far point with a nonzero block, once per interface
 
-    def apply(self, rows, cols, vals, per: int, press, far, facet, own, own_count) -> tuple:
-        """(rows, cols, vals) of the pattern from those of the pairs: `per`
-        entries a point, in point order; press, far: int32 flags per point;
-        facet: the facet of each point (any value where press is 0); own
-        (points, k) and own_count: each point's own nodes. Returns new
-        arrays; `rows` and `cols` are changed in place for the far points."""
+    def leave_out_far(self, rows, cols, vals, per: int, far) -> None:
+        """The far points' entries out of the pairs' triplets, in place, but
+        for a point with a block that is not zero: `per` entries a point, in
+        point order; far: an int32 flag per point."""
         dev = self.device
-        points = press.shape[0]
-        STATS["calls"] += 1
-        nonzero = wp.zeros(points, dtype=wp.int32, device=dev)
+        nonzero = wp.zeros(far.shape[0], dtype=wp.int32, device=dev)
         if rows.shape[0]:
             wp.launch(_guard, dim=rows.shape[0], inputs=[far, per, vals], outputs=[nonzero], device=dev)
             wp.launch(_drop, dim=rows.shape[0], inputs=[far, nonzero, per], outputs=[rows, cols], device=dev)
@@ -218,31 +267,62 @@ class NeighbourPattern:
             if not self.warned:
                 self.warned = True
                 warnings.warn(
-                    f'contact_pattern="neighbours": {kept} point(s) more than {self.distance:.4g} clear of the '
+                    f"contact_pattern: {kept} point(s) more than {self.distance:.4g} clear of the "
                     "surface have a nonzero block; their blocks are kept (exact, with less benefit)",
-                    stacklevel=2,
+                    stacklevel=3,
                 )
         STATS["dropped_points_last"] = int(far.numpy().sum()) - kept
+
+    def _around(self, flag, facet, own, own_count, start: int = 0) -> tuple:
+        """(rows, cols) of the blocks over U x U for the points with flag 1,
+        after `start` entries left for the caller."""
+        dev = self.device
+        points = flag.shape[0]
         count = wp.zeros(points, dtype=wp.int32, device=dev)
-        wp.launch(_count, dim=points, inputs=[press, facet, own_count, self.nb_off], outputs=[count], device=dev)
+        wp.launch(_count, dim=points, inputs=[flag, facet, own_count, self.nb_off], outputs=[count], device=dev)
         first = wp.zeros(points, dtype=wp.int32, device=dev)
         wp.utils.array_scan(count, first, inclusive=False)
         added = int(first.numpy()[-1] + count.numpy()[-1]) if points else 0
         STATS["added_blocks_last"] = added
-        n = rows.shape[0]
-        out_rows = wp.empty(n + added, dtype=wp.int32, device=dev)
-        out_cols = wp.empty(n + added, dtype=wp.int32, device=dev)
-        out_vals = wp.zeros(n + added, dtype=mat33d, device=dev)
-        if n:
-            wp.copy(out_rows, rows, count=n)
-            wp.copy(out_cols, cols, count=n)
-            wp.copy(out_vals, vals, count=n)
+        rows = wp.empty(start + added, dtype=wp.int32, device=dev)
+        cols = wp.empty(start + added, dtype=wp.int32, device=dev)
         if added:
             wp.launch(
                 _fill,
                 dim=points,
-                inputs=[press, facet, own, own_count, self.nb_off, self.nb_nodes, first, n],
-                outputs=[out_rows, out_cols],
+                inputs=[flag, facet, own, own_count, self.nb_off, self.nb_nodes, first, start],
+                outputs=[rows, cols],
                 device=dev,
             )
+        return rows, cols
+
+    def apply(self, rows, cols, vals, per: int, press, far, facet, own, own_count) -> tuple:
+        """(rows, cols, vals) of "neighbours" from those of the pairs: `per`
+        entries a point, in point order; press, far: int32 flags per point;
+        facet: the facet of each point (any value where press is 0); own
+        (points, k) and own_count: each point's own nodes. Returns new
+        arrays; `rows` and `cols` are changed in place for the far points."""
+        STATS["calls"] += 1
+        self.leave_out_far(rows, cols, vals, per, far)
+        n = rows.shape[0]
+        out_rows, out_cols = self._around(press, facet, own, own_count, start=n)
+        out_vals = wp.zeros(out_rows.shape[0], dtype=mat33d, device=self.device)
+        if n:
+            wp.copy(out_rows, rows, count=n)
+            wp.copy(out_cols, cols, count=n)
+            wp.copy(out_vals, vals, count=n)
         return out_rows, out_cols, out_vals
+
+    def apply_near(self, rows, cols, vals, per: int, far, facet, own, own_count) -> tuple:
+        """((rows, cols, vals), zero blocks) of "near", arguments as `apply`
+        (facet: -1 for a point without one): the pairs' triplets with the far
+        points left out, in place, and a function that gives (rows, cols) of
+        U x U for every point with a facet that is not far."""
+        STATS["calls"] += 1
+        self.leave_out_far(rows, cols, vals, per, far)
+        near = wp.zeros(far.shape[0], dtype=wp.int32, device=self.device)
+        wp.launch(_near, dim=near.shape[0], inputs=[facet, far], outputs=[near], device=self.device)
+        # The interface refills its arrays at the next update, and the
+        # function may be called after it.
+        facet, own, own_count = wp.clone(facet), wp.clone(own), wp.clone(own_count)
+        return (rows, cols, vals), lambda: self._around(near, facet, own, own_count)

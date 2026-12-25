@@ -44,6 +44,7 @@ import numpy as np
 import warp as wp
 import warp.sparse
 
+from ..contact.pattern import carry_zero_blocks
 from ..discretization.fields import FieldTable
 from ..materials.status import NEGATIVE_JACOBIAN, OK
 from .node_positions import KEY, NodePositions
@@ -1232,7 +1233,8 @@ class System:
         for K in extra:
             warp.sparse.bsr_axpy(K, total)
         total.nnz_sync()
-        return total
+        # The zero blocks a contact term leaves to the solver (contact/pattern.py, "near").
+        return carry_zero_blocks(extra, total)
 
     def mass_matrix(self):
         """The constrained mass matrix, for the initial accelerations. It

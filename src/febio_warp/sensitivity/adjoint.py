@@ -72,6 +72,7 @@ from ..assembly.node_positions import KEY, refuse_followed
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
 from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
+from ..contact.pattern import carry_zero_blocks
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
 
@@ -381,7 +382,7 @@ def adjoint_solve(
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     rhs = wp.array(np.asarray(dJ_du) * system.fields.free, dtype=wp.vec3d, device=system.device)
-    lam, _ = solve(warp.sparse.bsr_transposed(A), rhs, linear_solver)
+    lam, _ = solve(carry_zero_blocks([A], warp.sparse.bsr_transposed(A)), rhs, linear_solver)
     system.mask(lam)
     return lam
 

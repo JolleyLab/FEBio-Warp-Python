@@ -195,21 +195,22 @@ blocks that keep the pattern. FEBio's form takes it as an option (`FEBIO_SKIN`, 
 
 ### Lazy analysis and the neighbour pattern
 
-Two options that change nothing solved, only how often cuDSS analyses.
+Options that change nothing solved, only how often cuDSS analyses.
 
 - **`"cudss-lazy"`** (`LazyCudssSolver`) keeps the analysis while the blocks outside its pattern are
   zero, as for pairs listed but not pressing: exact. A nonzero block outside forces an analysis on
   the matrix's own pattern, so the factors do not grow with the contact's history.
 - **`contact_pattern="neighbours"`** (`contact/pattern.py`; both forms of edge-to-surface sliding).
   A pressing point also carries zero blocks over the nodes of the facets around its facet, so a slide
-  to the next facet stays inside the pattern; the zero blocks of points more than a mean facet edge
-  clear are left out. A far point with a nonzero block keeps it, with a warning. With another solver
-  the zeros only add fill.
+  to the next facet stays inside; those of points more than a mean facet edge clear are left out, but
+  for a nonzero block, with a warning. With another solver the zeros only add fill.
+- **`contact_pattern="near"`** does this for every point that is not far, pressing or not, and only at
+  a new analysis; the limits are in `contact/pattern.py`.
 
 Valve closures with smooth contact ran in 0.76 to 0.87 of the time of `"cudss"`, and the project 152
-baseline with both in 0.43, with 99 analyses for 1,088, every count and the end state unchanged
-([record](../../findings/2026-12-07_cudss-lazy-neighbours.md)). A Woodbury correction for the few
-nonzero blocks outside the pattern would save a few percent and is shelved
+baseline with `"neighbours"` too in 0.43, with 99 analyses for 1,088, counts and end state unchanged
+([record](../../findings/2026-12-07_cudss-lazy-neighbours.md)). A Woodbury correction for the blocks
+outside is shelved
 ([record](../../findings/2026-12-20_woodbury-out-of-pattern.md)).
 
 ### CuPy's pool and a pattern that changes size

@@ -448,7 +448,7 @@ def _pattern_flags(
     press: wp.array(dtype=wp.int32),
     far: wp.array(dtype=wp.int32),
 ):
-    """For contact_pattern="neighbours": a point with a facet presses with a
+    """For contact_pattern="neighbours" and "near": a point with a facet presses with a
     negative gap, and is far beyond `distance` in front of it."""
     k = wp.tid()
     press[k] = 0
@@ -680,10 +680,11 @@ class EdgeSliding(Term):
         constrained rows and columns zeroed, or None without any. By
         reverse mode through the pair kernel (the module docstring), on the
         block pattern of `self.pattern` (contact/pattern.py)."""
-        return self._matrix(free, self.pattern == "neighbours")
+        return self._matrix(free, self.pattern)
 
-    def _neighbour_triplets(self):
-        """The pairs' triplets on the "neighbours" pattern (contact/pattern.py)."""
+    def _pattern_triplets(self, pattern: str) -> tuple:
+        """(the pairs' triplets on the pattern "neighbours" or "near", the
+        functions for the zero blocks of "near") (contact/pattern.py)."""
         if self._neighbours is None:
             self._neighbours = contact_pattern.NeighbourPattern(
                 self._triangles_host, contact_pattern.mean_edge(self._triangles_host, self._X_host), self.device
@@ -699,11 +700,14 @@ class EdgeSliding(Term):
             outputs=[press, far],
             device=self.device,
         )
-        return self._neighbours.apply(
-            self._rows, self._cols, self._vals, SLOTS * SLOTS, press, far, self._face, self._pt_nodes, self._own_count
-        )
+        pairs = (self._rows, self._cols, self._vals, SLOTS * SLOTS)
+        around = (self._face, self._pt_nodes, self._own_count)
+        if pattern == "near":
+            triplets, zeros = self._neighbours.apply_near(*pairs, far, *around)
+            return triplets, (zeros,)
+        return self._neighbours.apply(*pairs, press, far, *around), ()
 
-    def _matrix(self, free: wp.array, neighbours: bool):
+    def _matrix(self, free: wp.array, pattern: str):
         """K = -d(contact force)/dx with the facet of each point held, so it is
         added to the stiffness: one reverse pass through `_pairs` for each of
         the 15 components of a pair's force. The rows and columns of
@@ -728,7 +732,9 @@ class EdgeSliding(Term):
             outputs=[self._rows, self._cols],
             **dev,
         )
-        triplets = self._neighbour_triplets() if neighbours else (self._rows, self._cols, self._vals)
+        triplets, zeros = (self._rows, self._cols, self._vals), ()
+        if pattern != "pairs":
+            triplets, zeros = self._pattern_triplets(pattern)
         K = warp.sparse.bsr_from_triplets(self.n, self.n, *triplets, prune_numerical_zeros=False)
         nnz = K.nnz_sync()
         if nnz == 0:
@@ -739,7 +745,7 @@ class EdgeSliding(Term):
             inputs=[K.uncompress_rows()[:nnz], K.columns[:nnz], free, K.values[:nnz]],
             **dev,
         )
-        return K
+        return contact_pattern.with_zero_blocks(K, zeros)
 
     def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
         """y += alpha K x with the unconstrained tangent of the pairs that
@@ -752,7 +758,7 @@ class EdgeSliding(Term):
         load from the surface's move in the first iteration."""
         if self.pairs == 0:
             return
-        K = self._matrix(wp.ones(self.n, dtype=vec3d, device=self.device), False)
+        K = self._matrix(wp.ones(self.n, dtype=vec3d, device=self.device), "pairs")
         if K is not None:
             warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 

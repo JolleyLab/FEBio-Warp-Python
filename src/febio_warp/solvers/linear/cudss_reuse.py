@@ -63,6 +63,7 @@ import time
 import numpy as np
 import warp as wp
 
+from ...contact.pattern import zero_blocks
 from . import cudss
 from .cudss import CudssNumericalError, CudssUnavailable, _modules
 
@@ -479,7 +480,8 @@ class LazyCudssSolver(PaddedCudssSolver):
     nonzero block outside the pattern can never be left out; it forces a new
     analysis. Unlike "cudss-padded", the new pattern is A's own, not the union
     of every pattern seen, so the factors do not grow with the history of the
-    contact.
+    contact. Zero blocks that A carries but does not store (contact/pattern.py,
+    "near") are asked for, and join the pattern, only at a new analysis.
 
     Measured (docs/design/linear_solve.md, section 6): on two public valve
     inputs with smooth contact, 0.76-0.87 of the wall time of "cudss"; on the
@@ -534,6 +536,21 @@ class LazyCudssSolver(PaddedCudssSolver):
         #: A's own pattern at the last analysis, kept only with "keep_last".
         self._last_own = None
 
+    def _own_pattern(self, A, keys):
+        """A's own pattern for a new analysis: its block keys, sorted and
+        unique, and those of the zero blocks it carries (contact/pattern.py,
+        "near"), which are not in A."""
+        parts, held = [keys], []
+        for blocks in zero_blocks(A):
+            rows, cols = blocks()
+            # CuPy reads them on its own stream: Warp is to have written them,
+            # and not to free them before `unique` has waited for that stream.
+            wp.synchronize_device(rows.device)
+            held.append((rows, cols))
+            if rows.shape[0]:
+                parts.append(self.cp.asarray(rows).astype(self.cp.int64) * self.n + self.cp.asarray(cols))
+        return self.cp.unique(self.cp.concatenate(parts) if len(parts) > 1 else keys)
+
     def _new_pattern(self, own):
         """The pattern of a new analysis for A's own sorted, unique block
         keys `own`: `own` itself, or with "keep_last" its union with A's own
@@ -575,7 +592,7 @@ class LazyCudssSolver(PaddedCudssSolver):
         keys, nnz = self._block_keys(A)
         values = cp.asarray(A.values)[:nnz]
         if self.keys is None:
-            own = cp.unique(keys)
+            own = self._own_pattern(A, keys)
             self._plan(self._new_pattern(own))
             if self.analysis_gate > 0.0 and self.first_keys is None:
                 self.first_keys = own
@@ -590,7 +607,7 @@ class LazyCudssSolver(PaddedCudssSolver):
                 if self._gate_keeps(keys, values, inside):
                     keep = inside
                 else:
-                    self._plan(self._new_pattern(cp.unique(keys)))
+                    self._plan(self._new_pattern(self._own_pattern(A, keys)))
                     position = cp.searchsorted(self.keys, keys)
                     STATS["lazy_reanalysed"] += 1
             else:

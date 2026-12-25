@@ -514,7 +514,7 @@ def _pattern_points(
     own: wp.array2d(dtype=wp.int32),
     own_count: wp.array(dtype=wp.int32),
 ):
-    """For contact_pattern="neighbours", per node with a facet (the rows of
+    """For contact_pattern="neighbours" and "near", per node with a facet (the rows of
     `stiffness_triplets`): it presses at a gap of zero or more (FEBio's
     HEAVYSIDE), and is far beyond `distance` clear of the facet; its facet;
     its own nodes, the node and its neighbours along the edge (the columns of
@@ -990,8 +990,9 @@ class EdgeToSurfaceSliding(Term):
         if self.found == 0:
             return None
         parts = self._tangent_triplets()
-        if self.pattern == "neighbours":
-            parts[0] = self._neighbour_triplets(parts[0])
+        zeros = ()
+        if self.pattern != "pairs":
+            parts[0], zeros = self._pattern_triplets(parts[0])
         K = warp.sparse.bsr_from_triplets(self.n, self.n, *parts[0], prune_numerical_zeros=False)
         for extra in parts[1:]:
             warp.sparse.bsr_axpy(warp.sparse.bsr_from_triplets(self.n, self.n, *extra, prune_numerical_zeros=False), K)
@@ -1002,10 +1003,11 @@ class EdgeToSurfaceSliding(Term):
             inputs=[K.uncompress_rows()[:nnz], K.columns[:nnz], free, K.values[:nnz]],
             device=self.device,
         )
-        return K
+        return contact_pattern.with_zero_blocks(K, zeros)
 
-    def _neighbour_triplets(self, triplets) -> tuple:
-        """FEBio's blocks on the "neighbours" pattern (contact/pattern.py).
+    def _pattern_triplets(self, triplets) -> tuple:
+        """(FEBio's blocks on the pattern "neighbours" or "near", the functions
+        for the zero blocks of "near") (contact/pattern.py).
         The weights' and the friction's blocks, which only the exact tangent
         and friction add, keep their own pattern."""
         on = dict(device=self.device)
@@ -1045,7 +1047,10 @@ class EdgeToSurfaceSliding(Term):
             **on,
         )
         rows, cols, vals = (wp.clone(a) for a in triplets)  # apply_own_tangent keeps the stock ones
-        return self._neighbours.apply(rows, cols, vals, SLOTS * SLOTS, press, far, facet, own, own_count)
+        if self.pattern == "near":
+            triplets, zeros = self._neighbours.apply_near(rows, cols, vals, SLOTS * SLOTS, far, facet, own, own_count)
+            return triplets, (zeros,)
+        return self._neighbours.apply(rows, cols, vals, SLOTS * SLOTS, press, far, facet, own, own_count), ()
 
     def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
         """y += alpha K x with the unconstrained stiffness of the nodes with a

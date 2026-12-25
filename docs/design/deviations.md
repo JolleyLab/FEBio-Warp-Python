@@ -32,7 +32,7 @@ Each argument of `build_system` below is also an option of `python -m febio_warp
 | beam element | `beams`, `--beams` | `"febio"` | `"febio"` | `"invariant"` | `"invariant"`: every line2 beam part as this code's invariant-beam (changes the model) | [A20](beyond_febio.md#2-the-register) |
 | edge-to-surface sliding contact | `edge_contact`, `--edge-contact` | `"febio"` | `"febio"` | `"closest"` | `"closest"`: every edge-to-surface sliding contact as this code's closest-point form (changes the model) | [A22](beyond_febio.md#2-the-register) |
 | line search | `line_search`, `--line-search` | `"febio"` | `"febio"` | `"edge-contact"` | `"edge-contact"`: "bracket" in a model with an edge-to-surface sliding contact, "febio" elsewhere; `"bracket"`: brackets the root of the work where the full step overshoots, to the same converged states |  |
-| edge contact pattern | `contact_pattern`, `--contact-pattern` | `"pairs"` | `"pairs"` | `"pairs"` | `"neighbours"`: the same values on a wider pattern, so that "cudss-lazy" keeps its analysis |  |
+| edge contact pattern | `contact_pattern`, `--contact-pattern` | `"pairs"` | `"pairs"` | `"pairs"` | `"neighbours"`: the same values on a wider pattern, so that "cudss-lazy" keeps its analysis; `"near"`: the same, wider still, built only at a new analysis |  |
 | hex8 and tet4 solids | `solids`, `--solids` | `"dedicated"` | `"dedicated"` | `"dedicated"` | `"warp.fem"`: the same elements through warp.fem, the implementation that cross-checks |  |
 
 <!-- END GENERATED: choices -->
