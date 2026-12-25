@@ -245,8 +245,29 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("must not be negative", note(lambda r: r.set("R0_min", -0.1)))
         self.assertIn("not resolved", note(lambda r: r.attrs.update(surface="nowhere")))
         self.assertIn("edgelist", note(lambda r: r.set("edgelist", "nowhere")))
-        self.assertIn("load curve", note(lambda r: r.child("kc").attrs.update(lc="1")))
         self.assertIn("not read", note(lambda r: r.set("laugon", 1)))
+
+    def test_a_load_curve_on_a_setting_is_refused(self):
+        """No setting of this interface follows one, in either form."""
+        for kind, tags in (
+            (edge_to_surface.TYPE, edge_to_surface._SETTINGS),
+            (edge_to_surface.SMOOTH_TYPE, edge_to_surface._SETTINGS + edge_to_surface._SMOOTH_SETTINGS),
+        ):
+            for tag in tags:
+                with self.subTest(kind=kind, tag=tag):
+                    _, model = load()
+                    record = next(c for s in model.other_sections if s.tag == "Constraints" for c in s.children)
+                    record.attrs["type"] = kind
+                    # 1 where the input does not have the setting: a valid
+                    # radius and number of points.
+                    value = 0.0 if tag in ("R0_min", "w_tol") else record.get(tag, 1)
+                    record.set(tag, value)
+                    self.assertTrue(inspect_model(model).runnable)
+                    record.child(tag).attrs["lc"] = "1"
+                    report = inspect_model(model)
+                    self.assertFalse(report.runnable)
+                    note = next(e.note for e in report.missing() if e.febio_name == kind)
+                    self.assertIn(f"load curve on {tag} is not followed: give a constant", note)
 
     def test_r0_min_with_the_dev_law_only(self):
         """R0_min above zero: a reference distance, per element pair, as
