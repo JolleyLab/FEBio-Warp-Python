@@ -52,6 +52,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | [open_questions.md](open_questions.md) | What is open and who is asked, on one page, kept current |
 | [deviations.md](deviations.md) | Where the code differs from FEBio, why, and how to get FEBio's behavior back |
 | [beyond_febio.md](beyond_febio.md) | What runs here and is not in FEBio, and how each addition is kept equivalent |
+| [linear_solvers.md](../linear_solvers.md) | Which linear solver a run uses, the steps of a cuDSS solve, and what each approach changes |
 | [solver_options.md](../solver_options.md) | Every option of the linear solve, and which are cuDSS's and which ours |
 | [valve_workflow.md](valve_workflow.md) | The open valve inputs: what runs, and what a repair still needs |
 

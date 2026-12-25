@@ -42,7 +42,7 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 | `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's. |
 
 The linear solve has presets of its own, beside these (`--linear-preset`); they are listed under
-[cuDSS on a GPU](#cudss-on-a-gpu).
+[Linear solve](#linear-solve).
 
 `run` prints the settings in use before it starts, and says so in a line of its own when the contact
 model is not FEBio's; see
@@ -63,44 +63,34 @@ the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), fou
 step, and `reference`, a FEBio plot file of the input that the run is compared with at the end; options on
 the command line come after it. `src/febio_warp/runfile.py` has the format.
 
-## cuDSS on a GPU
+## Linear solve
 
-On a GPU the linear solve is [NVIDIA cuDSS](https://developer.nvidia.com/cudss), a sparse direct solver on the
-device, installed by the `gpu` extra. A run names its linear solve with a linear preset, beside the preset
-above: `--linear-preset NAME`, or `linear_preset` in a run file. None changes the model or the converged
-solution, and the run logs which it used.
+By default (`auto`) a run solves its linear systems with a sparse direct solver that suits the device:
+[NVIDIA cuDSS](https://developer.nvidia.com/cudss) on a GPU, installed by the `gpu` extra, and SciPy's
+sparse LU on the CPU. Warp's iterative solvers (`--linear-solver cg`, `bicgstab` or `gmres`) suit large
+compact solids, not thin shells.
 
-| Linear preset | What it is | For |
-|---|---|---|
-| `fp64` | The solve of a run without one: `"auto"` (cuDSS on a GPU where it is installed, SciPy's sparse LU on the CPU), FP64 factors. | Results to report. Runs on a CPU as well. |
-| `fp64-lazy` | cuDSS with the analysis kept while every block outside its pattern is zero (`"cudss-lazy"`), on the wider contact pattern (`"neighbours"`), FP64 factors. Exact: the same matrix and the same run. | The same results, faster where contact changes the pattern often: the baseline of model repository project 152 ran in 0.43 of the time of `"cudss"`. |
-| `fp64-lazy-symmetric` | The same with cuDSS's symmetric type (LDL^T), for a model with a symmetric stiffness; the run checks the matrix and refuses one that is not symmetric. | The same results on a symmetric stiffness. LDL^T can cost less than LU where factorization dominates the run (large models); on the public mitral examples the symmetric type alone measured 0.95 to 1.01 times as fast as `fp64`, no gain. |
-| `fp32-refine1` | `fp64-lazy` with FP32 factors of a copy of the matrix, and one refinement step with an FP64 residual. Old name `fp32-copy-fp64-refine`, still accepted. | Exploration only: FP32 factors pay on GPUs with low FP64 throughput, and the backward error test does not bound the forward error on an ill-conditioned tangent. Gradients are refused. |
-| `fp32-auto` | The same with the refinement repeated until its error estimate meets a tolerance, and FP64 factors for the rest of the run where it stalls. Old name `fp32-copy-fp64-auto`. | Exploration only. It guards accuracy, not speed. Gradients are refused. |
-| `fp32-stagnation-symmetric` | The same refined until the row-wise backward error stops improving; a solve whose refinement stalls is redone on FP64 factors, and a time step's retries after its second failed attempt run on them; the symmetric type (LDL^T). Old name `fp32-copy-fp64-stagnation-symmetric`. | Exploration only, for large models with a symmetric stiffness, where FP32 factorization saves the most; on the public mitral examples `fp32-refine1` is faster. Gradients are refused. |
-| `fp32-refine0-gated` | `fp64-lazy` with FP32 factors, no refinement, an analysis gate of 0.1 (the analysis is kept where the blocks outside its pattern are small, and they are left out of the factored matrix) and the previous pattern kept as padding; `-symmetric` adds LDL^T. | Exploration only, for screening many forward runs where contact changes often: the factored matrix is not the tangent, so check the end state against `fp64`. Gradients are refused. |
+cuDSS analyses the pattern of the matrix (reordering and symbolic factorization), factors the matrix,
+and back-solves. A change of contact can force a new analysis, the costliest step. On a GPU, choose how
+this is done with `--linear-preset NAME`, or `linear_preset` in a run file. No preset changes the model.
 
-A setting given by itself comes over the preset: `--linear-solver`, `--contact-pattern`, `--factor-dtype` and
-`--refine`, or the same keys in a run file. A package built on this one adds a preset with
-`register_linear_preset`. The other cuDSS methods (`"cudss"`, `"cudss-padded"`,
-`"cudss-reuse"`) are asked for with `--linear-solver`. Every key, preset and fixed setting, and which
-are cuDSS's and which ours: [solver options](docs/solver_options.md).
+| Linear preset | New cuDSS analysis | cuDSS factors | Work around cuDSS | Use it for | Accuracy, gradients |
+|---|---|---|---|---|---|
+| `fp64` (default) | At every change of pattern | FP64 LU | None added | Results to report. On a CPU: SciPy's sparse LU | Exact; gradients allowed |
+| `fp64-lazy` | Only when contact adds a nonzero block outside the pattern last analysed | FP64 LU | Pads the pattern of edge contact with zero blocks on neighboring facets | The same results, faster where contact changes often | Exact; gradients allowed |
+| `fp64-lazy-symmetric` | As `fp64-lazy` | FP64 LDL^T | Also checks that the matrix is symmetric | Large models with a symmetric stiffness | Exact; gradients allowed |
+| `fp32-refine1` | As `fp64-lazy` | FP32 LU | One refinement step: FP64 residual, second back-solve | Speed on GPUs with low FP64 throughput | Exploration only; no gradients |
+| `fp32-auto` | As `fp64-lazy` | FP32 LU; FP64 for the rest of the run if refinement stalls | Refines until the estimated error is within a tolerance | FP32 with its accuracy guarded; not for speed | Exploration only; no gradients |
+| `fp32-stagnation-symmetric` | As `fp64-lazy` | FP32 LDL^T; FP64 for a solve whose refinement stalls, and for a time step that keeps failing | Refines until the error stops improving; checks symmetry | Large models with a symmetric stiffness | Exploration only; no gradients |
+| `fp32-refine0-gated` | Only when the blocks outside the pattern are not small against what contact added | FP32 LU (LDL^T with `-symmetric`) | Leaves the small blocks out; also pads with the previous pattern; no refinement | Screening many forward runs; check the end state against `fp64` | Exploration only; no gradients |
 
-The settings every cuDSS solve runs with, and when to leave them:
+Every preset but `fp64` pads edge contact as `fp64-lazy` does. "Exact" means that the assembled tangent
+itself is factored, in FP64. "Exploration only" means a result not to report: the factors are FP32, or
+leave small blocks out. Every cuDSS solve is scaled first and its solution tested in FP64.
 
-| Setting | Baseline | When to use something else |
-|---|---|---|
-| cuDSS settings | Pinned at cuDSS 1.0.0's defaults, except the matching, so a solve does not depend on the release installed. | |
-| Matching | Off. cuDSS 1.0's own default is `AUTO`. With it off the valve runs took 19 to 23 % less time, with every count unchanged. | `cudss.MATCHING = "AUTO"` for a matrix with a structurally zero diagonal (true Lagrange multipliers), which this package does not build today. |
-| Scaling | The matrix is equilibrated before it is factored, which does for small pivots what the matching's scaling did. | |
-| Back-solve test | Every solution is tested row by row in FP64, and refined once on the same factors if it needs it; one that still fails is refused, and Newton cuts the step. | |
-| Factor precision | FP64, with no refinement step. | `--factor-dtype float32` takes one refinement step by default; `--refine auto` repeats it. For exploration, as above. |
-| Deterministic mode | Off, cuDSS's default: two runs can differ in the last digits. | `cudss.DETERMINISTIC = True` for runs that must repeat exactly; it solves one right-hand side at a time. |
-
-These are our measurements and our reading of a library that the cuDSS developers know far better than we do;
-corrections are welcome. The detail is in [linear_solve.md](docs/design/linear_solve.md#linear-presets), the
-pinned settings and the measured effect of the matching in [linear_solve.md](docs/design/linear_solve.md#pinned-cudss-settings), and the versions in
-[Compatibility and support](docs/compatibility.md).
+[The linear solvers](docs/linear_solvers.md) explains which solver to use, the steps of a cuDSS solve,
+and each approach: when it pays and where it was measured. [Solver options](docs/solver_options.md) lists
+every key that can be set by itself, over a preset or without one.
 
 ## Design and status
 
@@ -240,9 +230,6 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 | `pip install -e ".[warp]"`, `uv sync --extra warp` | Warp and SciPy | Compiling and running a model on the CPU |
 | `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 13 libraries; Linux and Windows) | Running a model on a GPU |
 | `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | The CUDA 12 libraries, at the same releases; older cards last checked December 13, 2026 | An older driver or card, or a comparison with one; one of the two per environment |
-
-The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
-a GPU, SciPy's sparse LU on the CPU.
 
 The `gpu` extra needs a GPU of compute capability 7.5 or newer and NVIDIA driver 580 or later, as
 Warp's wheel on PyPI does. Since December 13, 2026 it installs the CUDA 13 libraries (until then
