@@ -49,7 +49,8 @@ What is connected here
     (contact/search.py, `flag_pairs_by_element`): 0 or 1 between two
     surfaces; 0, 1 or 2 where one surface is in contact with itself, since
     each of the two ordered element pairs is active by its own normals.
-    The smooth tier has neither test.
+    The smooth tier has neither of these: no normal test, and R0_min per
+    point pair (TIERS).
 
 Not yet
     The projected tangent as a fallback.
@@ -80,6 +81,9 @@ A load curve on kc
     array and the curve value is a factor passed beside it: one small launch
     per update writes the stiffness table of the law from the two, on the
     tape when there is one, so the gradient reaches the kc of the input.
+    A curve on any other setting is refused. FEBio follows one on p, R_in,
+    R_out, R0_min and w_tol, and stops on one on the rest, which are not
+    plain doubles or are hidden (FEParam::IsVolatile).
 """
 
 from __future__ import annotations
@@ -90,7 +94,7 @@ import warp.sparse
 
 from ..assembly.system import State, Term
 from ..constraints.rigid_parts import moving_rigid_nodes
-from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from ..coverage import IMPLEMENTED, NOT_SUPPORTED, curves_not_followed
 from ..materials.status import OK
 from .gap import febio_point_gap, point_pressure, point_traction
 from .intersections import FacetIntersections
@@ -124,9 +128,12 @@ FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will no
 #:                 of m_Jt w). For a fixed set of pairs the force is the
 #:                 gradient of an energy and the stiffness is its derivative.
 #:                 What a `contact potential` of an input runs.
-#:   "febio-4.13"  FEBio's through 4.13.0: the same with weights of the
-#:                 current surface that are not differentiated, so the
-#:                 stiffness is not the derivative of the force. Kept by
+#:                 A point pair closer than R0_min in the reference
+#:                 configuration is left out, as since commit f1a2b86.
+#:   "febio-4.13"  FEBio's through 4.13.0: the same but for two things. The
+#:                 weights are those of the current surface and are not
+#:                 differentiated, so the stiffness is not the derivative of
+#:                 the force; and R0_min tests the element pair only. Kept by
 #:                 name for the stored references.
 #:   "smooth"      For a GPU and for gradients. No normal test: a pair is excluded by topology
 #:                 (elements that share a node) and by the distance of its points
@@ -234,6 +241,9 @@ def inspect_contact(record, model):
     unknown = [c.tag for c in record.children if c.tag not in _SETTINGS + _NO_EFFECT]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
+    curves = curves_not_followed(record, ("kc",), model)
+    if curves:
+        return NOT_SUPPORTED, curves
     if smooth and float(record.get("w_tol", 0.0)) != 0.0:
         return NOT_SUPPORTED, (
             "w_tol: the smooth form of the law has no normal test; leave it out or set it to 0 "

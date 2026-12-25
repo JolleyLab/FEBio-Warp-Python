@@ -12,7 +12,8 @@ contact potential does not read.
                 a2a2bdac. That a whole run is the same without the pairs of
                 neighbors is in tests/test_contact_in_run.py
                 (OneSurfaceUnderTwoNamesTests)
-    settings    one that is not read is refused by name
+    settings    one that is not read is refused by name, and so is a load
+                curve on one that does not follow it
 
 Measured, CPU and CUDA: force and stiffness agree to 1e-14; the runs with
 FEBio to 4e-12 (displacement) and 4e-11 (reaction force), with its iterations.
@@ -30,7 +31,7 @@ import warp.sparse
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.contact.in_run import TIERS, ContactPotentialInRun
+from febio_warp.contact.in_run import _NO_EFFECT, _SETTINGS, TIERS, TYPES, ContactPotentialInRun
 from febio_warp.io import read_feb
 from febio_warp.model.model import Record
 
@@ -124,6 +125,51 @@ class Settings(unittest.TestCase):
         report = inspect_model(model)
         self.assertTrue(report.runnable)
         self.assertIn("penalty_sf: no effect, as in FEBio", report.table())
+
+    def curve_report(self, kind, *settings):
+        """The coverage of the fold as an interface of type `kind` with the
+        entries (tag, load curve or None) set, each beside its value."""
+        _, model = load("cp_fold_neighbors")
+        (record,) = model.contact
+        record.attrs["type"] = kind
+        record.set("w_tol", 0.0)  # the smooth form refuses another
+        entries = [
+            Record(tag, attrs={} if lc is None else {"lc": lc}, value=record.get(tag, 0)) for tag, lc in settings
+        ]
+        given = {tag for tag, _ in settings}
+        record.children = [c for c in record.children if c.tag not in given] + entries
+        report = inspect_model(model)
+        return report, next(e.note for e in report.entries if e.febio_name == kind)
+
+    def test_a_load_curve_that_is_not_followed_is_refused(self):
+        """FEBio scales p, R_in, R_out, R0_min and w_tol by their curve at
+        each time step and stops on a curve on the others. Here kc follows."""
+        for kind in TYPES:
+            for tag in _SETTINGS + _NO_EFFECT:
+                with self.subTest(kind=kind, tag=tag):
+                    report, note = self.curve_report(kind, (tag, "1"))
+                    if tag == "kc":
+                        self.assertTrue(report.runnable, msg=note)
+                    else:
+                        self.assertFalse(report.runnable)
+                        self.assertIn(f"load curve on {tag} is not followed (that of kc is)", note)
+
+    def test_a_load_curve_on_kc_that_would_be_lost_is_refused(self):
+        """A controller the input does not have, and a curve on an earlier
+        entry of two, which stays in force in FEBio when the last has none.
+        With one on the last, that one holds in both."""
+        for kind in TYPES:
+            for lc in ("0", "", "99"):
+                with self.subTest(kind=kind, lc=lc):
+                    report, note = self.curve_report(kind, ("kc", lc))
+                    self.assertFalse(report.runnable)
+                    self.assertIn(f"load curve on kc: no load controller with id {lc!r}", note)
+            with self.subTest(kind=kind, given="twice"):
+                report, note = self.curve_report(kind, ("kc", "1"), ("kc", None))
+                self.assertFalse(report.runnable)
+                self.assertIn("load curve on kc, which is given twice", note)
+                report, note = self.curve_report(kind, ("kc", "1"), ("kc", "1"))
+                self.assertTrue(report.runnable, msg=note)
 
 
 if __name__ == "__main__":

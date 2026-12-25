@@ -987,8 +987,9 @@ def build_system(
     A `contact potential` runs FEBio's law as on FEBio develop since commit
     95d1998a, with weights of the reference surface, and a `smooth contact
     potential`, a type of this code, the smooth form), "febio-4.13" (the
-    same with FEBio 4.13.0's weights of the current surface, for the stored
-    references) or "smooth" (every contact
+    same as FEBio 4.13.0 has it, for the stored references: weights of the
+    current surface, and `R0_min` a test of the element pair only, where the
+    default also leaves out a point pair closer than it) or "smooth" (every contact
     potential of the input as the smooth form, the one of the preset of
     this code and the one for gradients; contact/in_run.py, TIERS). The
     smooth form is not FEBio's model: the coverage report has a row for

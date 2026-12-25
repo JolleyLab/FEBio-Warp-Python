@@ -62,6 +62,34 @@ class CoverageReport:
         return "\n".join(lines) + steps + f"\n\nVerdict: {verdict}"
 
 
+def curves_not_followed(record, followed, model) -> str:
+    """Why the load curves (attribute `lc`) on the settings of `record` keep
+    it from running, or "" if they do not.
+
+    An inspector calls it with the tags whose curve its term follows. FEBio
+    scales a parameter that may vary (FEParam::IsVolatile) by its curve at
+    the start of each time step (FESolver::InitStep) and stops on a curve on
+    any other (FEFileSection::ReadParameter, FEBioXML/FileImport.cpp), so a
+    curve that is not followed is refused by name and never passed over. Of
+    a followed tag, two cases are refused: a curve whose controller the
+    input does not have, and, for a tag given more than once, a curve on an
+    earlier entry when the last has none, which FEBio keeps and
+    `Record.child` drops. With a curve on the last, that one holds in both.
+    """
+    curved = [c for c in record.children if "lc" in c.attrs]
+    others = list(dict.fromkeys(c.tag for c in curved if c.tag not in followed))
+    if others:
+        those = f" (that of {', '.join(followed)} is)" if followed else ""
+        return f"a load curve on {', '.join(others)} is not followed{those}: give a constant"
+    known = {str(c.id) for c in model.load_controllers}
+    for c in curved:
+        if str(c.attrs["lc"]).strip() not in known:
+            return f"a load curve on {c.tag}: no load controller with id {c.attrs['lc']!r}"
+        if "lc" not in record.child(c.tag).attrs:
+            return f"a load curve on {c.tag}, which is given twice, with no curve on the last: give it once"
+    return ""
+
+
 class CoverageError(RuntimeError):
     """Raised by compile when the model needs a feature that is not supported."""
 

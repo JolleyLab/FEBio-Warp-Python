@@ -87,7 +87,9 @@ How it is built
 Not implemented, and refused
     R0_min above zero with the law of 4.13.0, which compared the squared
     reference distance with R0_min (corrected in FEBio develop by
-    a2a2bdac), and with the smooth form. A `kc` on a load curve. Facets other than quad4 and tri3.
+    a2a2bdac), and with the smooth form. A load curve on any setting, kc
+    included: FEBio follows one on each of its numbers. Facets other than
+    quad4 and tri3.
 
 The smooth form: a wire against a surface, for gradients
     `smooth edge-to-surface contact potential` is not a FEBio type. It is
@@ -133,7 +135,7 @@ import warp as wp
 import warp.sparse
 
 from ..assembly.system import State, Term
-from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from ..coverage import IMPLEMENTED, NOT_SUPPORTED, curves_not_followed
 from ..materials.status import NEGATIVE_JACOBIAN, OK
 from .in_run import (
     FEBIO_TIERS,
@@ -240,6 +242,9 @@ def inspect_constraint(record, model):
     unknown = [c.tag for c in record.children if c.tag not in known]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
+    curves = curves_not_followed(record, (), model)
+    if curves:
+        return NOT_SUPPORTED, curves
     surface = model.mesh.surfaces.get(record.attrs.get("surface", ""))
     if surface is None:
         return NOT_SUPPORTED, f"surface {record.attrs.get('surface')!r} not resolved"
@@ -253,8 +258,6 @@ def inspect_constraint(record, model):
     kc = record.child("kc")
     if kc is None or not isinstance(kc.value, (int, float)):
         return NOT_SUPPORTED, "no kc"
-    if kc.attrs.get("lc"):
-        return NOT_SUPPORTED, "kc on a load curve"
     r0_min = float(record.get("R0_min", 0.0))
     if r0_min < 0.0:
         return NOT_SUPPORTED, "R0_min must not be negative"
