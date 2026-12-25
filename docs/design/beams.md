@@ -206,7 +206,7 @@ gradients: the smooth edge-to-surface contact potential (A21; `contact/edge_to_s
 `contact="smooth"`), from the wire's surface (`radius`) to points on the facets by facet size,
 without penetration; and `edge-to-surface sliding` (A22; `contact/edge_sliding.py`), a penalty on
 the gap to the closest point of the surface (a `wp.Mesh` refitted at each update), compression
-only, any facet size, a symmetric tangent by fifteen reverse passes. FEBio's own edge potential
+only, any facet size, a symmetric tangent by one reverse pass. FEBio's own edge potential
 places facet points at the facet nodes, so a wire falls between them on facets large beside R_out.
 
 **The choice of a run.** `beams="invariant"` (`--beams invariant`, in `--preset febio_warp`) runs

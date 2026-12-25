@@ -5,6 +5,7 @@ with one line of why. The rule is in [README.md](README.md).
 
 | Date | Finding | Area | Status | Record |
 | --- | --- | --- | --- | --- |
+| 2026-12-25 | The closest-point edge contact tangent in one reverse pass: 0.6 of the time of fifteen passes, the same matrix; pressing points only no faster, dropped | contact | current | [record](2026-12-25_edge-contact-tangent-one-pass.md) |
 | 2026-12-23 | Smooth contact's R_out rule on beams: no rejection from rotation entries on a ring frame; full Newton 2-4x fewer iterations; the penalty crimping tool's release stalled (since solved) | contact, beams | current | [record](2026-12-23_r-out-rule-beam-rotations.md) |
 | 2026-12-23 | Full Newton against BFGS under the R_out rule: 2.3-6.7 times fewer solves, 1.2-2.2 times faster on three public valves, no gain on Parametric_Mitral; one lengthened-chord closure settles in two shapes | contact, Newton | current | [record](2026-12-23_r-out-rule-reread.md) |
 | 2026-12-23 | Smooth contact's R_out rule with BFGS: stale directions overshoot and are rejected; full Newton 2-5x fewer iterations on four public valves | contact, Newton | superseded by [reread](2026-12-23_r-out-rule-reread.md): failed attempts not counted | [record](2026-12-23_r-out-rule-quasi-newton.md) |

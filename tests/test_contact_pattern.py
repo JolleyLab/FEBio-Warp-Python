@@ -16,6 +16,10 @@ an edge-to-surface sliding contact matrix, in both forms.
                None where no block is left (no facet found, all points far)
     guard      a point taken as far that has a nonzero block keeps its
                blocks: the matrix is unchanged, the count and a warning say so
+    tangent    the closest-point form's two ways to evaluate its tangent
+               (edge_sliding.TANGENTS) give the same matrix, bit for bit,
+               under every value, and leave the gradients of the positions,
+               the radius and the penalty alone
     run        the same run with either value (steps, iterations, states)
     gradients  the same adjoint gradient with either value, every parameter
     near       "near": the same matrix as "pairs", with no block added to it;
@@ -40,7 +44,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from febio_warp.analysis.choices import DEFAULTS, FEBIO, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, chosen_linear_solver, run
 from febio_warp.contact import pattern
-from febio_warp.contact.edge_sliding import EdgeSliding
+from febio_warp.contact.edge_sliding import TANGENTS, EdgeSliding
 from febio_warp.contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 from febio_warp.io import read_feb
 from febio_warp.sensitivity import adjoint
@@ -50,6 +54,7 @@ from febio_warp.solvers.linear.warp_linear import cudss_installed
 
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 CASE = INPUTS / "es_e3_beam_on_tri3_plate.feb"
+RING = INPUTS / "es_e8_ring_released_in_tube.feb"
 SLIDE = INPUTS / "es_e5_beam_slid_tol_0p01.feb"
 
 
@@ -183,6 +188,8 @@ class LeftOut(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cases = {form: converged(form) for form in ("febio", "closest")}
+        # The way of the closest-point form that has entries for every point.
+        cls.cases["closest"][1].tangent = "fifteen-pass"
 
     def matrix(self, term, value, distance=None):
         """The matrix under `value`, that with the placeholders at (0, 0), and their number."""
@@ -271,6 +278,76 @@ class LeftOut(unittest.TestCase):
                     self.assertEqual(set(blocks(A)), set(blocks(system.constrained_matrix(with_contact=False))))
 
 
+class Tangent(unittest.TestCase):
+    """The ways to evaluate the closest-point form's tangent
+    (edge_sliding.TANGENTS), on E3 and on a ring in a tube (E8)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.terms = {}
+        for name, case in (("E3", CASE), ("E8", RING)):
+            system = build_system(read_feb(case), device=DEVICE, beams="invariant", edge_contact="closest")
+            run(system)
+            (term,) = [t for t in system.terms if isinstance(t, EdgeSliding)]
+            term.contact_matrix(wp.ones(term.n, dtype=wp.vec3d, device=DEVICE))
+            cls.terms[name] = term
+
+    def test_the_same_matrix_bit_for_bit(self):
+        for name, term in self.terms.items():
+            free = wp.ones(term.n, dtype=wp.vec3d, device=DEVICE)
+            for value in pattern.VALUES:
+                for distance in (None, 0.0):  # 0: every point that does not press is far
+                    seen = {}
+                    for tangent in TANGENTS:
+                        term.pattern, term.tangent = "near", tangent
+                        term.contact_matrix(free)  # builds the neighbour table
+                        kept = term._neighbours.distance
+                        term.pattern = value
+                        if distance is not None:
+                            term._neighbours.distance = distance
+                        try:
+                            K = term.contact_matrix(free)
+                            dropped = pattern.STATS["dropped_points_last"] if value != "pairs" else 0
+                            zeros = [np.stack([a.numpy() for a in f()]) for f in pattern.zero_blocks(K)]
+                        finally:
+                            term._neighbours.distance, term.pattern, term.tangent = kept, "pairs", TANGENTS[0]
+                        seen[tangent] = (blocks(K), dropped, zeros)
+                    want, dropped, zeros = seen["fifteen-pass"]
+                    self.assertTrue(any(v.any() for v in want.values()))
+                    for tangent in TANGENTS[:1]:
+                        with self.subTest(case=name, value=value, distance=distance, tangent=tangent):
+                            got, d, z = seen[tangent]
+                            self.assertEqual(set(got), set(want))
+                            for key in want:
+                                np.testing.assert_array_equal(got[key], want[key])
+                            self.assertEqual(d, dropped)
+                            self.assertEqual(len(z), len(zeros))
+                            for a, b in zip(z, zeros):
+                                np.testing.assert_array_equal(a, b)
+
+    def test_another_name_is_refused(self):
+        term = self.terms["E3"]
+        with mock.patch.object(term, "tangent", "fifteen"), self.assertRaisesRegex(ValueError, "tangent must be"):
+            term.contact_matrix(wp.ones(term.n, dtype=wp.vec3d, device=DEVICE))
+
+    def test_it_adds_to_no_gradient(self):
+        term = self.terms["E3"]
+        held = {"x": term.x, "radius": term.radius, "penalty": term.penalty}
+        for tangent in TANGENTS:
+            with self.subTest(tangent=tangent):
+                term.tangent = tangent
+                try:
+                    for a in held.values():
+                        a.grad.fill_(1.0)
+                    term.contact_matrix(wp.ones(term.n, dtype=wp.vec3d, device=DEVICE))
+                    for name, a in held.items():
+                        np.testing.assert_array_equal(a.grad.numpy(), 1.0, err_msg=name)
+                finally:
+                    term.tangent = TANGENTS[0]
+                    for a in held.values():
+                        a.grad.zero_()
+
+
 class Near(unittest.TestCase):
     """contact_pattern="near" on the matrices of a converged state of E3."""
 
@@ -324,9 +401,10 @@ class Near(unittest.TestCase):
         ]
         size = term._neighbours.nb_off.numpy()
         m = 2 + size[face + 1] - size[face]
-        some, _ = term._neighbours._around(flags[0], term._face, term._pt_nodes, term._own_count)
+        own_count = wp.full(len(face), 2, dtype=wp.int32, device=DEVICE)
+        some, _ = term._neighbours._around(flags[0], term._face, term._pt_nodes, own_count)
         triplets = [wp.zeros(0, dtype=t, device=DEVICE) for t in (wp.int32, wp.int32, wp.mat33d)]
-        _, zeros = term._neighbours.apply_near(*triplets, 225, flags[1], term._face, term._pt_nodes, term._own_count)
+        _, zeros = term._neighbours.apply_near(*triplets, 225, flags[1], term._face, term._pt_nodes, own_count)
         every, _ = zeros()
         self.assertEqual(some.shape[0], int((m**2)[np.flatnonzero(gap < 0.0)[0]]))
         self.assertEqual(every.shape[0], int((m**2)[face >= 0].sum()))
