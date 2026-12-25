@@ -449,7 +449,10 @@ CHOICES = (
     Choice(
         area="edge contact pattern",
         argument="contact_pattern",
-        brief={"neighbours": 'the same values on a wider pattern, so that "cudss-lazy" keeps its analysis'},
+        brief={
+            "neighbours": 'the same values on a wider pattern, so that "cudss-lazy" keeps its analysis',
+            "near": "the same, wider still, built only at a new analysis",
+        },
         default="pairs",
         febio="pairs",
         values={
@@ -463,6 +466,11 @@ CHOICES = (
                 "the analysis; the zero blocks of points more than a mean facet edge clear left out "
                 "(contact/pattern.py). The same matrix, solves and run; with another solver only more fill"
             ),
+            "near": (
+                'as "neighbours", with the zero blocks for every point within a mean facet edge of the surface, '
+                "pressing or not, and handed to the solver only when it makes a new analysis (contact/pattern.py). "
+                'The same matrix, solves and run; with rigid bodies or eliminated constraints, "neighbours"'
+            ),
         },
         why=(
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
@@ -470,7 +478,8 @@ CHOICES = (
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
             "(findings/2026-12-07_cudss-lazy-neighbours.md). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
-            "largest entry of each array). In no physics preset; every linear preset but fp64 has it (LINEAR_PRESETS)"
+            "largest entry of each array). In no physics preset; every linear preset but fp64 has it "
+            '(LINEAR_PRESETS). "near" is in no preset'
         ),
     ),
     Choice(

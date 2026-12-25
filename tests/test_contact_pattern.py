@@ -14,27 +14,39 @@ an edge-to-surface sliding contact matrix, in both forms.
                blocks: the matrix is unchanged, the count and a warning say so
     run        the same run with either value (steps, iterations, states)
     gradients  the same adjoint gradient with either value, every parameter
+    near       "near": the same matrix as "pairs", with no block added to it;
+               the zero blocks it carries are U x U of every point with a
+               facet that is not far, so they hold those of "neighbours";
+               the solver "cudss-lazy" analyses them, asks for them only at
+               a new analysis, and re-analyses less than with "neighbours";
+               the system and the transpose hand them on; under a reduction
+               the interface uses "neighbours"
 """
 
 import pathlib
+import tempfile
 import unittest
 import warnings
+from unittest import mock
 
 import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.analysis.choices import DEFAULTS, FEBIO, FEBIO_WARP
-from febio_warp.analysis.steps import build_system, run
+from febio_warp.analysis.steps import build_system, chosen_linear_solver, run
 from febio_warp.contact import pattern
 from febio_warp.contact.edge_sliding import EdgeSliding
 from febio_warp.contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 from febio_warp.io import read_feb
+from febio_warp.sensitivity import adjoint
 from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.solvers.linear import cudss_reuse
 from febio_warp.solvers.linear.warp_linear import cudss_installed
 
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 CASE = INPUTS / "es_e3_beam_on_tri3_plate.feb"
+SLIDE = INPUTS / "es_e5_beam_slid_tol_0p01.feb"
 
 
 def converged(edge_contact):
@@ -68,11 +80,37 @@ class Values(unittest.TestCase):
 
     def test_the_terms_get_it(self):
         for edge_contact in ("febio", "closest"):
-            system = build_system(
-                read_feb(CASE), device=DEVICE, edge_contact=edge_contact, contact_pattern="neighbours"
-            )
-            (term,) = [t for t in system.terms if isinstance(t, (EdgeSliding, EdgeToSurfaceSliding))]
-            self.assertEqual(term.pattern, "neighbours")
+            for value in ("neighbours", "near"):
+                with self.subTest(edge_contact=edge_contact, value=value):
+                    system = build_system(
+                        read_feb(CASE), device=DEVICE, edge_contact=edge_contact, contact_pattern=value
+                    )
+                    (term,) = [t for t in system.terms if isinstance(t, (EdgeSliding, EdgeToSurfaceSliding))]
+                    self.assertEqual(term.pattern, value)
+
+    def test_near_under_a_reduction_is_neighbours(self):
+        self.assertEqual(pattern.effective("near", True), "neighbours")
+        self.assertEqual(pattern.effective("near", False), "near")
+        self.assertEqual(pattern.effective("pairs", True), "pairs")
+        # E3 with a linear constraint boundary condition, which eliminates an unknown.
+        condition = (
+            '<bc type="linear constraint"><node>32</node><dof>z</dof><offset>0</offset>'
+            "<child_dof><node>31</node><dof>z</dof><value>1</value></child_dof></bc></Boundary>"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "constrained.feb"
+            path.write_text(CASE.read_text().replace("</Boundary>", condition, 1))
+            model = read_feb(path)
+        for edge_contact in ("febio", "closest"):
+            with self.subTest(edge_contact=edge_contact):
+                system = build_system(model, device=DEVICE, edge_contact=edge_contact, contact_pattern="near")
+                self.assertIsNotNone(system.reduction)
+                (term,) = [t for t in system.terms if isinstance(t, (EdgeSliding, EdgeToSurfaceSliding))]
+                self.assertEqual(term.pattern, "neighbours")
+                lines = []
+                chosen_linear_solver(system, "direct", lines.append)
+                self.assertTrue(any("adds fill" in line for line in lines), lines)
+                self.assertTrue(any('use "neighbours"' in line for line in lines), lines)
 
 
 class Exact(unittest.TestCase):
@@ -134,6 +172,120 @@ class Exact(unittest.TestCase):
                 self.check_same_matrix(stock, wide)
 
 
+class Near(unittest.TestCase):
+    """contact_pattern="near" on the matrices of a converged state of E3."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = {form: converged(form) for form in ("febio", "closest")}
+
+    def matrices(self, term, *values):
+        free = wp.ones(term.n, dtype=wp.vec3d, device=DEVICE)
+        out = []
+        for value in values:
+            term.pattern = value
+            out.append(term.contact_matrix(free))
+        term.pattern = "pairs"
+        return out
+
+    def carried(self, K):
+        """The set of blocks a matrix carries for a new analysis."""
+        out = set()
+        for blocks_of in pattern.zero_blocks(K):
+            rows, cols = blocks_of()
+            out |= set(zip(rows.numpy().tolist(), cols.numpy().tolist()))
+        return out
+
+    def test_same_matrix_and_the_blocks_it_carries(self):
+        for form, (_, term, _) in self.cases.items():
+            with self.subTest(form=form):
+                pairs, wide, near = self.matrices(term, "pairs", "neighbours", "near")
+                x = np.random.default_rng(1).standard_normal((pairs.nrow, 3))
+                a, b = dense_product(pairs, x), dense_product(near, x)
+                self.assertLessEqual(abs(a - b).max(), 1e-13 * abs(a).max())
+                # Nothing is added to the matrix itself, but for (0, 0), where the far points' zeros go.
+                self.assertLessEqual(set(blocks(near)), set(blocks(pairs)) | {(0, 0)})
+                self.assertEqual(pattern.zero_blocks(pairs), ())
+                self.assertEqual(pattern.zero_blocks(wide), ())
+                carried = self.carried(near)
+                self.assertEqual(carried, {(c, r) for r, c in carried})  # what lets a transpose carry them
+                self.assertLessEqual(set(blocks(wide)), carried | set(blocks(near)) | {(0, 0)})
+
+    def test_a_point_that_does_not_press_is_in_it(self):
+        """With one point flagged as pressing and none as far, "neighbours"
+        has the blocks of that point only, "near" those of every point with
+        a facet."""
+        _, term, _ = self.cases["closest"]
+        self.matrices(term, "near")  # builds the neighbour table
+        gap = term.data["gap"].numpy()
+        face = term._face.numpy()
+        flags = [
+            wp.array(v.astype(np.int32), dtype=wp.int32, device=DEVICE)
+            for v in ((gap < 0.0) & (np.arange(len(gap)) == np.flatnonzero(gap < 0.0)[0]), np.zeros(len(gap)))
+        ]
+        size = term._neighbours.nb_off.numpy()
+        m = 2 + size[face + 1] - size[face]
+        some, _ = term._neighbours._around(flags[0], term._face, term._pt_nodes, term._own_count)
+        triplets = [wp.zeros(0, dtype=t, device=DEVICE) for t in (wp.int32, wp.int32, wp.mat33d)]
+        _, zeros = term._neighbours.apply_near(*triplets, 225, flags[1], term._face, term._pt_nodes, term._own_count)
+        every, _ = zeros()
+        self.assertEqual(some.shape[0], int((m**2)[np.flatnonzero(gap < 0.0)[0]]))
+        self.assertEqual(every.shape[0], int((m**2)[face >= 0].sum()))
+        self.assertGreater(every.shape[0], some.shape[0])
+
+    def test_a_later_update_does_not_change_them(self):
+        """The interface refills its arrays at an update; a matrix made before keeps its own blocks."""
+        _, term, _ = self.cases["closest"]
+        (near,) = self.matrices(term, "near")
+        before = self.carried(near)
+        self.assertTrue(before)
+        face = wp.clone(term._face)
+        try:
+            term._face.fill_(-1)
+            self.assertEqual(self.carried(near), before)
+        finally:
+            wp.copy(term._face, face)
+
+    def test_the_adjoint_solve_gets_them(self):
+        system = build_system(read_feb(CASE), device=DEVICE, beams="invariant", contact_pattern="near")
+        _, states = run(system, keep_states=True)
+        with mock.patch.object(adjoint, "solve", wraps=adjoint.solve) as solve:
+            adjoint.adjoint_solve(system, states[-1], np.ones((system.n, 3)))
+        self.assertEqual(len(pattern.zero_blocks(solve.call_args.args[0])), 1)
+
+    def test_the_system_and_the_transpose_hand_them_on(self):
+        for form, (system, term, _) in self.cases.items():
+            with self.subTest(form=form):
+                term.pattern = "near"
+                A = system.constrained_matrix()
+                term.pattern = "pairs"
+                self.assertEqual(len(pattern.zero_blocks(A)), 1)
+                self.assertEqual(pattern.zero_blocks(system.constrained_matrix()), ())
+                T = pattern.carry_zero_blocks([A], wp.sparse.bsr_transposed(A))
+                self.assertEqual(self.carried(T), self.carried(A))
+
+    @unittest.skipUnless(wp.get_device(DEVICE).is_cuda and cudss_installed(), "needs cuDSS on a CUDA device")
+    def test_the_lazy_solver_analyses_them_and_only_then(self):
+        for symmetric in (False, True):
+            for form, (system, term, _) in self.cases.items():
+                with self.subTest(form=form, symmetric=symmetric):
+                    term.pattern = "near"
+                    A = system.constrained_matrix()
+                    term.pattern = "pairs"
+                    calls = []
+                    (zeros,) = A.zero_blocks
+                    pattern.with_zero_blocks(A, (lambda f=zeros: calls.append(1) or f(),))
+                    solver = cudss_reuse.LazyCudssSolver(A.nrow, A.values.device, symmetric=symmetric)
+                    try:
+                        solver._load(A)
+                        solver._load(A)
+                        self.assertEqual(len(calls), 1)
+                        keys = {(int(k) // A.nrow, int(k) % A.nrow) for k in solver.keys.get()}
+                        self.assertEqual(keys, set(blocks(A)) | self.carried(A))
+                    finally:
+                        solver.close()
+
+
 class Table(unittest.TestCase):
     def test_neighbour_table(self):
         # Four triangles in a strip: 0-1-2, 1-2-3, 2-3-4, 3-4-5.
@@ -152,19 +304,46 @@ class Run(unittest.TestCase):
         for edge_contact in ("febio", "closest"):
             with self.subTest(edge_contact=edge_contact):
                 want = run(build_system(read_feb(CASE), device=DEVICE, beams="invariant", edge_contact=edge_contact))
-                got = run(
-                    build_system(
-                        read_feb(CASE),
+                u_want = np.stack([s.displacement for s in want.states])
+                for value in ("neighbours", "near"):
+                    got = run(
+                        build_system(
+                            read_feb(CASE),
+                            device=DEVICE,
+                            beams="invariant",
+                            edge_contact=edge_contact,
+                            contact_pattern=value,
+                        )
+                    )
+                    self.assertEqual(len(got.states), len(want.states))
+                    u = np.stack([s.displacement for s in got.states])
+                    self.assertLessEqual(abs(u - u_want).max(), 1e-10 * abs(u_want).max())
+
+    @unittest.skipUnless(wp.get_device(DEVICE).is_cuda and cudss_installed(), "needs cuDSS on a CUDA device")
+    def test_near_analyses_less(self):
+        """ "cudss-lazy" on a beam slid along a plate (E5), closest-point
+        form: points come into contact on the way, so "neighbours" needs a
+        new analysis and "near" does not; the same states and iterations."""
+        for dtype in ("float64", "float32"):
+            with self.subTest(factor_dtype=dtype):
+                seen = {}
+                for value in ("neighbours", "near"):
+                    system = build_system(
+                        read_feb(SLIDE),
                         device=DEVICE,
                         beams="invariant",
-                        edge_contact=edge_contact,
-                        contact_pattern="neighbours",
+                        edge_contact="closest",
+                        contact_pattern=value,
                     )
-                )
-                self.assertEqual(len(got.states), len(want.states))
-                u = np.stack([s.displacement for s in got.states])
-                u_want = np.stack([s.displacement for s in want.states])
-                self.assertLessEqual(abs(u - u_want).max(), 1e-10 * abs(u_want).max())
+                    cudss_reuse.reset()
+                    extra = {} if dtype == "float64" else dict(factor_dtype=dtype, refine=1)
+                    results = run(system, linear_solver="cudss-lazy", **extra)
+                    u = np.stack([s.displacement for s in results.states])
+                    seen[value] = (u, [s.iterations for s in results.states], cudss_reuse.STATS["analyses"])
+                (u, iterations, few), (want, same, many) = seen["near"], seen["neighbours"]
+                self.assertEqual(iterations, same)
+                self.assertLessEqual(abs(u - want).max(), 1e-8 * abs(want).max())
+                self.assertLess(few, many)
 
 
 class Gradients(unittest.TestCase):
@@ -187,7 +366,7 @@ class Gradients(unittest.TestCase):
         gradients, _ = parameter_gradient(system, states[-1], weights, linear_solver=linear_solver)
         return {key: np.asarray(value) for key, value in gradients.items()}
 
-    def test_neighbours_gives_the_gradient_of_pairs(self):
+    def test_the_gradient_of_pairs(self):
         solvers = ["auto"]
         if wp.get_device(DEVICE).is_cuda and cudss_installed():
             solvers.append("cudss-lazy")
@@ -195,12 +374,13 @@ class Gradients(unittest.TestCase):
             for edge_contact in ("febio", "closest"):
                 with self.subTest(edge_contact=edge_contact, linear_solver=linear_solver):
                     want = self.gradients(edge_contact, "pairs", linear_solver)
-                    got = self.gradients(edge_contact, "neighbours", linear_solver)
-                    self.assertEqual(set(got), set(want))
                     self.assertTrue(any(abs(v).max() > 0.0 for v in want.values()), "a gradient that is not zero")
-                    for key in want:
-                        scale = max(abs(want[key]).max(), 1e-300)
-                        np.testing.assert_allclose(got[key], want[key], rtol=0.0, atol=1e-9 * scale, err_msg=key)
+                    for value in ("neighbours", "near"):
+                        got = self.gradients(edge_contact, value, linear_solver)
+                        self.assertEqual(set(got), set(want))
+                        for key in want:
+                            scale = max(abs(want[key]).max(), 1e-300)
+                            np.testing.assert_allclose(got[key], want[key], rtol=0.0, atol=1e-9 * scale, err_msg=key)
 
 
 if __name__ == "__main__":
