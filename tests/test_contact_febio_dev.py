@@ -29,7 +29,9 @@ element pair (4.13.0 compared its square). `bk_contact_potential_r0_min` and
 `sh_self_contact_fold_r0_min` (self-contact, with w_tol) are of FEBio develop at 32f11dd1: since its commit f1a2b86 a contact potential between
 surfaces leaves out each point pair closer than R0_min in the reference
 configuration, not only element pairs; the other references are the same in
-that build. No input of the FEBio test suite has an edge-to-surface contact potential.
+that build. `bk_contact_potential_higher_order` and its `_tri3` copy, of the
+same commit, are `integration_rule` 1 with `contact gap` logged, which depends
+on the order of the points of a facet (contact/gap.py). No input of the FEBio test suite has an edge-to-surface contact potential.
 """
 
 import json
@@ -64,15 +66,21 @@ DEV = {
     "bk_edge_on_plate_r0_min": (1e-10, None, 36),
     "bk_contact_potential_r0_min": (1e-10, None, 39),
     "sh_self_contact_fold_r0_min": (1e-9, None, 77),
+    # FEBio types the 16 points and weights of FEQuad4G16 with six digits.
+    "bk_contact_potential_higher_order": (1e-6, None, 57),
+    "bk_contact_potential_higher_order_tri3": (1e-10, None, 57),
 }
 #: The commit of the build of a reference, where it is not a2a2bdac.
-BUILDS = {"bk_contact_potential_r0_min": "32f11dd1", "sh_self_contact_fold_r0_min": "32f11dd1"}
+BUILDS = {"bk_contact_potential_r0_min": "32f11dd1", "sh_self_contact_fold_r0_min": "32f11dd1",
+          "bk_contact_potential_higher_order": "32f11dd1", "bk_contact_potential_higher_order_tri3": "32f11dd1"}  # fmt: skip
 #: The block inputs and the fold with R0_min, whose iterations equal FEBio develop's in every step.
 SAME_ITERATIONS = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "bk_contact_potential_ramped_kc",
                    "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min",
-                   "bk_contact_potential_r0_min", "sh_self_contact_fold_r0_min")  # fmt: skip
+                   "bk_contact_potential_r0_min", "sh_self_contact_fold_r0_min",
+                   "bk_contact_potential_higher_order", "bk_contact_potential_higher_order_tri3")  # fmt: skip
 QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords", "bk_edge_on_plate_r0_min",
-         "bk_contact_potential_r0_min")  # fmt: skip
+         "bk_contact_potential_r0_min", "bk_contact_potential_higher_order",
+         "bk_contact_potential_higher_order_tri3")  # fmt: skip
 
 
 def compare(test, case):

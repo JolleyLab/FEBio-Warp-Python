@@ -104,7 +104,9 @@ Read from `FEContactPotential.cpp` at `e4df3f8` and confirmed facet by facet aga
 - **Gap**: set on the primary surface only, while FEBio builds its list of active element pairs. A
   point looks at each secondary element that no earlier point of its element has found, takes the
   first point of it that passes the tests (`R_out`, the normal test `w_tol`, `R0_min`), and keeps
-  the smallest such distance; a point that finds no new element keeps zero.
+  the smallest such distance; a point that finds no new element keeps zero. The points are taken in
+  the order of FEBio's integration rule (`FEBIO_POINT_ORDER`, `contact/in_run.py`); the gap depends
+  on it, the other outputs do not (`tests/test_contact_febio_dev.py`, `integration_rule` 0 and 1).
 
 So the gap is not the smallest distance: a facet whose first point finds every element in range
 has zero at its other points, and its value is near a quarter of a distance. It is followed because

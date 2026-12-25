@@ -600,6 +600,25 @@
   ]
  },
  {
+  "case": "bk_contact_potential_higher_order",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "integration_rule",
+   "contact gap"
+  ]
+ },
+ {
+  "case": "bk_contact_potential_higher_order_tri3",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "integration_rule",
+   "contact gap",
+   "tri3"
+  ]
+ },
+ {
   "case": "bk_contact_potential_w_tol",
   "tier": 2,
   "tags": [
