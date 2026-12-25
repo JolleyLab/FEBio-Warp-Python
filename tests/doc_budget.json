@@ -114,9 +114,7 @@
  "package_history_not_yet_cut": {},
  "long_code_without_comment": [],
  "headers_without_source": [
-  "constraints/rigid.py",
   "contact/edge_friction.py",
-  "contact/enforcement.py",
   "contact/pattern.py",
   "materials/conformance.py",
   "materials/geometry.py",

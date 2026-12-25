@@ -1,6 +1,12 @@
 """The term that stands for a rigid part kept as geometry: fixed, or moved by
 the input. See rigid_parts.py for the formulation, what is read and what is
-reserved."""
+reserved.
+
+FEBio counterpart
+    FERigidSolidDomain, whose InternalForces, StiffnessMatrix and MassMatrix
+    are empty; its BodyForce is not (RigidBodyPart).
+    https://github.com/febiosoftware/FEBio/blob/32f11dd163990583f63a352aaf9be32c09ce9f13/FEBioMech/FERigidSolidDomain.cpp
+"""
 
 from __future__ import annotations
 

@@ -31,12 +31,13 @@ a rotation, so both fiber strains are exactly zero, which is where the fibers
 switch on. The stress is continuous there; the tangent is not. FEBio takes the
 active branch at zero strain (E >= 0) and so does this file.
 
-A model marked formulation="uncoupled" is not accepted by solid_mixture or by
-the displacement element of the input and output draft. Following Jeff Weiss,
-the two parts are to be combined by a multi-field element, which does not exist
-yet, and the uncoupled form is for near-incompressibility only. The tests sum
-the two parts as FEUncoupledMaterial::Stress and ::Tangent do, only to compare
-with what FEBio logs at a material point.
+A model marked formulation="uncoupled" is not accepted by solid_mixture
+(uncoupled_solid_mixture takes it). The three-field elements
+(elements/three_field_domain.py) combine the two parts, with one pressure per
+element, as FE3FieldElasticSolidDomain does; the uncoupled form is for
+near-incompressibility only. The tests also sum the two parts at a point, as
+FEUncoupledMaterial::Stress and ::Tangent do, to compare with what FEBio logs
+at a material point.
 
 Parameters follow FEBio: c, k1, k2, kappa, gamma [degrees], and the bulk
 modulus k of the uncoupled base class. k does not enter the functions here.

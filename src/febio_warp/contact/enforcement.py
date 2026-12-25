@@ -1,5 +1,9 @@
 """Contact as a PhysicsTerm: residual, tangent action, committed state.
 
+FEBio counterpart
+    None: an adapter. The law, FEContactPotential's, is in potential.py; the
+    term of a run is in in_run.py.
+
 ``ContactPotentialTerm`` adapts ``potential.ContactPotential`` to the
 ``contracts.PhysicsTerm`` protocol with the repository's residual sign
 convention, internal plus contact minus external: the contact residual is
