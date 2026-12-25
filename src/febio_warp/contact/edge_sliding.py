@@ -409,11 +409,12 @@ def _pair_entries(
     cols: wp.array(dtype=wp.int32),
 ):
     """The entries of the 5 x 5 blocks of each pair. A point without a
-    facet gets entry 0 for all, with blocks of zero."""
+    facet gets row and column -1 for all, which warp.sparse leaves out of the
+    matrix (its blocks are zero)."""
     k, s, t = wp.tid()
     f = face[k]
-    row = 0
-    col = 0
+    row = -1
+    col = -1
     if f >= 0:
         row = pt_nodes[k, s] if s < 2 else triangles[f, s - 2]
         col = pt_nodes[k, t] if t < 2 else triangles[f, t - 2]
@@ -711,7 +712,8 @@ class EdgeSliding(Term):
         """K = -d(contact force)/dx with the facet of each point held, so it is
         added to the stiffness: one reverse pass through `_pairs` for each of
         the 15 components of a pair's force. The rows and columns of
-        constrained unknowns are zeroed. None if no point presses."""
+        constrained unknowns are zeroed. None if no point presses, or no
+        block is left."""
         if self.pairs == 0:
             return None
         dev = dict(device=self.device)

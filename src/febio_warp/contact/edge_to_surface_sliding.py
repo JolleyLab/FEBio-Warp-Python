@@ -986,7 +986,8 @@ class EdgeToSurfaceSliding(Term):
     def contact_matrix(self, free: wp.array):
         """The stiffness over the nodes with a facet as a block matrix with
         the constrained rows and columns zeroed, or None while no node has
-        one. Call after `update`."""
+        one, or while `pattern` leaves out the blocks of every node that has
+        (all far). Call after `update`."""
         if self.found == 0:
             return None
         parts = self._tangent_triplets()
@@ -997,6 +998,8 @@ class EdgeToSurfaceSliding(Term):
         for extra in parts[1:]:
             warp.sparse.bsr_axpy(warp.sparse.bsr_from_triplets(self.n, self.n, *extra, prune_numerical_zeros=False), K)
         nnz = K.nnz_sync()
+        if nnz == 0:
+            return None
         wp.launch(
             _mask_rows_and_columns,
             dim=nnz,
