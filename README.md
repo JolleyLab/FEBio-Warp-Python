@@ -79,6 +79,9 @@ factors are FP64 or FP32, and what is done around it. Name one with `--linear-pr
 - **For exploration only, without gradients:** the `fp32` presets, which trade accuracy in each solve for
   speed.
 
+Where sliding edge contact keeps reaching new points, `--contact-pattern near` over any preset but `fp64`
+can save further analyses, with the same results.
+
 [The table of linear presets](docs/linear_solvers.md#the-linear-presets) compares them, and the same page
 explains the steps of a cuDSS solve and each approach. [Solver options](docs/solver_options.md) lists every
 key that can be set by itself, over a preset or without one.

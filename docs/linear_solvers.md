@@ -18,6 +18,7 @@ developers know far better than we do; corrections are welcome.
   [`fp32-auto`](#fp32-auto-refined-to-an-error-estimate),
   [`fp32-stagnation-symmetric`](#fp32-stagnation-symmetric-refined-until-it-stops-improving),
   [`fp32-refine0-gated`](#fp32-refine0-gated-small-blocks-left-out),
+  [`contact_pattern` near](#contact_pattern-near-over-a-lazy-preset),
   [methods without a preset](#other-cudss-methods), [pivoting](#pivoting)
 
 ## Which solver
@@ -54,7 +55,8 @@ each preset changes that. The keys each one sets are in the [solver options](sol
 | `fp32-stagnation-symmetric` | As `fp64-lazy` | FP32 LDL^T; FP64 for a solve whose refinement stalls, and for a time step that keeps failing | Refines until the error stops improving; checks symmetry | Large models with a symmetric stiffness | Exploration only; no gradients |
 | `fp32-refine0-gated` | Only when the blocks outside the pattern are not small against what contact added | FP32 LU (LDL^T with `-symmetric`) | Leaves the small blocks out; also pads with the previous pattern; no refinement | Screening many forward runs; check the end state against `fp64` | Exploration only; no gradients |
 
-Every preset but `fp64` pads edge contact as `fp64-lazy` does. What "exact" and "exploration only" mean
+Every preset but `fp64` pads edge contact as `fp64-lazy` does; `--contact-pattern near` over one of them
+[pads it further](#contact_pattern-near-over-a-lazy-preset). What "exact" and "exploration only" mean
 is [below](#exact-exploration-only-and-gradients).
 
 ## The steps of a cuDSS solve
@@ -224,6 +226,25 @@ FP32 factors with `refine="stagnation"` and LDL^T. Exploration only.
 - **Refuses:** gradients and several right-hand sides.
 - **More:** the rows `analysis_gate` and `pattern_pad` of the [solver options](solver_options.md#keys);
   row A34 of [beyond_febio.md](design/beyond_febio.md).
+
+## contact_pattern near, over a lazy preset
+
+`--contact-pattern near` beside any preset but `fp64`, or beside `linear_solver="cudss-lazy"`. No preset
+names it.
+
+- **Does:** `"neighbours"` adds zero blocks around the points that press, so a point that comes into
+  contact later can still cost an analysis. `"near"` adds them around every point within a mean facet
+  edge of the surface, pressing or not. They are not stored in the matrix: cuDSS's pattern takes them
+  in only when an analysis is made anyway.
+- **Leaves unchanged:** the matrix, the run and the gradient, as `"neighbours"` does.
+- **Pays:** where a slide or a release keeps bringing new points into contact. The wider pattern costs
+  some fill in every factorization, and no time on an application is recorded yet, so time it against
+  `fp64-lazy` on your model.
+- **Limits:** edge-to-surface sliding contact only. With rigid bodies or eliminated constraints the
+  interface uses `"neighbours"`, and the log says so. The closest-point form gives no blocks until one
+  of its points presses. With a solver other than `"cudss-lazy"` the blocks are not used.
+- **More:** the row `contact_pattern` of the [solver options](solver_options.md#keys);
+  [design](design/linear_solve.md#lazy-analysis-and-the-neighbour-pattern).
 
 ## Other cuDSS methods
 
