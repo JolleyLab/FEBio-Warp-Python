@@ -47,6 +47,7 @@ OTHER_FORMS = {
     ("line_search", "bracket"),
     ("line_search", "edge-contact"),
     ("contact_pattern", "neighbours"),
+    ("contact_pattern", "near"),
 }
 #: Arguments of `build_system` that are neither a choice nor an addition.
 PLAIN_ARGUMENTS = {"model", "device"}

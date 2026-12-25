@@ -349,8 +349,9 @@ forward sensitivities; `tolerance`, `minaug`, `maxaug` are reported without effe
 The run choice `contact_pattern` (`contact/pattern.py`) sets the block pattern of this interface
 and its closest-point form. `"pairs"`, the default, has the blocks of the pairs in hand;
 `"neighbours"` adds zero blocks over the facets around a pressing point's facet and leaves out
-those of points more than a mean facet edge clear, so `"cudss-lazy"` keeps its analysis. The
-matrix, run and gradient are the same (`test_contact_pattern`).
+those of points more than a mean facet edge clear, so `"cudss-lazy"` keeps its analysis; `"near"`
+takes them around every nearer point, outside the matrix and only at a new analysis. The matrix, run
+and gradient are the same (`test_contact_pattern`).
 
 ### Gradients (stage E-G)
 

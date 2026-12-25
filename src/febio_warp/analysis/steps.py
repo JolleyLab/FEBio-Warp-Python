@@ -71,6 +71,7 @@ from ..contact import (
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
+from ..contact.pattern import effective as effective_pattern
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
 from ..elements import beam_domain, fiber_beam_domain, invariant_beam_domain, three_field_domain
@@ -1070,8 +1071,9 @@ def build_system(
     in use). The step length only: the converged states and the adjoint are
     those of the model.
     contact_pattern: "pairs" (the default: the blocks of the pairs in hand,
-    as FEBio assembles them) or "neighbours" (the same values on a wider
-    pattern, for the linear solver "cudss-lazy": contact/pattern.py). Either
+    as FEBio assembles them), "neighbours" (the same values on a wider
+    pattern, for the linear solver "cudss-lazy": contact/pattern.py) or "near"
+    (wider still, built only when that solver makes a new analysis). Either
     form of the edge-to-surface sliding contact; the same matrix and run.
 
     rest_length: rest lengths of trusses and springs other than their node
@@ -1432,6 +1434,10 @@ def build_system(
         system.set_reduction(system.rigid.reduction)
     elif eliminated is not None:
         system.set_reduction(eliminated.reduction)
+    if system.reduction is not None:
+        for term in terms:
+            if hasattr(term, "pattern"):
+                term.pattern = effective_pattern(term.pattern, True)
     #: What the Newton loop calls after a converged iteration (FEBio's
     #: augmentations): the prestrain constraints of the input.
     system.augmentations = augmentations
@@ -1866,19 +1872,22 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     on a CUDA device where it is installed, the sparse LU of SciPy on the
     host otherwise), with a line in the log that names it."""
     chosen = resolve(linear_solver, system.device)
+    asked = getattr(system, "choices", {}).get("contact_pattern")
+    pattern = effective_pattern(asked, getattr(system, "reduction", None) is not None)
     if say is not None and linear_solver == "auto" and getattr(system, "nonlinear", None) != "reuse":
         where = "on the device" if chosen == "cudss" else "on the host"
         say(f'linear solver: "{chosen}" ({where}; chosen for {system.device})')
     used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else chosen
-    if (
-        say is not None
-        and getattr(system, "choices", {}).get("contact_pattern") == "neighbours"
-        and used != "cudss-lazy"
-        and not is_registered(used)
-    ):
+    if say is not None and pattern in ("neighbours", "near") and used != "cudss-lazy" and not is_registered(used):
         say(
-            f'note: contact_pattern="neighbours" pays only with the linear solver "cudss-lazy"; with "{used}" '
-            "it adds fill (the same matrix and run)"
+            f'note: contact_pattern="{pattern}" pays only with the linear solver "cudss-lazy"; with "{used}" '
+            + ("it adds fill" if pattern == "neighbours" else "its zero blocks are not used")
+            + " (the same matrix and run)"
+        )
+    if say is not None and asked != pattern:
+        say(
+            'note: contact_pattern="near" is not built for a model with rigid bodies or eliminated constraints; '
+            'its edge contacts use "neighbours"'
         )
     return chosen
 
