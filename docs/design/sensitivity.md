@@ -4,7 +4,7 @@ Derivatives of a run's outputs with respect to its parameters: the adjoint throu
 the reverse and forward sweeps over a run, the check of a tangent, a fit with the Jacobian, and the
 gradient with respect to a patch's template. FEBio has none of these, so the design is this code's
 own. It leans on [run_path.md](run_path.md) (the `Term` contract), [steps.md](steps.md),
-[dynamics.md](dynamics.md) and [linear_solve.md](linear_solve.md). The form and its rules are in
+[dynamics.md](dynamics.md) and [linear_solve.md](linear_solve.md). Form and rules:
 [README.md](README.md#the-form-of-a-note).
 
 ## 1. Summary
@@ -81,8 +81,8 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | --- | --- | --- |
 | Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material` (the input's values, section 8); `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
 | Materials with history (`viscoelastic`; uniaxial laws of trusses; the invariant beam with a `law`) | As their domain, by the two sweeps only (section 7) | The adjoint or forward sensitivity of one state; States across a restart (D9 of restart.md) |
-| Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
-| Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
+| Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; smooth laws avoid it ([trusses_and_springs.md](trusses_and_springs.md), C9) |
+| Springs | `<set>.material`, `<set>.rest_length` | As trusses; `math` force `x^1`: NaN at s = 0 (`nonlinear_spring_math`) |
 | `linear-beam`, fiber beam | None | Refused: point rotations composed from the iterates ([beams.md](beams.md), section 6) |
 | Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law`; mass and body force follow the `section` | With a `law`, the sweeps only. `reference_position` is the node's position at zero displacement: L0, the frame and the mass stay as built; `node_position` is the shape gradient. `wire_radius`: static, no body force on the part |
 | Prestrain constraints | As the part, with the converged prestrain held fixed | Its fixed-point dependence on p is left out (`constraints/prestrain.py`) |

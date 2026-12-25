@@ -62,6 +62,7 @@
   "FEBioMech/FERigidMaterial.cpp",
   "FEBioMech/FERigidNodeSet.cpp",
   "FEBioMech/FERigidRevoluteJoint.cpp",
+  "FEBioMech/FERigidSolidDomain.cpp",
   "FEBioMech/FERigidSolver.cpp",
   "FEBioMech/FERigidWallInterface.cpp",
   "FEBioMech/FESSIShellDomain.cpp",

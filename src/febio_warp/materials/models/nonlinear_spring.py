@@ -382,6 +382,11 @@ def nonlinear_spring_math(expression: str, measure: str = "elongation") -> Uniax
     built, so springs with the same expression and measure share a kernel.
     A gradient with respect to the scale is available from the tape, and
     the tape differentiates f and f' as code.
+
+    A power x^n with 1 <= n < 2 (x^1, x^1.5) has no tape derivative with
+    respect to s at s = 0: it is NaN there, so a gradient with respect to a
+    rest length is too. The force, the slope Newton uses and the gradient
+    with respect to the scale are right. Write x, not x^1.
     """
     if measure not in MEASURES:
         raise ValueError(f"measure must be one of {MEASURES}, got {measure!r}")
