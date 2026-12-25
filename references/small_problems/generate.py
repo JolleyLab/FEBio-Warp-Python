@@ -2235,6 +2235,36 @@ def contact_potential_r0_min():
     return text
 
 
+def contact_potential_higher_order(facets="quad4"):
+    """The contact gap with the higher-order integration rule.
+
+    The two blocks of bk_contact_potential_patch with `integration_rule` 1
+    (16 integration points on a quad4 facet, 7 on a tri3) and `contact gap`
+    and `contact pressure` logged on the primary surface. FEBio sets the gap
+    of a point while it builds the list of active element pairs, taking the
+    points of a facet in the order of its integration rule
+    (FEContactPotential::Update), so the gap of a facet depends on that order
+    (FEQuad4G16, FETri3G7); nothing else here does.
+    """
+    doc = inspect.cleandoc(contact_potential_higher_order.__doc__)
+    if facets == "tri3":
+        doc += "\n\nThis copy has each quad4 facet of both surfaces cut into two tri3 facets."
+    text = contact_potential_patch(doc)
+    log = '<face_data data="contact gap;contact pressure" delim="," surface="primary"/>'
+    for old, new in (("<w_tol>0</w_tol>", "<w_tol>0</w_tol>\n\t\t\t<integration_rule>1</integration_rule>"),
+                     ("<logfile>", f"<logfile>\n\t\t\t{log}")):  # fmt: skip
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    if facets == "tri3":
+
+        def cut(m):
+            k, (a, b, c, d) = 2 * int(m.group(1)), m.group(2).split(",")
+            return f'<tri3 id="{k - 1}">{a},{b},{c}</tri3>\n\t\t\t<tri3 id="{k}">{a},{c},{d}</tri3>'
+
+        text = re.sub(r'<quad4 id="(\d+)">([^<]*)</quad4>', cut, text)
+    return text
+
+
 def shell_self_contact_r0_min():
     """The reference distance and the normal test together, in self-contact.
 
@@ -4256,6 +4286,10 @@ def main() -> None:
 
     cases["bk_contact_potential_r0_min"] = (
         contact_potential_r0_min(), 2, ["contact potential", "R0_min"])  # fmt: skip
+    cases["bk_contact_potential_higher_order"] = (
+        contact_potential_higher_order(), 2, ["contact potential", "integration_rule", "contact gap"])  # fmt: skip
+    cases["bk_contact_potential_higher_order_tri3"] = (
+        contact_potential_higher_order("tri3"), 2, ["contact potential", "integration_rule", "contact gap", "tri3"])  # fmt: skip
     cases["bk_contact_potential_w_tol"] = (
         contact_potential_w_tol(), 2, ["contact potential", "w_tol"])  # fmt: skip
     cases["bk_contact_potential_ramped_kc"] = (

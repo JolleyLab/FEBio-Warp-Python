@@ -174,6 +174,21 @@ COUNT_INTERSECTIONS = True
 #: an iteration count may differ where a threshold is met closely. Left at
 #: zero until that has been measured on the FEBio comparisons.
 FEBIO_SKIN = 0.0
+#: The place in FEBio's integration rule of each point of a facet, in the
+#: order of contact/points.py, by facet type and number of points
+#: (FECore/FEElementTraits.cpp: FEQuad4G4, FEQuad4G16, FETri3G3, FETri3G7).
+#: Only the `contact gap` depends on it (contact/gap.py). In points.py the
+#: second coordinate of a quad4 runs fastest; in FEQuad4G16 the first does,
+#: and FEQuad4G4 goes around: (-,-), (+,-), (+,+), (-,+). FETri3G7 has the
+#: center, then the points near nodes 2, 3 and 1, then those opposite
+#: nodes 1, 3 and 2; points.py has the center, those opposite nodes 1, 2
+#: and 3, then those near them.
+FEBIO_POINT_ORDER = {
+    ("quad4", 4): np.array([0, 3, 1, 2], dtype=np.int32),
+    ("quad4", 16): np.arange(16, dtype=np.int32).reshape(4, 4).T.ravel(),
+    ("tri3", 3): np.arange(3, dtype=np.int32),
+    ("tri3", 7): np.array([0, 4, 6, 5, 3, 1, 2], dtype=np.int32),
+}
 _FACETS = ("quad4", "tri3")
 #: The settings `inspect_contact` and the term read. Any other is refused by
 #: name, so that a setting is never passed over without a word.
@@ -454,11 +469,9 @@ class ContactPotentialInRun(Term):
                     rank = np.empty(len(element), dtype=np.int32)
                     counts = np.bincount(element, minlength=len(facets))
                     rank[order] = np.arange(len(element)) - np.repeat(np.cumsum(counts) - counts, counts)
-                    if build is quad_facet_points and option["n_per_edge"] == 2:
-                        # ... and for FEBio's 2 x 2 rule, FEBio's order
-                        # (FEQuad4G4: (-,-), (+,-), (+,+), (-,+)); the
-                        # builder's is (-,-), (-,+), (+,-), (+,+).
-                        rank = np.array([0, 3, 1, 2], dtype=np.int32)[rank]
+                    # ... and from it FEBio's, for a rule of FEBio's.
+                    if build is not quad_facet_points_by_size:
+                        rank = FEBIO_POINT_ORDER[kind, int(counts.max())][rank]
                     point_rank.append(rank)
                     # For the intersection check: each quad as two triangles.
                     triangles.append(facets[:, :3])

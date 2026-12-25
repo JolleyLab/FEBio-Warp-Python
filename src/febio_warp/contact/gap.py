@@ -40,12 +40,14 @@ FEBio's rule, as its source has it
 Here
     One kernel over the contact points, launched at output states only. A
     hash grid of the current points gives the candidates. The order of the
-    points within a facet is FEBio's (`rank`), since the rule depends on it.
+    points within a facet is FEBio's (`rank`, from FEBIO_POINT_ORDER of
+    contact/in_run.py), since the rule depends on it.
     The tests of a pair are those of the search of this interface
     (contact/search.py: `pair_excluded` for topology and reference distance),
     with the normal test on the primary point only, as FEBio has it. With
     the smooth form of the law the tests are that tier's (no normal test, its
     reference-distance exclusion), so the gap is over the pairs that can act.
+    Its quad4 points keep the order of contact/points.py.
 """
 
 from __future__ import annotations

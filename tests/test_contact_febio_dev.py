@@ -29,7 +29,9 @@ element pair (4.13.0 compared its square). `bk_contact_potential_r0_min` and
 `sh_self_contact_fold_r0_min` (self-contact, with w_tol) are of FEBio develop at 32f11dd1: since its commit f1a2b86 a contact potential between
 surfaces leaves out each point pair closer than R0_min in the reference
 configuration, not only element pairs; the other references are the same in
-that build. No input of the FEBio test suite has an edge-to-surface contact potential.
+that build. `bk_contact_potential_higher_order` and its `_tri3` copy, of the
+same commit, are `integration_rule` 1 with `contact gap` logged, which depends
+on the order of the points of a facet (contact/gap.py). No input of the FEBio test suite has an edge-to-surface contact potential.
 """
 
 import json
@@ -44,6 +46,8 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError
+from febio_warp.contact.in_run import FEBIO_POINT_ORDER
+from febio_warp.contact.points import quad_facet_points, tri_facet_points
 from febio_warp.io import read_feb
 from febio_warp.output.logdata import log_records, record_values
 
@@ -64,15 +68,21 @@ DEV = {
     "bk_edge_on_plate_r0_min": (1e-10, None, 36),
     "bk_contact_potential_r0_min": (1e-10, None, 39),
     "sh_self_contact_fold_r0_min": (1e-9, None, 77),
+    # FEBio types the 16 points and weights of FEQuad4G16 with six digits.
+    "bk_contact_potential_higher_order": (1e-6, None, 57),
+    "bk_contact_potential_higher_order_tri3": (1e-10, None, 57),
 }
 #: The commit of the build of a reference, where it is not a2a2bdac.
-BUILDS = {"bk_contact_potential_r0_min": "32f11dd1", "sh_self_contact_fold_r0_min": "32f11dd1"}
+BUILDS = {"bk_contact_potential_r0_min": "32f11dd1", "sh_self_contact_fold_r0_min": "32f11dd1",
+          "bk_contact_potential_higher_order": "32f11dd1", "bk_contact_potential_higher_order_tri3": "32f11dd1"}  # fmt: skip
 #: The block inputs and the fold with R0_min, whose iterations equal FEBio develop's in every step.
 SAME_ITERATIONS = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "bk_contact_potential_ramped_kc",
                    "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min",
-                   "bk_contact_potential_r0_min", "sh_self_contact_fold_r0_min")  # fmt: skip
+                   "bk_contact_potential_r0_min", "sh_self_contact_fold_r0_min",
+                   "bk_contact_potential_higher_order", "bk_contact_potential_higher_order_tri3")  # fmt: skip
 QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords", "bk_edge_on_plate_r0_min",
-         "bk_contact_potential_r0_min")  # fmt: skip
+         "bk_contact_potential_r0_min", "bk_contact_potential_higher_order",
+         "bk_contact_potential_higher_order_tri3")  # fmt: skip
 
 
 def compare(test, case):
@@ -120,6 +130,40 @@ class FebioDevAgreementTests(unittest.TestCase):
         """Full Newton: FEBio develop's iterations in each of the 20 steps."""
         results = compare(self, "bk_contact_potential_patch")
         self.assertEqual([s.iterations for s in results.states[1:]], DEV["bk_contact_potential_patch"][1])
+
+
+def febio_rules():
+    """The points (r, s) of FEBio's four rules, in its order, as typed in
+    FECore/FEElementTraits.cpp at 32f11dd1."""
+    g, a, b = 1 / np.sqrt(3.0), 0.339981, 0.861136
+    c, d = 0.797426985353087, 0.101286507323456
+    e, f = 0.470142064105115, 0.059715871789770
+    line = (-b, -a, a, b)
+    return {
+        ("quad4", 4): [(-g, -g), (g, -g), (g, g), (-g, g)],  # FEQuad4G4
+        ("quad4", 16): [(r, s) for s in line for r in line],  # FEQuad4G16
+        ("tri3", 3): [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)],  # FETri3G3
+        ("tri3", 7): [(1 / 3, 1 / 3), (c, d), (d, c), (d, d), (e, e), (e, f), (f, e)],  # FETri3G7
+    }
+
+
+class PointOrderTests(unittest.TestCase):
+    def test_the_points_of_a_facet_in_febios_order(self):
+        """FEBIO_POINT_ORDER against FEBio's rules, point by point: on the
+        parent facet the position of a point is its (r, s). The agreement
+        cases do not tell each order from its inverse."""
+        quad = np.array([[-1.0, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]])
+        tri = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+        rules = febio_rules()
+        self.assertEqual(set(rules), set(FEBIO_POINT_ORDER))
+        for (kind, count), rule in rules.items():
+            if kind == "quad4":
+                ours = quad_facet_points([[0, 1, 2, 3]], quad, 0, n_per_edge=round(count**0.5)).positions(quad)
+            else:
+                ours = tri_facet_points([[0, 1, 2]], tri, 0, order=str(count)).positions(tri)
+            with self.subTest(kind=kind, count=count):
+                place = FEBIO_POINT_ORDER[kind, count]
+                np.testing.assert_allclose(ours[:, :2], np.array(rule)[place], rtol=0, atol=1e-6)
 
 
 SUITE = os.environ.get("FEBIO_TEST_SUITE")
