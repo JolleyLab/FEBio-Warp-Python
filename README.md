@@ -70,27 +70,18 @@ By default (`auto`) a run solves its linear systems with a sparse direct solver 
 sparse LU on the CPU. Warp's iterative solvers (`--linear-solver cg`, `bicgstab` or `gmres`) suit large
 compact solids, not thin shells.
 
-cuDSS analyses the pattern of the matrix (reordering and symbolic factorization), factors the matrix,
-and back-solves. A change of contact can force a new analysis, the costliest step. On a GPU, choose how
-this is done with `--linear-preset NAME`, or `linear_preset` in a run file. No preset changes the model.
+On a GPU, a linear preset chooses how cuDSS is used: when it analyses the matrix again, whether its
+factors are FP64 or FP32, and what is done around it. Name one with `--linear-preset NAME`, or
+`linear_preset` in a run file. No preset changes the model.
 
-| Linear preset | New cuDSS analysis | cuDSS factors | Work around cuDSS | Use it for | Accuracy, gradients |
-|---|---|---|---|---|---|
-| `fp64` (default) | At every change of pattern | FP64 LU | None added | Results to report. On a CPU: SciPy's sparse LU | Exact; gradients allowed |
-| `fp64-lazy` | Only when contact adds a nonzero block outside the pattern last analysed | FP64 LU | Pads the pattern of edge contact with zero blocks on neighboring facets | The same results, faster where contact changes often | Exact; gradients allowed |
-| `fp64-lazy-symmetric` | As `fp64-lazy` | FP64 LDL^T | Also checks that the matrix is symmetric | Large models with a symmetric stiffness | Exact; gradients allowed |
-| `fp32-refine1` | As `fp64-lazy` | FP32 LU | One refinement step: FP64 residual, second back-solve | Speed on GPUs with low FP64 throughput | Exploration only; no gradients |
-| `fp32-auto` | As `fp64-lazy` | FP32 LU; FP64 for the rest of the run if refinement stalls | Refines until the estimated error is within a tolerance | FP32 with its accuracy guarded; not for speed | Exploration only; no gradients |
-| `fp32-stagnation-symmetric` | As `fp64-lazy` | FP32 LDL^T; FP64 for a solve whose refinement stalls, and for a time step that keeps failing | Refines until the error stops improving; checks symmetry | Large models with a symmetric stiffness | Exploration only; no gradients |
-| `fp32-refine0-gated` | Only when the blocks outside the pattern are not small against what contact added | FP32 LU (LDL^T with `-symmetric`) | Leaves the small blocks out; also pads with the previous pattern; no refinement | Screening many forward runs; check the end state against `fp64` | Exploration only; no gradients |
+- **For results to report, and for gradients:** `fp64`, the default; `fp64-lazy`, the same results and
+  faster where contact changes often; `fp64-lazy-symmetric`, for large models with a symmetric stiffness.
+- **For exploration only, without gradients:** the `fp32` presets, which trade accuracy in each solve for
+  speed.
 
-Every preset but `fp64` pads edge contact as `fp64-lazy` does. "Exact" means that the assembled tangent
-itself is factored, in FP64. "Exploration only" means a result not to report: the factors are FP32, or
-leave small blocks out. Every cuDSS solve is scaled first and its solution tested in FP64.
-
-[The linear solvers](docs/linear_solvers.md) explains which solver to use, the steps of a cuDSS solve,
-and each approach: when it pays and where it was measured. [Solver options](docs/solver_options.md) lists
-every key that can be set by itself, over a preset or without one.
+[The table of linear presets](docs/linear_solvers.md#the-linear-presets) compares them, and the same page
+explains the steps of a cuDSS solve and each approach. [Solver options](docs/solver_options.md) lists every
+key that can be set by itself, over a preset or without one.
 
 ## Design and status
 
@@ -139,8 +130,7 @@ GPU, and compared with FEBio where a counterpart exists. It is a first implement
 settled design. Names are FEBio's; a star marks what FEBio does not have, each listed in
 [ahead of FEBio](docs/design/beyond_febio.md). Each row names its design note; the
 [index](docs/design/README.md) has the rest. For what an input needs that is not built, run `inspect` on it
-([Try it](#try-it)). What is open, and who is asked, is on one page:
-[open questions and decisions](docs/design/open_questions.md).
+([Try it](#try-it)).
 
 | Area | Built | Design note |
 |---|---|---|
@@ -160,9 +150,8 @@ settled design. Names are FEBio's; a star marks what FEBio does not have, each l
 Where to read more:
 
 - [Design overview](docs/design/overview.md): how the pieces fit, and where the design follows FEBio and where it differs. Start here.
-- [Open questions and decisions](docs/design/open_questions.md): what is open and who is asked.
 - [Where this code differs from FEBio](docs/design/deviations.md) and [ahead of FEBio](docs/design/beyond_febio.md).
-- [All design notes](docs/design/README.md), each with a flow diagram and its decision points.
+- [All design notes](docs/design/README.md), each with a flow diagram.
 
 Testing uses the [FEBio test suite](https://github.com/febiosoftware/TestSuite) first, then the
 open models in the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects) user

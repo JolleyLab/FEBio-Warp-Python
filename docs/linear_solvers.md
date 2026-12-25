@@ -9,6 +9,7 @@ here. They are our measurements, and what is said of cuDSS is our reading of a l
 developers know far better than we do; corrections are welcome.
 
 - [Which solver](#which-solver)
+- [The linear presets](#the-linear-presets)
 - [The steps of a cuDSS solve](#the-steps-of-a-cudss-solve)
 - [What every cuDSS solve has](#what-every-cudss-solve-has)
 - [Exact, exploration only, and gradients](#exact-exploration-only-and-gradients)
@@ -36,6 +37,25 @@ A solver asked for by name is never replaced by another: where it is not install
 on the device, the run is refused. A solve that fails numerically is a failed step, and the time
 stepper cuts the step. No solver uses a dense matrix. FEBio, as our references are built, solves
 with a sparse direct solver too, MKL Pardiso, on the CPU.
+
+## The linear presets
+
+Named with `--linear-preset NAME`, or `linear_preset` in a run file. cuDSS analyses the pattern of the
+matrix, factors the matrix, and back-solves ([the steps](#the-steps-of-a-cudss-solve)); the table says how
+each preset changes that. The keys each one sets are in the [solver options](solver_options.md#presets).
+
+| Linear preset | New cuDSS analysis | cuDSS factors | Work around cuDSS | Use it for | Accuracy, gradients |
+|---|---|---|---|---|---|
+| `fp64` (default) | At every change of pattern | FP64 LU | None added | Results to report. On a CPU: SciPy's sparse LU | Exact; gradients allowed |
+| `fp64-lazy` | Only when contact adds a nonzero block outside the pattern last analysed | FP64 LU | Pads the pattern of edge contact with zero blocks on neighboring facets | The same results, faster where contact changes often | Exact; gradients allowed |
+| `fp64-lazy-symmetric` | As `fp64-lazy` | FP64 LDL^T | Also checks that the matrix is symmetric | Large models with a symmetric stiffness | Exact; gradients allowed |
+| `fp32-refine1` | As `fp64-lazy` | FP32 LU | One refinement step: FP64 residual, second back-solve | Speed on GPUs with low FP64 throughput | Exploration only; no gradients |
+| `fp32-auto` | As `fp64-lazy` | FP32 LU; FP64 for the rest of the run if refinement stalls | Refines until the estimated error is within a tolerance | FP32 with its accuracy guarded; not for speed | Exploration only; no gradients |
+| `fp32-stagnation-symmetric` | As `fp64-lazy` | FP32 LDL^T; FP64 for a solve whose refinement stalls, and for a time step that keeps failing | Refines until the error stops improving; checks symmetry | Large models with a symmetric stiffness | Exploration only; no gradients |
+| `fp32-refine0-gated` | Only when the blocks outside the pattern are not small against what contact added | FP32 LU (LDL^T with `-symmetric`) | Leaves the small blocks out; also pads with the previous pattern; no refinement | Screening many forward runs; check the end state against `fp64` | Exploration only; no gradients |
+
+Every preset but `fp64` pads edge contact as `fp64-lazy` does. What "exact" and "exploration only" mean
+is [below](#exact-exploration-only-and-gradients).
 
 ## The steps of a cuDSS solve
 
