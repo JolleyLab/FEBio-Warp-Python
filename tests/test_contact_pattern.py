@@ -10,6 +10,10 @@ an edge-to-surface sliding contact matrix, in both forms.
                closest-point form, with points dropped as far and without
     contains   every block of the pairs' pattern is in the "neighbours" one,
                and a pressing point's facet neighbours are there too
+    left out   the zero blocks of a far point and of a point without a facet
+               are in no matrix: under every value it is the matrix with
+               them at (0, 0), block for block, but for that zero block;
+               None where no block is left (no facet found, all points far)
     guard      a point taken as far that has a nonzero block keeps its
                blocks: the matrix is unchanged, the count and a warning say so
     run        the same run with either value (steps, iterations, states)
@@ -172,6 +176,101 @@ class Exact(unittest.TestCase):
                 self.check_same_matrix(stock, wide)
 
 
+class LeftOut(unittest.TestCase):
+    """The placeholder entries of points that give no blocks: row and column
+    -1, which warp.sparse leaves out."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = {form: converged(form) for form in ("febio", "closest")}
+
+    def matrix(self, term, value, distance=None):
+        """The matrix under `value`, that with the placeholders at (0, 0), and their number."""
+        free = wp.ones(term.n, dtype=wp.vec3d, device=DEVICE)
+        term.pattern = "near"
+        term.contact_matrix(free)  # builds the neighbour table
+        kept = term._neighbours.distance
+        build, at_zero, left_out = wp.sparse.bsr_from_triplets, [], []
+
+        def both(nrow, ncol, rows, cols, vals, **options):
+            r, c = rows.numpy(), cols.numpy()
+            np.testing.assert_array_equal(r < 0, c < 0)
+            self.assertFalse(vals.numpy()[r < 0].any())
+            left_out.append(int((r < 0).sum()))
+            moved = [wp.array(np.maximum(a, 0), dtype=wp.int32, device=DEVICE) for a in (r, c)]
+            at_zero.append(build(nrow, ncol, *moved, vals, **options))
+            return build(nrow, ncol, rows, cols, vals, **options)
+
+        try:
+            term.pattern = value
+            if distance is not None:
+                term._neighbours.distance = distance
+            with mock.patch.object(wp.sparse, "bsr_from_triplets", both):
+                K = term.contact_matrix(free)
+        finally:
+            term.pattern, term._neighbours.distance = "pairs", kept
+        return K, (at_zero or [None])[0], sum(left_out)
+
+    def test_the_matrix_with_them_at_zero_block_for_block(self):
+        for form, (_, term, _) in self.cases.items():
+            for value in pattern.VALUES:
+                with self.subTest(form=form, value=value):
+                    # distance 0: every point that does not press is far.
+                    K, reference, left_out = self.matrix(term, value, 0.0)
+                    if value != "pairs":
+                        self.assertGreater(left_out, 0)
+                    new, old = blocks(K), blocks(reference)
+                    self.assertLessEqual(set(new), set(old))
+                    self.assertLessEqual(set(old) - set(new), {(0, 0)})
+                    self.assertFalse(old.get((0, 0), np.zeros(1)).any() and (0, 0) not in new)
+                    scale = max(abs(v).max() for v in old.values())
+                    for key, block in new.items():
+                        np.testing.assert_allclose(block, old[key], rtol=0, atol=1e-14 * scale)
+
+    def test_no_facet_found(self):
+        """No point has a facet: no matrix, also where the closest-point form
+        still reads gaps that press and so builds the entries."""
+        for form, (_, term, _) in self.cases.items():
+            if form == "febio":
+                hold, name, none = term, "found", 0
+            else:
+                hold, name, none = term, "_face", wp.full(term.points, -1, dtype=wp.int32, device=DEVICE)
+            for value in pattern.VALUES:
+                with self.subTest(form=form, value=value), mock.patch.object(hold, name, none):
+                    self.assertIsNone(self.matrix(term, value)[0] if form == "closest" else self.plain(term, value))
+                    y = wp.zeros(term.n, dtype=wp.vec3d, device=DEVICE)
+                    term.apply_own_tangent(wp.ones(term.n, dtype=wp.vec3d, device=DEVICE), y)
+                    self.assertFalse(y.numpy().any())
+
+    def plain(self, term, value):
+        term.pattern = value
+        try:
+            return term.contact_matrix(wp.ones(term.n, dtype=wp.vec3d, device=DEVICE))
+        finally:
+            term.pattern = "pairs"
+
+    def test_every_point_far(self):
+        """FEBio's form with every node clear of the surface and far: "pairs"
+        has its zero blocks, the other two no block, so no matrix, and the
+        system's matrix is that without contact."""
+        system, term, _ = self.cases["febio"]
+        self.plain(term, "near")  # builds the neighbour table
+        gap = wp.full(term.gap.shape[0], -10.0 * term._neighbours.distance, dtype=wp.float64, device=DEVICE)
+        with mock.patch.object(term, "gap", gap):
+            K = self.plain(term, "pairs")
+            self.assertGreater(K.nnz_sync(), 0)
+            self.assertFalse(K.values.numpy()[: K.nnz_sync()].any())
+            for value in ("neighbours", "near"):
+                with self.subTest(value=value):
+                    self.assertIsNone(self.plain(term, value))
+                    term.pattern = value
+                    try:
+                        A = system.constrained_matrix()
+                    finally:
+                        term.pattern = "pairs"
+                    self.assertEqual(set(blocks(A)), set(blocks(system.constrained_matrix(with_contact=False))))
+
+
 class Near(unittest.TestCase):
     """contact_pattern="near" on the matrices of a converged state of E3."""
 
@@ -203,13 +302,13 @@ class Near(unittest.TestCase):
                 x = np.random.default_rng(1).standard_normal((pairs.nrow, 3))
                 a, b = dense_product(pairs, x), dense_product(near, x)
                 self.assertLessEqual(abs(a - b).max(), 1e-13 * abs(a).max())
-                # Nothing is added to the matrix itself, but for (0, 0), where the far points' zeros go.
-                self.assertLessEqual(set(blocks(near)), set(blocks(pairs)) | {(0, 0)})
+                # Nothing is added to the matrix itself.
+                self.assertLessEqual(set(blocks(near)), set(blocks(pairs)))
                 self.assertEqual(pattern.zero_blocks(pairs), ())
                 self.assertEqual(pattern.zero_blocks(wide), ())
                 carried = self.carried(near)
                 self.assertEqual(carried, {(c, r) for r, c in carried})  # what lets a transpose carry them
-                self.assertLessEqual(set(blocks(wide)), carried | set(blocks(near)) | {(0, 0)})
+                self.assertLessEqual(set(blocks(wide)), carried | set(blocks(near)))
 
     def test_a_point_that_does_not_press_is_in_it(self):
         """With one point flagged as pressing and none as far, "neighbours"

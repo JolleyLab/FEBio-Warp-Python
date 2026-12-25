@@ -225,14 +225,15 @@ def _drop(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
 ):
-    """The entries of a far point with only zero blocks to (0, 0), where a
-    point without a facet already puts its zero blocks: structural, and
-    zero."""
+    """The entries of a far point with only zero blocks to (-1, -1), which
+    warp.sparse leaves out of the matrix, as it does those of a point without
+    a facet. At a block of the matrix, (0, 0) say, they would be duplicates,
+    which it adds one after another."""
     i = wp.tid()
     p = i // per
     if far[p] == 1 and nonzero[p] == 0:
-        rows[i] = 0
-        cols[i] = 0
+        rows[i] = -1
+        cols[i] = -1
 
 
 class NeighbourPattern:
