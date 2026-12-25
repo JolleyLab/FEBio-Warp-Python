@@ -508,7 +508,7 @@ class TheGate(unittest.TestCase):
             first = cudss_reuse.solver_for(A, lazy=True)
             self.assertEqual((first.analysis_gate, first.pattern_pad), (0.1, "keep_last"))
             key = next(k for k, v in cudss_reuse._SOLVERS.items() if v is first)
-            self.assertEqual(key[3:5], (0.1, "keep_last"))
+            self.assertEqual(key[3:7], (None, "keep", 0.1, "keep_last"))
             first.factor(A)
             first.back_solve(b)
             first_keys = first.first_keys.copy()

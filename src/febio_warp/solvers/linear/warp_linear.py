@@ -515,6 +515,11 @@ def check_cudss_factors(
             f"symmetric=True (LDL^T) is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
             f"the run solves with {method!r}"
         )
+    if nd_nlevels is not None and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"nd_nlevels={nd_nlevels!r} is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
+            f"the run solves with {method!r}"
+        )
     cudss.check_lazy_options(
         method, refine, analysis_gate, pattern_pad, stagnation_fp64_after, nd_nlevels, constrained_rows
     )

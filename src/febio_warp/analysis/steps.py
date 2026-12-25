@@ -2262,7 +2262,7 @@ def run(
     other refinement. Exploration only, as "stagnation" is.
 
     nd_nlevels: the levels of cuDSS's nested dissection for this run, held
-    for the run only as pivot is, a whole number from 1; None: cuDSS's
+    for the run only as pivot is, a whole number from 2 to 20; None: cuDSS's
     default, 10. It changes the ordering and so the time, not the solution
     beyond round-off. Any cuDSS method takes it.
 

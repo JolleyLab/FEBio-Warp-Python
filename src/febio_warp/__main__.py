@@ -301,7 +301,7 @@ def command_parser() -> argparse.ArgumentParser:
                 type=int,
                 default=None,
                 metavar="N",
-                help="the levels of cuDSS's nested dissection, a whole number from 1 (default: the run file's, else "
+                help="the levels of cuDSS's nested dissection, a whole number from 2 to 20 (default: the run file's, else "
                 "cuDSS's own, 10): another ordering of the matrix, so another time and the same solution to "
                 "round-off; a cuDSS linear solver only",
             )

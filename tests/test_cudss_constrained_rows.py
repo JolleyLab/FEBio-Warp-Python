@@ -24,6 +24,11 @@ What is covered:
     the gate    (GPU) an analysis gate measures against the same first
                 pattern with rows left out as without
     levels      (GPU) the levels reach cuDSS, and read back
+    not finite  (GPU) a right-hand side that is not finite in a row left out
+                is refused, as in any other
+    random      (GPU) load after load of random constraints, contact pairs
+                and transposes, against dense solves; the FP64 factors that
+                replace FP32 ones
     a run       (GPU) two inputs with constrained nodes, one with contact,
                 end where they do with every row kept, with the same counts,
                 and so do the adjoint and several right-hand sides
@@ -64,7 +69,7 @@ wp.config.quiet = True
 
 class Values(unittest.TestCase):
     def test_out_of_range_values_are_refused(self):
-        for levels in (0, -1, 21, 12.0, True, "12"):
+        for levels in (0, 1, -1, 21, 12.0, True, "12"):
             with self.subTest(levels=levels), self.assertRaises(ValueError):
                 cudss.check_nd_nlevels(levels)
         for rows in ("drop", None, True):
@@ -227,7 +232,7 @@ class LeftOut(unittest.TestCase):
                     s = self.solver(symmetric=symmetric, factor_dtype=dtype, refine=refine)
                     self.assertLess(self.error(s, fixed), tol)
                     self.assertEqual(s.held().shape, (3 * kept, 3 * kept))
-                    self.assertEqual(self.reuse.STATS["rows_left_out"], len(self.nodes))
+                    self.assertEqual(s.rows_left_out, len(self.nodes))
                     if refine != "stagnation":  # which refuses several right-hand sides
                         self.assertLess(self.error(s, fixed, many=3), tol)
                     s.close()
@@ -236,29 +241,29 @@ class LeftOut(unittest.TestCase):
         s = self.solver(constrained_rows="keep")
         self.assertLess(self.error(s, self.fixed), 1e-12)
         self.assertEqual(s.held().shape, (3 * self.n, 3 * self.n))
-        self.assertEqual(self.reuse.STATS["rows_left_out"], 0)
+        self.assertEqual(s.rows_left_out, 0)
 
     def test_a_node_constrained_in_part_stays(self):
         s = self.solver()
         self.assertLess(self.error(s, constrain(self.fixed, (6,), (0, 2))), 1e-12)
-        self.assertEqual(self.reuse.STATS["rows_left_out"], len(self.nodes))
+        self.assertEqual(s.rows_left_out, len(self.nodes))
 
     def test_every_row_an_identity_row(self):
         s = self.solver()
         self.assertLess(self.error(s, constrain(self.free, range(self.n))), 1e-14)
-        self.assertEqual(self.reuse.STATS["rows_left_out"], 0)
+        self.assertEqual(s.rows_left_out, 0)
 
     def test_a_row_released_brings_an_analysis(self):
         s = self.solver()
         self.assertLess(self.error(s, self.fixed), 1e-12)
         self.assertLess(self.error(s, constrain(self.free, self.nodes[1:])), 1e-12)
         self.assertEqual((self.reuse.STATS["analyses"], self.reuse.STATS["freed_reanalysed"]), (2, 1))
-        self.assertEqual(self.reuse.STATS["rows_left_out"], len(self.nodes) - 1)
+        self.assertEqual(s.rows_left_out, len(self.nodes) - 1)
         self.assertLess(self.error(s, self.free), 1e-12)
-        self.assertEqual((self.reuse.STATS["analyses"], self.reuse.STATS["rows_left_out"]), (3, 0))
+        self.assertEqual((self.reuse.STATS["analyses"], s.rows_left_out), (3, 0))
         # Constrained again: the rows stay in until the next analysis.
         self.assertLess(self.error(s, self.fixed), 1e-12)
-        self.assertEqual((self.reuse.STATS["analyses"], self.reuse.STATS["rows_left_out"]), (3, 0))
+        self.assertEqual((self.reuse.STATS["analyses"], s.rows_left_out), (3, 0))
 
     def test_anything_but_an_identity_row_brings_an_analysis(self):
         one = np.zeros((3, 3))
@@ -275,7 +280,7 @@ class LeftOut(unittest.TestCase):
                 self.error(s, self.fixed)
                 self.assertLess(self.error(s, triplets), 1e-12)
                 self.assertEqual((self.reuse.STATS["analyses"], self.reuse.STATS["freed_reanalysed"]), (2, 1))
-                self.assertEqual(self.reuse.STATS["rows_left_out"], len(self.nodes) - 1)
+                self.assertEqual(s.rows_left_out, len(self.nodes) - 1)
                 s.close()
 
     def test_a_nan_beside_a_row_left_out_is_not_lost(self):
@@ -315,6 +320,58 @@ class LeftOut(unittest.TestCase):
         self.assertIn(2 * self.n + 9, keys)
         self.assertNotIn(3 * self.n + 9, keys)
         self.assertLess(self.error(s, constrain(with_contact(self.free, [(2, 9)], 1.0), self.nodes)), 1e-12)
+        self.assertEqual(self.reuse.STATS["analyses"], 1, "the carried blocks took the pair in")
+
+    def test_a_right_hand_side_not_finite_in_a_row_left_out(self):
+        for rows in ("keep", "leave_out"):
+            for bad in (np.nan, np.inf):
+                for many in (False, True):
+                    with self.subTest(rows=rows, bad=bad, many=many):
+                        s = self.solver(constrained_rows=rows)
+                        s.factor(bsr(*self.fixed, self.n))
+                        b = np.stack([rhs(self.n)] * 2)
+                        b[1, 3, 1] = bad
+                        with self.assertRaises(cudss.CudssNumericalError):
+                            if many:
+                                s.back_solve_many(wp.array(b, dtype=wp.vec3d, device=DEVICE))
+                            else:
+                                s.back_solve(wp.array(b[1], dtype=wp.vec3d, device=DEVICE))
+
+    def test_random_loads_with_every_kind_of_change(self):
+        """Rows constrained and released, contact pairs, and the transpose,
+        load after load on one solver, against dense solves."""
+        rng = np.random.default_rng(0)
+        for options in (dict(), dict(pattern_pad="keep_last"), dict(factor_dtype="float32", refine="auto")):
+            with self.subTest(options=options):
+                self.reuse.reset()
+                s = self.solver(**options)
+                for _ in range(15):
+                    a, b = rng.choice(self.n, 2, replace=False)
+                    pair = with_contact(self.free, [(int(a), int(b))], float(rng.choice([0.0, 1e-9, 1.0])))
+                    nodes = set(rng.choice(self.n, rng.integers(0, 6), replace=False).tolist())
+                    rows, cols, vals = constrain(pair, nodes)
+                    if rng.random() < 0.5:
+                        rows, cols, vals = cols, rows, np.transpose(vals, (0, 2, 1))
+                    self.assertLess(self.error(s, (rows, cols, vals), many=int(rng.integers(0, 3))), 1e-9)
+                self.assertGreater(self.reuse.STATS["freed_reanalysed"], 0)
+                s.close()
+
+    def test_fp64_factors_after_a_stall(self):
+        """The two ways to FP64 factors of an FP32 solver, forced."""
+        s = self.solver(factor_dtype="float32", refine="auto")
+        self.error(s, self.fixed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", cudss.CudssFallbackWarning)
+            s._fall_back("forced by a test")
+        self.assertLess(self.error(s, self.fixed), 1e-12)
+        self.assertLess(self.error(s, constrain(self.free, self.nodes[1:])), 1e-12)
+        s.close()
+        s = self.solver(factor_dtype="float32", refine="stagnation")
+        self.error(s, self.fixed)
+        M = s.held()
+        b = s.cp.asarray(np.random.default_rng(1).standard_normal(M.shape[0]))
+        y = cudss._redo_fp64(s, M, b)
+        self.assertLess(float(abs(M @ y - b).max()), 1e-10)
 
     def test_the_gate_keeps_the_same_loads(self):
         record = {}
@@ -326,11 +383,12 @@ class LeftOut(unittest.TestCase):
                 small = with_contact(self.free, pairs[:1], 1.0)
                 s.factor(bsr(*constrain(with_contact(small, pairs[1:], size), self.nodes), self.n))
             record[rows] = {k: self.reuse.STATS[k] for k in ("analyses", "gate_kept", "lazy_reanalysed")}
+            self.assertGreater(record[rows]["gate_kept"], 0, "the gate acted")
             s.close()
         self.assertEqual(record["keep"], record["leave_out"])
 
     def test_the_levels_reach_cudss(self):
-        for levels, read in ((None, 10), (12, 12)):
+        for levels, read in ((None, 10), (cudss.ND_NLEVELS_MIN, 2), (12, 12), (cudss.ND_NLEVELS_MAX, 20)):
             with self.subTest(levels=levels), cudss_factors(nd_nlevels=levels):
                 s = self.solver()
                 self.assertLess(self.error(s, self.fixed), 1e-12)
@@ -358,7 +416,7 @@ class ARun(unittest.TestCase):
         contact = dict(beams="invariant", edge_contact="closest", contact_pattern="near") if path == SLID_BEAM else {}
         system = build_system(read_feb(path), device=DEVICE, **contact)
         results, states = run(system, keep_states=True, linear_solver="cudss-lazy", **options)
-        left = cudss_reuse.STATS["rows_left_out"]
+        left = max(s.rows_left_out for s in cudss_reuse._SOLVERS.values())
         rng = np.random.default_rng(0)
         weights = rng.standard_normal((system.n, 3))
         B = wp.array(rng.standard_normal((2, system.n, 3)), dtype=wp.vec3d, device=DEVICE)

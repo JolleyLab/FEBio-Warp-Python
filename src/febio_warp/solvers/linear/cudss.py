@@ -356,8 +356,9 @@ PATTERN_PADS = ("none", "keep_last")
 #: (READ_BACK). A choice of a run (`nd_nlevels`). The best value depends on
 #: the matrix and the card (docs/linear_solvers.md).
 ND_NLEVELS = None
-#: The largest value taken: 2^20 parts, more than the rows of any mesh here.
-ND_NLEVELS_MAX = 20
+#: The least value cuDSS takes (1.0.0 refuses 1: INVALID_VALUE), and the
+#: largest this package does: 2^20 parts, more than the rows of any mesh here.
+ND_NLEVELS_MIN, ND_NLEVELS_MAX = 2, 20
 #: What "cudss-lazy" does with the identity rows of the matrix, those of the
 #: nodes constrained in all three components: "keep", the default, factors
 #: them with the others; "leave_out" gives cuDSS the matrix without them
@@ -574,9 +575,9 @@ def check_stagnation_fp64_after(value, name: str = "stagnation_fp64_after") -> N
 
 
 def check_nd_nlevels(value, name: str = "nd_nlevels") -> None:
-    """Raise ValueError unless `value` is an int from 1 to ND_NLEVELS_MAX (not a bool)."""
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= ND_NLEVELS_MAX:
-        raise ValueError(f"{name} is {value!r}; it is a whole number from 1 to {ND_NLEVELS_MAX}")
+    """Raise ValueError unless `value` is an int from ND_NLEVELS_MIN to ND_NLEVELS_MAX (not a bool)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not ND_NLEVELS_MIN <= value <= ND_NLEVELS_MAX:
+        raise ValueError(f"{name} is {value!r}; it is a whole number from {ND_NLEVELS_MIN} to {ND_NLEVELS_MAX}")
 
 
 def check_constrained_rows(value, name: str = "constrained_rows") -> None:
@@ -600,17 +601,13 @@ def check_lazy_options(
     nothing: a gate above 0 or a padding other than "none" with a linear
     solver other than "cudss-lazy" (`method`, the one the run solves
     with), and a `stagnation_fp64_after` with a refinement (`refine`,
-    resolved) other than "stagnation". The same for the levels of cuDSS's
-    nested dissection (`check_nd_nlevels`), which any cuDSS method takes
-    ("auto" is left to the run, which knows the device), and for
-    `constrained_rows` (`check_constrained_rows`), "leave_out" being
-    "cudss-lazy"'s."""
+    resolved) other than "stagnation". The same for `constrained_rows`
+    (`check_constrained_rows`), "leave_out" being "cudss-lazy"'s. The levels
+    of cuDSS's nested dissection are checked for their range
+    (`check_nd_nlevels`); that the method is one of cuDSS's is
+    warp_linear.check_cudss_factors's to say."""
     if nd_nlevels is not None:
         check_nd_nlevels(nd_nlevels)
-        if method != "auto" and not method.startswith("cudss"):
-            raise ValueError(
-                f"nd_nlevels={nd_nlevels} is a choice of the cuDSS linear solvers; the run solves with {method!r}"
-            )
     if constrained_rows is not None:
         check_constrained_rows(constrained_rows)
         if constrained_rows != "keep" and method != "cudss-lazy":

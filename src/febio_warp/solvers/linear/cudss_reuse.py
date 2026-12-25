@@ -93,9 +93,8 @@ KRYLOV_NORMWISE_TOL = 1.0e-7
 #: the reused solves whose Krylov solve failed a backward error test and
 #: were solved again on new factors (`krylov_refused`); the loads of
 #: "cudss-lazy" whose analysis an analysis gate kept (`gate_kept`); with
-#: constrained_rows="leave_out", the block rows the last analysis left out
-#: (`rows_left_out`) and the analyses made because a row left out was no
-#: longer an identity row (`freed_reanalysed`).
+#: constrained_rows="leave_out", the analyses made because a row left out
+#: was no longer an identity row (`freed_reanalysed`).
 STATS = {
     "analyses": 0,
     "factorizations": 0,
@@ -112,7 +111,6 @@ STATS = {
     "krylov_normwise_max": 0.0,
     "krylov_refused": 0,
     "gate_kept": 0,
-    "rows_left_out": 0,
     "freed_reanalysed": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
@@ -613,12 +611,24 @@ class LazyCudssSolver(PaddedCudssSolver):
         coupled = cp.bincount(cp.concatenate([rows[beside], cols[beside]]), minlength=self.n) > 0
         out = unit & ~coupled
         count = int(out.sum())
-        STATS["rows_left_out"] = count if count < self.n else 0
         if 0 < count < self.n:
             self.left_out = out.astype(cp.int32)
             kept = cp.flatnonzero(~out)
             self._kept = (3 * kept[:, None] + cp.arange(3)[None, :]).reshape(-1)
             self._renumber = cp.cumsum(~out) - 1
+
+    @property
+    def rows_left_out(self) -> int:
+        """The block rows of A that the analysis at hand leaves out."""
+        return 0 if self._kept is None else self.n - self._kept.shape[0] // 3
+
+    def _their_own_solution(self, B):
+        """B, whose rows left out are their own solution: finite there, as
+        `cudss.check` asks of the rows cuDSS solves, or CudssNumericalError."""
+        finite = self.cp.isfinite(B).reshape(-1, self.n, 3).all(axis=(0, 2))
+        if not bool((finite | (self.left_out == 0)).all()):
+            raise CudssNumericalError("the right-hand side is not finite in a constrained row left out")
+        return B
 
     def _still_left_out(self, A, nnz: int) -> bool:
         """Whether every row left out is still an identity row of A."""
@@ -634,7 +644,7 @@ class LazyCudssSolver(PaddedCudssSolver):
             record_tape=False,
         )
         mismatched, diagonal = found.numpy()
-        return mismatched == 0 and diagonal == self.n - self._kept.shape[0] // 3
+        return mismatched == 0 and diagonal == self.rows_left_out
 
     def _of_kept_rows(self, keys):
         """A flag per block of `keys`: in a row and a column that are kept."""
@@ -658,7 +668,7 @@ class LazyCudssSolver(PaddedCudssSolver):
     def _substitute(self, r):
         if self.left_out is None:
             return super()._substitute(r)
-        x = r.copy()  # x_i = b_i in the rows left out
+        x = self._their_own_solution(r).copy()  # x_i = b_i in the rows left out
         x[self._kept] = super()._substitute(r[self._kept])
         return x
 
@@ -668,7 +678,7 @@ class LazyCudssSolver(PaddedCudssSolver):
             return
         kept = self.cp.empty((rows_in.shape[0], self._kept.shape[0]), dtype=self.cp.float64)
         super()._substitute_many(rows_in[:, self._kept], kept, chunk)
-        rows_out[...] = rows_in
+        rows_out[...] = self._their_own_solution(rows_in)
         rows_out[:, self._kept] = kept
 
     def _krylov(self, b):
