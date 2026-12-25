@@ -1902,6 +1902,8 @@ def check_linear_settings(
     analysis_gate=None,
     pattern_pad=None,
     stagnation_fp64_after=None,
+    nd_nlevels=None,
+    constrained_rows=None,
 ) -> None:
     """Raise ValueError where a run's linear solve is not the one its system
     says it was built for. A caller that ran a linear preset sets
@@ -1921,6 +1923,8 @@ def check_linear_settings(
         "analysis_gate": analysis_gate,
         "pattern_pad": pattern_pad,
         "stagnation_fp64_after": stagnation_fp64_after,
+        "nd_nlevels": nd_nlevels,
+        "constrained_rows": constrained_rows,
     }
     if settings.run_arguments() != given:
         raise ValueError(
@@ -1947,6 +1951,8 @@ def linear_solve_line(
     analysis_gate=None,
     pattern_pad=None,
     stagnation_fp64_after=None,
+    nd_nlevels=None,
+    constrained_rows=None,
 ) -> str:
     """The run's one line on its linear solve (choices.linear_line): the
     linear preset with its settings and any given over it, or the settings
@@ -1957,8 +1963,8 @@ def linear_solve_line(
     not reach it. The pivoting (None: cudss.pivot_in_force) is said where
     it is not "AUTO", the type (None: cudss.symmetric_in_force) where
     it is the symmetric one, and the gate, padding (None:
-    cudss.gate_in_force) and count of "stagnation" where they are not the
-    defaults."""
+    cudss.gate_in_force), count of "stagnation", dissection levels and
+    identity rows (None: those in force) where they are not the defaults."""
     from ..solvers.linear import cudss
 
     settings = getattr(system, "linear_settings", None) or LinearSettings(
@@ -1972,6 +1978,8 @@ def linear_solve_line(
         analysis_gate=analysis_gate,
         pattern_pad=pattern_pad,
         stagnation_fp64_after=stagnation_fp64_after,
+        nd_nlevels=nd_nlevels,
+        constrained_rows=constrained_rows,
     )
     if is_registered(used):
         return linear_line(settings, used, *(registered_precision(used) or (None, None)), registered=True)
@@ -1987,6 +1995,8 @@ def linear_solve_line(
         analysis_gate=gate if analysis_gate is None else analysis_gate,
         pattern_pad=pad if pattern_pad is None else pattern_pad,
         stagnation_fp64_after=stagnation_fp64_after,
+        nd_nlevels=cudss.nd_nlevels_in_force() if nd_nlevels is None else nd_nlevels,
+        constrained_rows=cudss.constrained_rows_in_force() if constrained_rows is None else constrained_rows,
     )
 
 
@@ -2141,6 +2151,8 @@ def run(
     analysis_gate: float | None = None,
     pattern_pad: str | None = None,
     stagnation_fp64_after: int | None = None,
+    nd_nlevels: int | None = None,
+    constrained_rows: str | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -2249,6 +2261,17 @@ def run(
     number >= 1; None: cudss.STAGNATION_FP64_AFTER (2). Refused with any
     other refinement. Exploration only, as "stagnation" is.
 
+    nd_nlevels: the levels of cuDSS's nested dissection for this run, held
+    for the run only as pivot is, a whole number from 2 to 20; None: cuDSS's
+    default, 10. It changes the ordering and so the time, not the solution
+    beyond round-off. Any cuDSS method takes it.
+
+    constrained_rows: "leave_out" gives cuDSS the matrix without the rows of
+    the nodes constrained in all three components, which are equations by
+    themselves; "keep", or None, factors them with the others. The linear
+    solver must be "cudss-lazy" (cudss_reuse.LazyCudssSolver). The solution
+    is the same beyond round-off, and gradients are allowed.
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -2268,7 +2291,7 @@ def run(
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
     asked = linear_solver
-    lazy = (analysis_gate, pattern_pad, stagnation_fp64_after)
+    lazy = (analysis_gate, pattern_pad, stagnation_fp64_after, nd_nlevels, constrained_rows)
     check_linear_settings(system, linear_solver, factor_dtype, refine, pivot, symmetric, *lazy)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)

@@ -474,6 +474,8 @@ def check_cudss_factors(
     analysis_gate: float | None = None,
     pattern_pad: str | None = None,
     stagnation_fp64_after: int | None = None,
+    nd_nlevels: int | None = None,
+    constrained_rows: str | None = None,
 ) -> None:
     """Raise ValueError unless `factor_dtype` and `refine` (None: as
     cudss.resolve_factor_options makes them) are valid values
@@ -486,7 +488,9 @@ def check_cudss_factors(
     So with `symmetric` True (None: cudss.symmetric_in_force), the
     symmetric type, which is cuDSS's. The analysis gate and padding (None:
     not given) are "cudss-lazy"'s, and `stagnation_fp64_after` (None: not
-    given) refine="stagnation"'s (cudss.check_lazy_options). Imports
+    given) refine="stagnation"'s; `nd_nlevels` any cuDSS method's, and
+    `constrained_rows` "leave_out" "cudss-lazy"'s (None: not given;
+    cudss.check_lazy_options). Imports
     nothing beyond cudss.py, which needs no GPU package."""
     from . import cudss
 
@@ -511,7 +515,14 @@ def check_cudss_factors(
             f"symmetric=True (LDL^T) is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
             f"the run solves with {method!r}"
         )
-    cudss.check_lazy_options(method, refine, analysis_gate, pattern_pad, stagnation_fp64_after)
+    if nd_nlevels is not None and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"nd_nlevels={nd_nlevels!r} is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
+            f"the run solves with {method!r}"
+        )
+    cudss.check_lazy_options(
+        method, refine, analysis_gate, pattern_pad, stagnation_fp64_after, nd_nlevels, constrained_rows
+    )
 
 
 @contextlib.contextmanager
@@ -523,6 +534,8 @@ def cudss_factors(
     analysis_gate: float | None = None,
     pattern_pad: str | None = None,
     stagnation_fp64_after: int | None = None,
+    nd_nlevels: int | None = None,
+    constrained_rows: str | None = None,
 ):
     """The cuDSS solvers made in the block have factors of `factor_dtype`
     and `refine` steps of refinement, made with cuDSS's pivoting `pivot`
@@ -540,7 +553,10 @@ def cudss_factors(
     the padding `pattern_pad`, and refine="stagnation" moves a time step
     to FP64 factors after `stagnation_fp64_after` failed attempts; None
     leaves the gate and padding in force (cudss.gate_in_force) and the
-    count at cudss.STAGNATION_FP64_AFTER.
+    count at cudss.STAGNATION_FP64_AFTER. `nd_nlevels` is the levels of
+    cuDSS's nested dissection and `constrained_rows` what "cudss-lazy" does
+    with the identity rows; None leaves those in force
+    (cudss.nd_nlevels_in_force, cudss.constrained_rows_in_force).
     Yields cudss.precision_label of the settings, the pivoting, type, gate,
     padding and count with them.
 
@@ -563,11 +579,16 @@ def cudss_factors(
     cudss.check_gate(gate, pad)
     if stagnation_fp64_after is not None:
         cudss.check_stagnation_fp64_after(stagnation_fp64_after)
+    levels = cudss.nd_nlevels_in_force() if nd_nlevels is None else nd_nlevels
+    if levels is not None:
+        cudss.check_nd_nlevels(levels)
+    rows = cudss.constrained_rows_in_force() if constrained_rows is None else constrained_rows
+    cudss.check_constrained_rows(rows)
     _drop_fallen_back_solvers()
-    run = cudss.RunOptions(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after)
+    run = cudss.RunOptions(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after, levels, rows)
     token = cudss._RUN.set(run)
     try:
-        yield cudss.precision_label(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after)
+        yield cudss.precision_label(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after, levels, rows)
     finally:
         run.active = False
         cudss._RUN.reset(token)

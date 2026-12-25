@@ -221,8 +221,8 @@ def command_parser() -> argparse.ArgumentParser:
                 'the "keep_last" padding; fp32-refine0-gated-symmetric: the same with LDL^T; exploration only, '
                 "no gradients. The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
                 "are accepted, and a preset added by register_linear_preset. --linear-solver, "
-                "--contact-pattern, --factor-dtype, --refine, --pivot, --symmetric, --analysis-gate, --pattern-pad "
-                "and --stagnation-fp64-after given beside it come first. Default: the run "
+                "--contact-pattern, --factor-dtype, --refine, --pivot, --symmetric, --analysis-gate, --pattern-pad, "
+                "--stagnation-fp64-after, --nd-nlevels and --constrained-rows given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one). Every option: docs/solver_options.md",
             )
             p.add_argument(
@@ -295,6 +295,23 @@ def command_parser() -> argparse.ArgumentParser:
                 metavar="N",
                 help="with --refine stagnation: the failed attempts of a time step after which its retries "
                 "solve on float64 factors (default 2; a step's last retry always does). Exploration only",
+            )
+            p.add_argument(
+                "--nd-nlevels",
+                type=int,
+                default=None,
+                metavar="N",
+                help="the levels of cuDSS's nested dissection, a whole number from 2 to 20 (default: the run file's, else "
+                "cuDSS's own, 10): another ordering of the matrix, so another time and the same solution to "
+                "round-off; a cuDSS linear solver only",
+            )
+            p.add_argument(
+                "--constrained-rows",
+                choices=["keep", "leave_out"],
+                default=None,
+                help='what "cudss-lazy" does with the rows of the nodes constrained in all three components, each an '
+                "equation by itself: keep, the default, factors them with the others; leave_out gives cuDSS the "
+                "matrix without them (the same solution to round-off, and gradients)",
             )
             p.add_argument(
                 "--dump",
@@ -446,7 +463,7 @@ def main(argv=None, log=None):
     # The linear solve, by precedence: the physics preset < the linear
     # preset < a setting given by itself; within each, the command line
     # over the run file (analysis/choices.py, linear_settings).
-    from .analysis.choices import DEFAULTS, LINEAR_KEYS, linear_settings
+    from .analysis.choices import DEFAULTS, LINEAR_KEYS, LINEAR_OPTIONAL_KEYS, linear_settings
 
     def given(name):
         value = getattr(args, name)
@@ -461,9 +478,7 @@ def main(argv=None, log=None):
             (PRESETS[preset] if preset else DEFAULTS)["contact_pattern"],
         )
         settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
-        if any(value is not None for value in (settings.analysis_gate, settings.pattern_pad)) or (
-            settings.stagnation_fp64_after is not None
-        ):
+        if any(getattr(settings, key) is not None for key in LINEAR_OPTIONAL_KEYS):
             # Refused here, before the model is built, whatever the method:
             # "auto" as well, which the check below leaves to the run.
             settings.check_factors(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
@@ -491,6 +506,8 @@ def main(argv=None, log=None):
                 settings.analysis_gate,
                 settings.pattern_pad,
                 settings.stagnation_fp64_after,
+                settings.nd_nlevels,
+                settings.constrained_rows,
             )
         except ValueError as err:
             say(err)

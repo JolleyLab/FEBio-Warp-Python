@@ -67,9 +67,9 @@ on one factorization. cuDSS does steps 4 to 6; the rest is this package.
 | Step | What it does | How often | Options that change it |
 | --- | --- | --- | --- |
 | 1. Assemble | The tangent in 3x3 blocks. The structure's block pattern is fixed; contact adds and removes blocks | Every new tangent | `contact_pattern` adds zero blocks |
-| 2. Match the pattern | Compares the matrix's pattern with the one analysed, and decides whether the analysis can stay | Every new tangent | `linear_solver`, `analysis_gate`, `pattern_pad` |
+| 2. Match the pattern | Compares the matrix's pattern with the one analysed, and decides whether the analysis can stay | Every new tangent | `linear_solver`, `analysis_gate`, `pattern_pad`, `constrained_rows` |
 | 3. Scale | Equilibrates the matrix in FP64; with FP32 factors, copies it to FP32 | Every analysis and factorization | `factor_dtype` |
-| 4. Analysis | Reordering and symbolic factorization: finds an elimination order and the fill, from the pattern | Only at a new pattern | Those of step 2 |
+| 4. Analysis | Reordering and symbolic factorization: finds an elimination order and the fill, from the pattern | Only at a new pattern | Those of step 2, `nd_nlevels` |
 | 5. Factorization | The numbers: LU, or LDL^T of the lower triangle | Every new tangent | `factor_dtype`, `symmetric`, `pivot` |
 | 6. Back-solve | The solution from the factors | Every right-hand side, and once more for each refinement step | |
 | 7. Refine | Solves again for the FP64 residual, and adds the correction | After every back-solve, where asked | `refine`, `stagnation_fp64_after` |
@@ -226,6 +226,21 @@ FP32 factors with `refine="stagnation"` and LDL^T. Exploration only.
 - **Refuses:** gradients and several right-hand sides.
 - **More:** the rows `analysis_gate` and `pattern_pad` of the [solver options](solver_options.md#keys);
   row A34 of [beyond_febio.md](design/beyond_febio.md).
+
+## constrained_rows and nd_nlevels, over a lazy preset
+
+`--constrained-rows leave_out` and `--nd-nlevels N` beside a lazy preset. No preset names them.
+
+- **Does:** a node constrained in all three components, prescribed or fixed, is an equation by itself:
+  a 1 on the diagonal, zeros beside it, and its right-hand side as the solution. `leave_out` gives
+  cuDSS the matrix without those rows, so the ordering and the factors are of fewer. `nd_nlevels` is
+  the depth of cuDSS's nested dissection (its own is 10): another ordering of the same matrix.
+- **Leaves unchanged:** the solution, the run and the gradient, to round-off. The rows left out are
+  found from the matrix's values and checked at every load; a constraint released in the run brings a
+  new analysis with its row in it.
+- **Pays:** `leave_out` where many nodes are prescribed, as a rigid tool's surface moved into a model.
+  The best depth depends on the matrix and the card: time 11 to 13 against the default.
+- **More:** the rows `nd_nlevels` and `constrained_rows` of the [solver options](solver_options.md#keys).
 
 ## contact_pattern near, over a lazy preset
 

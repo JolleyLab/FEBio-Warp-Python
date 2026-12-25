@@ -547,10 +547,12 @@ PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 
 #: The settings of the linear solve that a linear preset sets, in the order
 #: the run's log names them. `contact_pattern` is an argument of
-#: `build_system`; the others are arguments of `run`. The last three,
-#: `analysis_gate` and `pattern_pad` of "cudss-lazy" and
-#: `stagnation_fp64_after` of refine "stagnation", are for exploration; a
-#: preset that does not list them leaves them unset (LINEAR_OPTIONAL_KEYS).
+#: `build_system`; the others are arguments of `run`. `analysis_gate` and
+#: `pattern_pad` of "cudss-lazy" and `stagnation_fp64_after` of refine
+#: "stagnation" are for exploration; `nd_nlevels`, the levels of cuDSS's
+#: nested dissection, and `constrained_rows` of "cudss-lazy" change the
+#: time of a solve and not its solution. A preset that does not list one
+#: of these five leaves it unset (LINEAR_OPTIONAL_KEYS).
 LINEAR_KEYS = (
     "linear_solver",
     "contact_pattern",
@@ -561,11 +563,14 @@ LINEAR_KEYS = (
     "analysis_gate",
     "pattern_pad",
     "stagnation_fp64_after",
+    "nd_nlevels",
+    "constrained_rows",
 )
 #: The keys of LINEAR_KEYS a preset may leave out: `expand` gives them as
 #: None, not set, which `run` takes as their defaults (cudss.ANALYSIS_GATE
-#: 0, cudss.PATTERN_PAD "none", cudss.STAGNATION_FP64_AFTER).
-LINEAR_OPTIONAL_KEYS = ("analysis_gate", "pattern_pad", "stagnation_fp64_after")
+#: 0, cudss.PATTERN_PAD "none", cudss.STAGNATION_FP64_AFTER, cuDSS's own
+#: levels, cudss.CONSTRAINED_ROWS "keep").
+LINEAR_OPTIONAL_KEYS = ("analysis_gate", "pattern_pad", "stagnation_fp64_after", "nd_nlevels", "constrained_rows")
 #: The named linear-solve bundles a run can ask for beside the physics preset
 #: (`--linear-preset`, the run-file key `linear_preset`). None changes the
 #: model or the converged solution: they choose how the tangent is factored
@@ -806,6 +811,14 @@ def _check_given(given: dict) -> None:
         from ..solvers.linear.cudss import check_stagnation_fp64_after
 
         check_stagnation_fp64_after(given["stagnation_fp64_after"])
+    if "nd_nlevels" in given:
+        from ..solvers.linear.cudss import check_nd_nlevels
+
+        check_nd_nlevels(given["nd_nlevels"])
+    if "constrained_rows" in given:
+        from ..solvers.linear.cudss import check_constrained_rows
+
+        check_constrained_rows(given["constrained_rows"])
 
 
 def register_linear_preset(name: str, base: str, overrides: dict | None = None, *, status: str, when: str) -> None:
@@ -964,6 +977,8 @@ def expand(name: str) -> dict:
             analysis_gate=lp["analysis_gate"],
             pattern_pad=lp["pattern_pad"],
             stagnation_fp64_after=lp["stagnation_fp64_after"],
+            nd_nlevels=lp["nd_nlevels"],
+            constrained_rows=lp["constrained_rows"],
         )
 
     A key of LINEAR_OPTIONAL_KEYS the preset does not list is None. An old name (LINEAR_PRESET_ALIASES) gives its new one's settings, a
@@ -1039,8 +1054,13 @@ class LinearSettings:
             "cudss-lazy"; None: not given (0 and "none", exact).
         stagnation_fp64_after: the failed attempts of a time step after
             which refine "stagnation" retries it on FP64 factors; None: not
-            given (cudss.STAGNATION_FP64_AFTER). The last three after the
-            others, so that the fields before them keep their places.
+            given (cudss.STAGNATION_FP64_AFTER).
+        nd_nlevels: the levels of cuDSS's nested dissection; None: not
+            given (cuDSS's default).
+        constrained_rows: "keep" or "leave_out", what "cudss-lazy" does with
+            the rows of the constrained nodes; None: not given ("keep").
+            The last five after the others, so that the fields before them
+            keep their places.
     """
 
     preset: str | None
@@ -1054,11 +1074,13 @@ class LinearSettings:
     analysis_gate: float | None = None
     pattern_pad: str | None = None
     stagnation_fp64_after: int | None = None
+    nd_nlevels: int | None = None
+    constrained_rows: str | None = None
 
     def run_arguments(self) -> dict:
         """The arguments of `run`: linear_solver, factor_dtype, refine,
         pivot, symmetric, analysis_gate, pattern_pad,
-        stagnation_fp64_after."""
+        stagnation_fp64_after, nd_nlevels, constrained_rows."""
         return {
             "linear_solver": self.linear_solver,
             "factor_dtype": self.factor_dtype,
@@ -1068,6 +1090,8 @@ class LinearSettings:
             "analysis_gate": self.analysis_gate,
             "pattern_pad": self.pattern_pad,
             "stagnation_fp64_after": self.stagnation_fp64_after,
+            "nd_nlevels": self.nd_nlevels,
+            "constrained_rows": self.constrained_rows,
         }
 
     def check(self, nonlinear: str) -> None:
@@ -1095,7 +1119,13 @@ class LinearSettings:
         from ..solvers.linear.warp_linear import check_cudss_factors
 
         method = "cudss-reuse" if nonlinear == "reuse" else self.linear_solver
-        lazy = (self.analysis_gate, self.pattern_pad, self.stagnation_fp64_after)
+        lazy = (
+            self.analysis_gate,
+            self.pattern_pad,
+            self.stagnation_fp64_after,
+            self.nd_nlevels,
+            self.constrained_rows,
+        )
         if method == "auto":
             options = cudss.resolve_factor_options(self.factor_dtype, self.refine)
             cudss.check_factor_options(*options)
@@ -1138,6 +1168,8 @@ def linear_settings(
             "analysis_gate": None,
             "pattern_pad": None,
             "stagnation_fp64_after": None,
+            "nd_nlevels": None,
+            "constrained_rows": None,
         }
         overrides = ()
     else:
@@ -1160,6 +1192,8 @@ def linear_line(
     analysis_gate: float = 0.0,
     pattern_pad: str = "none",
     stagnation_fp64_after: int | None = None,
+    nd_nlevels: int | None = None,
+    constrained_rows: str = "keep",
 ) -> str:
     """The one line of a run's log on its linear solve: the preset (with its
     new name, what a registered one stands for, and "exploration only" where
@@ -1172,7 +1206,7 @@ def linear_line(
     pivoting in use, said where it is not "AUTO" ("no pivoting"), and
     `symmetric` the type in use, said where it is the symmetric one
     ("symmetric LDL^T"), and the analysis gate, padding and count of
-    "stagnation" in use, said where they are not the defaults
+    "stagnation", dissection levels and identity rows in use, said where they are not the defaults
     (cudss.gate_label: "analysis gate 0.1, ..., exploration only").
 
     With `registered` (the solver in use was added by name,
@@ -1193,7 +1227,7 @@ def linear_line(
             from ..solvers.linear.cudss import gate_label, pivot_label, symmetric_label
 
             pivoting = pivot_label(pivot)
-            gating = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after)
+            gating = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after, nd_nlevels, constrained_rows)
             # "exploration only" is said once: by the preset's label where it
             # is so, else by the pivoting before the gate.
             by_preset = settings.preset is not None and linear_preset_info(settings.preset).status == "exploration only"

@@ -350,6 +350,22 @@ ANALYSIS_GATE = 0.0
 #: gradients included; beside a gate above 0, exploration only as the gate.
 PATTERN_PAD = "none"
 PATTERN_PADS = ("none", "keep_last")
+#: The levels of cuDSS's nested dissection (its ND_NLEVELS, a performance
+#: setting of the analysis: another value orders the matrix otherwise and
+#: gives the same solution to round-off), or None: cuDSS's default, 10
+#: (READ_BACK). A choice of a run (`nd_nlevels`). The best value depends on
+#: the matrix and the card (docs/linear_solvers.md).
+ND_NLEVELS = None
+#: The least value cuDSS takes (1.0.0 refuses 1: INVALID_VALUE), and the
+#: largest this package does: 2^20 parts, more than the rows of any mesh here.
+ND_NLEVELS_MIN, ND_NLEVELS_MAX = 2, 20
+#: What "cudss-lazy" does with the identity rows of the matrix, those of the
+#: nodes constrained in all three components: "keep", the default, factors
+#: them with the others; "leave_out" gives cuDSS the matrix without them
+#: (cudss_reuse.LazyCudssSolver). The solution is the same, to round-off, and gradients
+#: are allowed. A choice of a run (`constrained_rows`).
+CONSTRAINED_ROWS = "keep"
+CONSTRAINED_ROWS_CHOICES = ("keep", "leave_out")
 
 
 def _fresh_refinement() -> dict:
@@ -431,7 +447,10 @@ class RunOptions:
     `analysis_gate` and `pattern_pad` are the run's gate and padding of
     "cudss-lazy" (ANALYSIS_GATE, PATTERN_PAD; `gate_in_force`), and
     `stagnation_fp64_after` its count of refine="stagnation" (None:
-    STAGNATION_FP64_AFTER; `stagnation_fp64_after_in_force`)."""
+    STAGNATION_FP64_AFTER; `stagnation_fp64_after_in_force`).
+    `nd_nlevels` is its levels of cuDSS's nested dissection (None:
+    ND_NLEVELS) and `constrained_rows` what "cudss-lazy" does with the
+    identity rows (CONSTRAINED_ROWS)."""
 
     def __init__(
         self,
@@ -442,11 +461,14 @@ class RunOptions:
         analysis_gate: float = ANALYSIS_GATE,
         pattern_pad: str = PATTERN_PAD,
         stagnation_fp64_after: int | None = None,
+        nd_nlevels: int | None = None,
+        constrained_rows: str = CONSTRAINED_ROWS,
     ):
         self.factor_dtype, self.refine, self.pivot = factor_dtype, refine, pivot
         self.symmetric = bool(symmetric)
         self.analysis_gate, self.pattern_pad = float(analysis_gate), pattern_pad
         self.stagnation_fp64_after = stagnation_fp64_after
+        self.nd_nlevels, self.constrained_rows = nd_nlevels, constrained_rows
         self.refinement = _fresh_refinement()
         self.active = True
 
@@ -495,6 +517,21 @@ def gate_in_force() -> tuple:
     return (ANALYSIS_GATE, PATTERN_PAD) if run is None else (run.analysis_gate, run.pattern_pad)
 
 
+def nd_nlevels_in_force() -> int | None:
+    """The levels of cuDSS's nested dissection of the solvers made now: the
+    run's in progress, where it gives them, else ND_NLEVELS (None: cuDSS's
+    default)."""
+    run = _RUN.get()
+    return ND_NLEVELS if run is None or run.nd_nlevels is None else run.nd_nlevels
+
+
+def constrained_rows_in_force() -> str:
+    """What the "cudss-lazy" solvers made now do with the identity rows: the
+    run's in progress, else CONSTRAINED_ROWS."""
+    run = _RUN.get()
+    return CONSTRAINED_ROWS if run is None else run.constrained_rows
+
+
 def stagnation_fp64_after_in_force() -> int:
     """The failed attempts of a time step after which refine="stagnation"
     retries it on FP64 factors (`attempt_failed`): the run's in progress,
@@ -537,14 +574,47 @@ def check_stagnation_fp64_after(value, name: str = "stagnation_fp64_after") -> N
         raise ValueError(f"{name} is {value!r}; it is a whole number >= 1")
 
 
-def check_lazy_options(method: str, refine, analysis_gate=None, pattern_pad=None, stagnation_fp64_after=None) -> None:
+def check_nd_nlevels(value, name: str = "nd_nlevels") -> None:
+    """Raise ValueError unless `value` is an int from ND_NLEVELS_MIN to ND_NLEVELS_MAX (not a bool)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not ND_NLEVELS_MIN <= value <= ND_NLEVELS_MAX:
+        raise ValueError(f"{name} is {value!r}; it is a whole number from {ND_NLEVELS_MIN} to {ND_NLEVELS_MAX}")
+
+
+def check_constrained_rows(value, name: str = "constrained_rows") -> None:
+    """Raise ValueError unless `value` is one of CONSTRAINED_ROWS_CHOICES."""
+    if value not in CONSTRAINED_ROWS_CHOICES:
+        raise ValueError(f"{name} is {value!r}; it is one of {', '.join(CONSTRAINED_ROWS_CHOICES)}")
+
+
+def check_lazy_options(
+    method: str,
+    refine,
+    analysis_gate=None,
+    pattern_pad=None,
+    stagnation_fp64_after=None,
+    nd_nlevels=None,
+    constrained_rows=None,
+) -> None:
     """Raise ValueError where the gate, the padding or the count of
     refine="stagnation" of a run (None: not given) are out of range
     (`check_gate`, `check_stagnation_fp64_after`), or given where they do
     nothing: a gate above 0 or a padding other than "none" with a linear
     solver other than "cudss-lazy" (`method`, the one the run solves
     with), and a `stagnation_fp64_after` with a refinement (`refine`,
-    resolved) other than "stagnation"."""
+    resolved) other than "stagnation". The same for `constrained_rows`
+    (`check_constrained_rows`), "leave_out" being "cudss-lazy"'s. The levels
+    of cuDSS's nested dissection are checked for their range
+    (`check_nd_nlevels`); that the method is one of cuDSS's is
+    warp_linear.check_cudss_factors's to say."""
+    if nd_nlevels is not None:
+        check_nd_nlevels(nd_nlevels)
+    if constrained_rows is not None:
+        check_constrained_rows(constrained_rows)
+        if constrained_rows != "keep" and method != "cudss-lazy":
+            raise ValueError(
+                f'constrained_rows="{constrained_rows}" is a choice of the linear solver "cudss-lazy"; '
+                f"the run solves with {method!r}"
+            )
     if analysis_gate is not None or pattern_pad is not None:
         gate = ANALYSIS_GATE if analysis_gate is None else analysis_gate
         pad = PATTERN_PAD if pattern_pad is None else pattern_pad
@@ -705,18 +775,29 @@ def settings_key() -> tuple:
     (`symmetric_in_force`: the run's, else GENERAL), MATCHING, the
     pivoting in force (`pivot_in_force`: the run's, else PIVOT),
     DETERMINISTIC, and the factor options in force (`factor_options`: the
-    run's, else FACTOR_DTYPE and REFINE); first of all, the analysis gate
+    run's, else FACTOR_DTYPE and REFINE); before them the analysis gate
     and padding in force (`gate_in_force`), so that a "cudss-lazy" solver
-    made with one gate is not handed out under another. A new setting is
+    made with one gate is not handed out under another; and first of all
+    the levels of the dissection and the treatment of the identity rows
+    (`nd_nlevels_in_force`, `constrained_rows_in_force`). A new setting is
     added here, once, at the front, so that the entries counted from the
     end keep their places. A registry makes its solvers of the type in
     force; one that makes them of another type adds `symmetric` to its own
     key."""
-    return (*gate_in_force(), symmetric_in_force(), MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
+    return (
+        nd_nlevels_in_force(),
+        constrained_rows_in_force(),
+        *gate_in_force(),
+        symmetric_in_force(),
+        MATCHING,
+        pivot_in_force(),
+        DETERMINISTIC,
+        *factor_options(),
+    )
 
 
 #: The number of entries `settings_key` appends to a cache's key.
-SETTINGS_KEY_LENGTH = 8
+SETTINGS_KEY_LENGTH = 10
 
 
 def evict_other_settings(solvers: dict, key: tuple) -> None:
@@ -826,13 +907,21 @@ def symmetric_label(symmetric: bool) -> str:
     return ", symmetric LDL^T" if symmetric else ""
 
 
-def gate_label(analysis_gate=ANALYSIS_GATE, pattern_pad=PATTERN_PAD, stagnation_fp64_after=None) -> str:
+def gate_label(
+    analysis_gate=ANALYSIS_GATE,
+    pattern_pad=PATTERN_PAD,
+    stagnation_fp64_after=None,
+    nd_nlevels=None,
+    constrained_rows=CONSTRAINED_ROWS,
+) -> str:
     """What a run's log adds for the analysis gate and padding of
     "cudss-lazy" and the count of refine="stagnation": nothing for the
     defaults (gate 0, padding "none", count not given); else ", analysis
     gate 0.1", ', pattern pad "keep_last"', ", exploration only" with a
     gate above 0 (a padding alone adds zero blocks), and
-    ", FP64 retries after 3 failed attempts"."""
+    ", FP64 retries after 3 failed attempts"; then the levels of the
+    dissection where given (", 13 dissection levels") and ", constrained
+    rows left out"."""
     said = ""
     if analysis_gate != 0.0:
         said += f", analysis gate {analysis_gate:g}"
@@ -842,6 +931,10 @@ def gate_label(analysis_gate=ANALYSIS_GATE, pattern_pad=PATTERN_PAD, stagnation_
         said += ", exploration only"
     if stagnation_fp64_after is not None:
         said += f", FP64 retries after {stagnation_fp64_after} failed attempts"
+    if nd_nlevels is not None:
+        said += f", {nd_nlevels} dissection levels"
+    if constrained_rows != "keep":
+        said += ", constrained rows left out"
     return said
 
 
@@ -865,6 +958,8 @@ def precision_label(
     analysis_gate=ANALYSIS_GATE,
     pattern_pad=PATTERN_PAD,
     stagnation_fp64_after=None,
+    nd_nlevels=None,
+    constrained_rows=CONSTRAINED_ROWS,
 ) -> str:
     """How a run's log names its factors: "FP32 factors, no refinement",
     "FP32 factors, 1 refinement in FP64", the same for FP64, and "FP32
@@ -872,9 +967,9 @@ def precision_label(
     'FP32 factors, refine "stagnation" in FP64, an FP64 redo of a stalled
     solve'; then
     the pivoting where it is not "AUTO" (`pivot_label`), the symmetric
-    type where it is asked for (`symmetric_label`), and the gate, padding
-    and count of "stagnation" where they are not the defaults
-    (`gate_label`)."""
+    type where it is asked for (`symmetric_label`), and the gate, padding,
+    count of "stagnation", dissection levels and identity rows where they
+    are not the defaults (`gate_label`)."""
     if refine == "auto":
         head = f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
     elif refine == "stagnation":
@@ -882,7 +977,7 @@ def precision_label(
     else:
         head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
         head += ", no refinement" if refine == 0 else f", {refine} refinement in FP64"
-    tail = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after)
+    tail = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after, nd_nlevels, constrained_rows)
     return head + pivot_label(pivot) + symmetric_label(symmetric) + tail
 
 
@@ -1385,6 +1480,8 @@ def _pinned_values(pinned: dict) -> dict:
         values["HOST_NTHREADS"] = pinned["host_threads"]
     if pinned["deterministic"]:
         values["DETERMINISTIC_MODE"] = 1
+    if pinned.get("nd_nlevels") is not None:
+        values["ND_NLEVELS"] = pinned["nd_nlevels"]
     return values
 
 
@@ -1393,7 +1490,8 @@ def pin_settings(
 ) -> dict:
     """Set every cuDSS setting of an nvmath DirectSolver (SETTINGS, the
     matching MATCHING, the pivoting in force `pivot_in_force`, the
-    deterministic mode with DETERMINISTIC), before
+    deterministic mode with DETERMINISTIC, the levels of the dissection
+    where a run gives them, `nd_nlevels_in_force`), before
     its analysis. `reordering` (a name of ReorderingAlg) and `host_threads`
     replace the reordering and cuDSS's host threads where given
     (cudss_reuse.REORDERING, HOST_THREADS). `precision` is that of the
@@ -1406,6 +1504,7 @@ def pin_settings(
         reordering=reordering,
         host_threads=host_threads,
         precision=precision,
+        nd_nlevels=nd_nlevels_in_force(),
     )
     for name, value in _pinned_values(pinned).items():
         _cudss_backend.set_config(solver, name, value)
