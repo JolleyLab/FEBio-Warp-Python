@@ -4502,6 +4502,10 @@ def main() -> None:
     from generate_chord_switches import cases as chord_switch_cases
 
     cases.update(chord_switch_cases())
+    # Must points that repeat (generate_must_points.py).
+    from generate_must_points import cases as must_point_cases
+
+    cases.update(must_point_cases())
     # The readings of the TPVR inputs of project 152, Handoff AD (generate_tpvr_readers.py).
     from generate_tpvr_readers import cases as tpvr_reader_cases
 

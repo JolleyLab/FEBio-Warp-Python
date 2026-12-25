@@ -297,6 +297,41 @@ class ChoiceTests(unittest.TestCase):
                     self.assertEqual(rows["qn_method"].status, "no effect here")
                     self.assertIn(f'"{method}" is not built', rows["qn_method"].note)
 
+    def test_the_report_names_an_unknown_setting_of_qn_method(self):
+        """FEBio does not read an input with one ("unrecognized tag"). The
+        four of its BFGS and Broyden classes are in the row of qn_method."""
+        model = model_of("sh_self_contact_fold")
+        qn = model.steps[0].control.child("solver").child("qn_method")
+        for name in ("max_ups", "max_buffer_size", "cycle_buffer", "cmax"):
+            qn.set(name, 1)
+        self.assertTrue(inspect_model(model).runnable)
+        qn.set("max_upz", 3)
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method ")}
+        self.assertEqual(rows, {"qn_method max_upz": "not yet supported"})
+        # With another type the four do nothing, and the report says so.
+        for method in ("full Newton", "modified Newton"):
+            model = model_of("sh_self_contact_fold")
+            qn = model.steps[0].control.child("solver").child("qn_method")
+            qn.attrs["type"] = method
+            qn.set("max_ups", 5)
+            report = inspect_model(model)
+            self.assertTrue(report.runnable)
+            rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method ")}
+            self.assertEqual(rows["qn_method max_ups"], "no effect here")
+        # Without a type it is BFGS, which has them.
+        del qn.attrs["type"]
+        report = inspect_model(model)
+        rows = {e.febio_name: e.status for e in report.entries if e.febio_name.startswith("qn_method")}
+        self.assertEqual(rows, {"qn_method": "implemented"})
+        # jfnk_eps belongs to JFNK, which is run as full Newton on request.
+        model = model_of("sh_self_contact_fold")
+        qn = model.steps[0].control.child("solver").child("qn_method")
+        qn.attrs["type"] = "JFNK"
+        qn.set("jfnk_eps", 1e-6)
+        self.assertTrue(inspect_model(model).runnable)
+
     def test_a_value_that_does_not_exist_is_refused_with_the_list(self):
         with self.assertRaises(ValueError) as caught:
             build_system(model_of("sh_self_contact_fold"), device=DEVICE, contact="kamensky")

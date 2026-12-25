@@ -527,6 +527,7 @@
   "FETiedInterface::Serialize",
   "FETiedInterface::Update",
   "FETimeStepController::AutoTimeStep",
+  "FETimeStepController::CheckMustPoints",
   "FETimeStepController::Retry",
   "FETimeStepController::Serialize",
   "FETransIsoMooneyRivlin::DevStrainEnergyDensity",

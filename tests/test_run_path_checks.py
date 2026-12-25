@@ -3,6 +3,7 @@ materials in two domains with reaction forces, FEBio's automatic time
 stepper (step sequence, must points, iteration counts), and what happens when
 a step does not converge. All against FEBio results for the same inputs."""
 
+import json
 import os
 import unittest
 
@@ -82,6 +83,22 @@ class AutoStepTests(unittest.TestCase):
         u_ref = febio_log(os.path.join(SINGLE, "febio", "hex8_pressure_autostep_nodes.txt"), n, 3)
         u = np.stack([s.displacement for s in results.states])
         self.assertLess(abs(u - u_ref).max() / abs(u_ref).max(), 1e-6)
+
+    def test_must_points_repeat_as_febio(self):
+        """references/small_problems, cs_must_points_repeat: `dtmax` on a
+        REPEAT curve, two steps: FEBio's 27 time steps and displacements."""
+        from febio_warp.analysis.steps import build_system, run
+
+        folder = os.path.join(ROOT, "references", "small_problems")
+        with open(os.path.join(folder, "febio_dev", "cs_must_points_repeat.json")) as f:
+            (ref,) = [r for r in json.load(f)["records"] if r["data"] == ["ux", "uy"]]
+        model = read_feb(os.path.join(folder, "inputs", "cs_must_points_repeat.feb"))
+        results = run(build_system(model, device=DEVICE))
+        self.assertEqual(len(results.states), len(ref["times"]))
+        np.testing.assert_allclose([s.time for s in results.states], ref["times"], rtol=0, atol=1e-8)
+        u = np.array([s.displacement[1, :2] for s in results.states])
+        expected = np.array(ref["values"])[:, 0]
+        self.assertLess(abs(u - expected).max(), 1e-8 * abs(expected).max())
 
     def test_failed_steps_cut_back_and_stop_like_febio(self):
         # With max_refs 8 this input needs more iterations than allowed late

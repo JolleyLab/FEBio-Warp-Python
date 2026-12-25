@@ -70,7 +70,7 @@ def read(case, steps=None):
     return model
 
 
-def with_time_stepper(model, must_points=None):
+def with_time_stepper(model, must_points=None, extend="CONSTANT"):
     """An automatic time stepper on every step, with step sizes that follow
     the iteration counts; with must points, a load curve on dtmax and states
     kept at must points only."""
@@ -85,6 +85,7 @@ def with_time_stepper(model, must_points=None):
             curve = copy.deepcopy(model.load_controllers[0])
             curve.id = 1 + max(lc.id for lc in model.load_controllers)
             curve.points = np.array([[t, 3 * dt] for t in must_points])
+            curve.params.set("extend", extend)
             model.load_controllers.append(curve)
             stepper.child("dtmax").attrs["lc"] = str(curve.id)
             step.control.set("plot_level", "PLOT_MUST_POINTS")
@@ -237,6 +238,12 @@ class Continued(unittest.TestCase):
         model = with_time_stepper(read("bk_two_step_contact"), must_points=(0.15, 0.4, 0.55, 0.8, 1.0))
         _, full, _ = self.check(model, starts=(0, 1, 2, 3), adaptive=True)
         np.testing.assert_allclose([s.time for s in full.states], [0.0, 0.15, 0.4, 0.55, 0.8, 1.0], rtol=1e-12)
+
+    def test_must_points_that_repeat(self):
+        # 0.4, 0.55, then the second pass from 0.8 on: its offset is carried.
+        model = with_time_stepper(read("bk_two_step_contact"), must_points=(0.25, 0.4), extend="REPEAT")
+        _, full, _ = self.check(model, starts=(0, 1, 2, 3), adaptive=True)
+        np.testing.assert_allclose([s.time for s in full.states], [0.0, 0.25, 0.4, 0.65, 0.8], rtol=1e-12)
 
     def test_the_strategy_of_the_input(self):
         # With BFGS the continued run reforms at its first time step, where

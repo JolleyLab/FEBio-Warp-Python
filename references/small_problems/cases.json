@@ -6192,6 +6192,17 @@
   ]
  },
  {
+  "case": "cs_must_points_repeat",
+  "tier": 1,
+  "tags": [
+   "linear truss",
+   "time stepper",
+   "must points",
+   "REPEAT",
+   "steps"
+  ]
+ },
+ {
   "case": "bk_hgo_vessel_pressure_default",
   "tier": 2,
   "tags": [

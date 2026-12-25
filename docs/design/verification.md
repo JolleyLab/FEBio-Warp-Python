@@ -144,7 +144,7 @@ build and is not remade for the build string alone; a reading in a note holds at
 | `a2a2bdac` (develop) | Pardiso, 8 | `--preset febio` | 76, and `Dilation_Mitral` |
 | `a2a2bdac` (develop) | Pardiso, one | the same | 17, and `references/settled_state/` |
 | `2be6e71` (develop) | Pardiso, one | `Arruda-Boyce` | 1 |
-| `32f11dd1` (develop) | Pardiso, one | `R0_min` of the contact potential, `Yeoh` | 4 |
+| `32f11dd1` (develop) | Pardiso, one | `R0_min` of the contact potential, `Yeoh`, must points that repeat | 5 |
 | `32f11dd1` (develop) | Pardiso, 8 | `Parametric_Mitral` on the preset of this code | that input |
 
 The 100 develop references with log records, against a new run of `32f11dd1` on one thread: 91 agree

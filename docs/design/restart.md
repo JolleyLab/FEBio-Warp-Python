@@ -79,7 +79,7 @@ adds:
 | --- | --- | --- |
 | `completed`, `step_end` | Time steps completed in the step, and its end time | `m_ntimesteps`, `m_tend` |
 | `iterations` | Newton iterations of the last time step, for the controller | `m_niter` |
-| `controller` | `dtp`, `ddt`, `next_must`, `at_must` (`CONTROLLER_STATE`, analysis/steps.py) | `m_dtp`, `m_ddt`, `m_next_must` |
+| `controller` | `dtp`, `ddt`, `next_must`, `must_offset`, `at_must` (`CONTROLLER_STATE`, analysis/steps.py) | `m_dtp`, `m_ddt`, `m_next_must`, `m_mp_toff` |
 | `offsets` | Where each `relative` condition of the step started | `m_rval` |
 | `terms` | Each term's `restart_data()`, by restart key | The term's `Serialize` |
 | `equilibrated` | Solved again by `equilibrate` | None |

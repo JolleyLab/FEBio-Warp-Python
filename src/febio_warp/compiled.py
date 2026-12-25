@@ -59,6 +59,7 @@ from .coverage import (
     NOT_SUPPORTED,
     NOT_WRITTEN,
     QN_METHODS,
+    QN_SETTINGS,
     SOLVER_IMPLEMENTED,
     SOLVER_NO_EFFECT,
     SOLVER_WITH_INPUT,
@@ -908,16 +909,26 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                 if s.tag in SOLVER_IMPLEMENTED:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where)
                 elif s.tag in SOLVER_WITH_INPUT:
-                    known = s.tag != "qn_method" or (s.type or s.value) in QN_METHODS
+                    method = s.type or s.value or "BFGS"  # FEBio's default for no type
+                    known = s.tag != "qn_method" or method in QN_METHODS
                     note = SOLVER_WITH_INPUT[s.tag]
                     if not known:
                         # Not a reason to refuse the model here: a run built
                         # as full Newton does not follow qn_method.
                         note = (
-                            f'"{s.type or s.value}" is not built: a run refuses it (nonlinear="input"); '
+                            f'"{method}" is not built: a run refuses it (nonlinear="input"); '
                             'nonlinear="newton" runs the input with full Newton'
                         )
                     rep.add("solver setting", s.tag, IMPLEMENTED if known else NO_EFFECT, where, note)
+                    for q in s.children if s.tag == "qn_method" else ():
+                        if q.tag == "jfnk_eps" and method == "JFNK":
+                            rep.add("solver setting", "qn_method jfnk_eps", NO_EFFECT, where, "of JFNK, not built")
+                        elif q.tag not in QN_SETTINGS:
+                            note = "not a setting of qn_method: FEBio does not read the input"
+                            rep.add("solver setting", f"qn_method {q.tag}", NOT_SUPPORTED, where, note)
+                        elif method not in ("BFGS", "Broyden"):
+                            note = "of BFGS and Broyden; with this type FEBio does not read the input"
+                            rep.add("solver setting", f"qn_method {q.tag}", NO_EFFECT, where, note)
                 elif dynamic and dynamic_support is not None and s.tag in TIME_INTEGRATION_SETTINGS:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")
                 elif s.tag == "arc_length" and s.value != 0:
