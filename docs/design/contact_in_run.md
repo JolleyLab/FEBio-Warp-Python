@@ -24,8 +24,8 @@ activation by step is [steps.md](steps.md). The form and its rules are in
 - **Every converged state** reports FEBio's contact gap, pressure, traction and area, and this
   code's reference contact area, pair count, energy and count of intersecting facet pairs.
 - **Refused:** `check_intersections`; facets other than quad4 and tri3; a surface without facets;
-  `w_tol` on the smooth type; a `laugon` word other than `PENALTY`. Not built: the projected tangent
-  as a fallback; gradients in the radii and the exponent.
+  `w_tol` on the smooth type; a `laugon` word other than `PENALTY`; a load curve on any setting but
+  `kc`. Not built: the projected tangent as a fallback; gradients in the radii and the exponent.
 
 ## 2. Where contact sits in one iteration
 
@@ -98,7 +98,7 @@ naming both FEBio values ([deviations.md](deviations.md), rows 5 and 5a;
 | --- | --- | --- | --- |
 | Weights | Reference | Current, not differentiated | Reference |
 | `w_tol` | The input's, per element pair | The same | None |
-| Exclusion | Neighbors (`exclude_neighbors` 1 unless set) and the input's `R0_min` | The same | Neighbors and `R0_min` at least `SMOOTH_EXCLUSION` (1.5) times `R_out`, after Kamensky et al. 2018, `R_self` ([contact.md](contact.md#references)) |
+| Exclusion | Neighbors (`exclude_neighbors` 1 unless set) and the input's `R0_min`, per element pair and per point pair | The same, `R0_min` per element pair only | Neighbors and `R0_min` per point pair, raised to at least `SMOOTH_EXCLUSION` (1.5) times `R_out` where the surfaces share nodes, after Kamensky et al. 2018, `R_self` ([contact.md](contact.md#references)) |
 | Points on quad4 | FEBio's rule | FEBio's rule | A sub-lattice at spacing `SMOOTH_POINT_SPACING` (1.0) `R_out` on facets longer than twice that |
 | Pair list margin | `FEBIO_SKIN` 0: found again at every update | The same | `SMOOTH_SKIN` 0.2 `R_out` |
 | Step limit | Off unless `contact_step_limit="R_out"` | The same | On |
@@ -112,13 +112,17 @@ limit is off for FEBio's forms, and why the preset takes the smooth form, is the
 The list with a margin is kept while no point has moved farther than half the margin; the pairs it
 adds are beyond `R_out` and add nothing, and the contact pattern stays across iterates
 ([deviations.md](deviations.md), row 20a; `PairListMarginTests` of `test_contact_potential`).
-Between two surfaces the smooth exclusion applies only where they share nodes, so separate bodies
-that start close can still meet.
+Between two surfaces that share no node `R0_min` stays the input's, so separate bodies that start
+close can still meet.
 
 The run choice `contact_pattern` belongs to edge-to-surface sliding contact: [contact.md](contact.md#edge-to-surface-sliding-contact-febios-form).
 
 The coverage report (`inspect_contact`) also refuses a surface pair that does not resolve and a
-surface without facets, where FEBio stops too.
+surface without facets, where FEBio stops too. It refuses by name a load curve on a setting other
+than `kc` (`curves_not_followed`, `coverage.py`): FEBio follows one on `p`, `R_in`, `R_out`,
+`R0_min` and `w_tol` and stops on one on the rest. The search, the kept list, the exclusion and the
+step limit here take these as constants. Refused on `kc`: a controller the input lacks, and a curve
+on an earlier entry of two, which FEBio keeps.
 
 ## 5. What Warp provides
 
@@ -180,7 +184,7 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | --- | --- | --- | --- | --- |
 | K1 | Residual sign of the contact term | FEBio's in a run; the term of the law on its own keeps its own ([contact.md](contact.md) N5) | One convention for all terms of a run | Steve |
 | K2 | Where contact blocks go | Their own matrix, summed with the structural one. Not taken: one matrix with its pattern rebuilt; the two as one operator (not measured) | The structural pattern map stays valid for the run | Warp team, Ryan |
-| K3 | The `w_tol` and `R0_min` gates | Per element pair with FEBio's forms, and `R0_min` per point pair too with `"febio-dev"`, as FEBio; per point pair for the law on its own; none in the smooth form | FEBio's rule; `bk_contact_potential_w_tol` and `bk_contact_potential_r0_min` agree only with it | Steve |
+| K3 | The `w_tol` and `R0_min` gates | Per element pair with FEBio's forms, and `R0_min` per point pair too with `"febio-dev"`, as FEBio; per point pair for the law on its own; in the smooth form no `w_tol`, and `R0_min` per point pair | FEBio's rule; `bk_contact_potential_w_tol` and `bk_contact_potential_r0_min` agree only with it | Steve |
 | K4 | Contact and gradients | Pairs held at each converged state; the pair search not differentiated | The gates and the list are not differentiable | Warp team, Steve |
 | K5 | Line search | FEBio's, in the Newton step | Without it, and with FEBio's exclusion, the closure stops at time 0.0071 | Steve |
 | K6 | Self-contact exclusion of the smooth form | Neighbors and reference distance 1.5 `R_out`, which do not depend on the solution. Not taken: a smooth weight on the normal | [Record](../../findings/2026-11-28_smooth-contact-exclusion-distance.md); the distance is tied to `R_out`, not to the mesh | Jeff, Steve, Warp team |
@@ -250,7 +254,7 @@ of its own. Its weights follow the `contact` value.
 point pairs, the tangent, and the `kc` gradient (exact with reference weights only). **The smooth
 form** (`smooth edge-to-surface contact potential`, or `contact="smooth"`) adds a wire `radius`,
 Gauss points along the edge and points by facet size ([beams.md](beams.md); `test_beam_contact`).
-**Refused:** `kc` on a load curve; facets other than quad4 and tri3.
+**Refused:** a load curve on any setting, `kc` included; facets other than quad4 and tri3.
 
 ## 9b. Against a rigid surface that the input moves
 
