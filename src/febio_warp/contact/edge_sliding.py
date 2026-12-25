@@ -67,8 +67,9 @@ The interface
     The force is the exact gradient of E in the positions of the five
     nodes of a pair (the closest point minimizes the distance, so its own
     motion does not enter the first derivative). The tangent is the second
-    derivative, by reverse mode through the pair kernel: fifteen passes,
-    one for each component of a pair's force. It is symmetric.
+    derivative, by reverse mode through the pair kernel: one pass over
+    fifteen copies of each pair, one for each component of its force (or
+    fifteen passes, TANGENTS, with the same values). It is symmetric.
 
     Against the contact potential on the same edge: the gap is to the facet
     itself and not to a lattice of points on it, so there is nothing to
@@ -132,6 +133,13 @@ SLOTS = 5
 #: the open edges: a narrow taper, so that a wire that runs on past the end
 #: of a tube (a frame beyond a crimping tube) is not held by it.
 RIM_FRACTION = 0.25
+#: How the tangent is evaluated (`EdgeSliding.tangent`), the same matrix by both:
+#:   "one-pass"      one reverse pass over 15 copies of each point whose blocks
+#:                   are in the matrix
+#:   "fifteen-pass"  15 reverse passes over every point of the edge, one for
+#:                   each component of a pair's force: slower, with less
+#:                   memory for each point; the reference of the tests
+TANGENTS = ("one-pass", "fifteen-pass")
 
 
 def inspect_constraint(record, model):
@@ -423,7 +431,53 @@ def _pair_entries(
     cols[i] = col
 
 
-@wp.kernel
+@wp.kernel(enable_backward=False)
+def _copy_pairs(
+    points: wp.array(dtype=wp.int32),  # (m,) the points taken
+    pt_nodes: wp.array2d(dtype=wp.int32),
+    pt_w: wp.array2d(dtype=f64),
+    weight: wp.array(dtype=f64),
+    face: wp.array(dtype=wp.int32),
+    nodes_out: wp.array2d(dtype=wp.int32),
+    w_out: wp.array2d(dtype=f64),
+    weight_out: wp.array(dtype=f64),
+    face_out: wp.array(dtype=wp.int32),
+    seed: wp.array2d(dtype=vec3d),
+):
+    """Copy r of point points[k] is pair r m + k. Its seed is 1 in the
+    component of the pair's force that r stands for: slot r // 3, component
+    r % 3."""
+    r, k = wp.tid()
+    i = r * points.shape[0] + k
+    p = points[k]
+    for a in range(2):
+        nodes_out[i, a] = pt_nodes[p, a]
+        w_out[i, a] = pt_w[p, a]
+    weight_out[i] = weight[p]
+    face_out[i] = face[p]
+    one = vec3d()
+    one[r % 3] = f64(1.0)
+    seed[i, r // 3] = one
+
+
+@wp.kernel(enable_backward=False)
+def _write_blocks(
+    grad: wp.array2d(dtype=vec3d),  # (15 m, 5): d fp[k, s][c] / d dp[k, t] at pair (3 s + c) m + k
+    m: int,
+    vals: wp.array(dtype=mat33d),
+):
+    """K = -d(contact force)/dx, the 5 x 5 blocks of each of the m points."""
+    k, s, t = wp.tid()
+    block = mat33d()
+    for c in range(3):
+        g = grad[(3 * s + c) * m + k, t]
+        block[c, 0] = -g[0]
+        block[c, 1] = -g[1]
+        block[c, 2] = -g[2]
+    vals[(k * wp.static(SLOTS) + s) * wp.static(SLOTS) + t] = block
+
+
+@wp.kernel(enable_backward=False)
 def _write_row(
     grad: wp.array2d(dtype=vec3d),  # (P, 5): d fp[k, slot][component] / d dp[k, t]
     slot: int,
@@ -441,24 +495,9 @@ def _write_row(
     vals[i] = block
 
 
-@wp.kernel
-def _pattern_flags(
-    face: wp.array(dtype=wp.int32),
-    gap: wp.array(dtype=f64),
-    distance: f64,
-    press: wp.array(dtype=wp.int32),
-    far: wp.array(dtype=wp.int32),
-):
-    """For contact_pattern="neighbours" and "near": a point with a facet presses with a
-    negative gap, and is far beyond `distance` in front of it."""
-    k = wp.tid()
-    press[k] = 0
-    far[k] = 0
-    if face[k] >= 0:
-        if gap[k] < f64(0.0):
-            press[k] = 1
-        if gap[k] > distance:
-            far[k] = 1
+def _held(a: wp.array) -> wp.array:
+    """`a` without its gradient, for a reverse pass that must not add to it."""
+    return wp.array(ptr=a.ptr, shape=a.shape, dtype=a.dtype, device=a.device, requires_grad=False)
 
 
 class EdgeSliding(Term):
@@ -583,49 +622,41 @@ class EdgeSliding(Term):
         self._mesh = wp.Mesh(points=self._x32, indices=wp.array(triangles.reshape(-1), dtype=wp.int32, **dev))
         self._face = wp.full(P, -1, dtype=wp.int32, **dev)
         self._zero = wp.zeros((P, SLOTS), dtype=vec3d, **dev)
-        self.data = self._new_data()
-        self._rows = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
-        self._cols = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
-        self._vals = wp.zeros(P * SLOTS * SLOTS, dtype=mat33d, **dev)
+        self.data = self._new_data(P)
         #: The block pattern of the contact matrix (contact/pattern.py): the
         #: run choice contact_pattern, set by build_system.
         self.pattern = "pairs"
+        #: How the tangent is evaluated, one of TANGENTS.
+        self.tangent = "one-pass"
+        self._seeds = []  # those of "fifteen-pass", made at its first use
         self._neighbours = None
         self._triangles_host = triangles
         self._X_host = X
-        self._seeds = []
-        for slot in range(SLOTS):
-            for component in range(3):
-                seed = np.zeros((P, SLOTS, 3))
-                seed[:, slot, component] = 1.0
-                self._seeds.append((slot, component, wp.array(seed, dtype=vec3d, **dev)))
 
-    def _new_data(self) -> dict:
+    def _new_data(self, pairs: int) -> dict:
         opts = dict(device=self.device, requires_grad=True)
         return dict(
-            fp=wp.zeros((self.points, SLOTS), dtype=vec3d, **opts),
-            gap=wp.zeros(self.points, dtype=f64, **opts),
-            energy=wp.zeros(self.points, dtype=f64, **opts),
+            fp=wp.zeros((pairs, SLOTS), dtype=vec3d, **opts),
+            gap=wp.zeros(pairs, dtype=f64, **opts),
+            energy=wp.zeros(pairs, dtype=f64, **opts),
         )
 
-    def _launch(self, dp: wp.array, data: dict) -> None:
+    def _launch(self, x, pairs: tuple, radius, penalty, dp: wp.array, data: dict) -> None:
+        """`_pairs` into `data`, for `pairs`: (nodes, their weights, weight, face)."""
         data["fp"].zero_()
         data["energy"].zero_()
         wp.launch(
             _pairs,
-            dim=self.points,
+            dim=dp.shape[0],
             inputs=[
-                self.x,
-                self._pt_nodes,
-                self._pt_w,
-                self._weight,
-                self._face,
+                x,
+                *pairs,
                 self._triangles,
                 self._rim,
                 float(self.rim_width),
                 self._flip,
-                self.radius,
-                self.penalty,
+                radius,
+                penalty,
                 float(self.factor),
                 dp,
             ],
@@ -651,7 +682,8 @@ class EdgeSliding(Term):
             outputs=[self._face],
             **dev,
         )
-        self._launch(self._zero, self.data)
+        pairs = (self._pt_nodes, self._pt_w, self._weight, self._face)
+        self._launch(self.x, pairs, self.radius, self.penalty, self._zero, self.data)
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
@@ -683,60 +715,117 @@ class EdgeSliding(Term):
         block pattern of `self.pattern` (contact/pattern.py)."""
         return self._matrix(free, self.pattern)
 
-    def _pattern_triplets(self, pattern: str) -> tuple:
-        """(the pairs' triplets on the pattern "neighbours" or "near", the
-        functions for the zero blocks of "near") (contact/pattern.py)."""
-        if self._neighbours is None:
-            self._neighbours = contact_pattern.NeighbourPattern(
-                self._triangles_host, contact_pattern.mean_edge(self._triangles_host, self._X_host), self.device
-            )
-            self._own_count = wp.full(self.points, 2, dtype=wp.int32, device=self.device)
-        P = self.points
-        press = wp.zeros(P, dtype=wp.int32, device=self.device)
-        far = wp.zeros(P, dtype=wp.int32, device=self.device)
-        wp.launch(
-            _pattern_flags,
-            dim=P,
-            inputs=[self._face, self.data["gap"], float(self._neighbours.distance)],
-            outputs=[press, far],
-            device=self.device,
-        )
-        pairs = (self._rows, self._cols, self._vals, SLOTS * SLOTS)
-        around = (self._face, self._pt_nodes, self._own_count)
-        if pattern == "near":
-            triplets, zeros = self._neighbours.apply_near(*pairs, far, *around)
-            return triplets, (zeros,)
-        return self._neighbours.apply(*pairs, press, far, *around), ()
-
-    def _matrix(self, free: wp.array, pattern: str):
-        """K = -d(contact force)/dx with the facet of each point held, so it is
-        added to the stiffness: one reverse pass through `_pairs` for each of
-        the 15 components of a pair's force. The rows and columns of
-        constrained unknowns are zeroed. None if no point presses, or no
-        block is left."""
-        if self.pairs == 0:
-            return None
-        dev = dict(device=self.device)
-        P = self.points
-        dp = wp.zeros((P, SLOTS), dtype=vec3d, requires_grad=True, **dev)
-        data = self._new_data()
+    def _reverse(self, pairs: tuple, dp: wp.array) -> tuple:
+        """(the tape, the pair forces) of `_pairs` in `dp`, with the positions,
+        the radius and the penalty held."""
+        data = self._new_data(dp.shape[0])
         tape = wp.Tape()
         with tape:
-            self._launch(dp, data)
-        for slot, component, seed in self._seeds:
-            tape.backward(grads={data["fp"]: seed})
-            wp.launch(_write_row, dim=(P, SLOTS), inputs=[dp.grad, slot, component], outputs=[self._vals], **dev)
-            tape.zero()
+            self._launch(_held(self.x), pairs, _held(self.radius), _held(self.penalty), dp, data)
+        return tape, data["fp"]
+
+    def _blocks_one_pass(self, points: np.ndarray, vals: wp.array) -> tuple:
+        """The blocks of the points of the edge `points` into `vals`: one
+        reverse pass on 15 copies of each, a copy with the seed of one
+        component of the pair's force. Returns their nodes and facets."""
+        dev = dict(device=self.device)
+        m = len(points)
+        copies = 3 * SLOTS
+        M = copies * m
+        nodes, w = wp.empty((M, 2), dtype=wp.int32, **dev), wp.empty((M, 2), dtype=f64, **dev)
+        weight, face = wp.empty(M, dtype=f64, **dev), wp.empty(M, dtype=wp.int32, **dev)
+        seed = wp.zeros((M, SLOTS), dtype=vec3d, **dev)
+        taken = wp.array(points, dtype=wp.int32, **dev)
         wp.launch(
-            _pair_entries,
-            dim=(P, SLOTS, SLOTS),
-            inputs=[self._pt_nodes, self._face, self._triangles],
-            outputs=[self._rows, self._cols],
+            _copy_pairs,
+            dim=(copies, m),
+            inputs=[taken, self._pt_nodes, self._pt_w, self._weight, self._face],
+            outputs=[nodes, w, weight, face, seed],
             **dev,
         )
-        triplets, zeros = (self._rows, self._cols, self._vals), ()
+        dp = wp.zeros((M, SLOTS), dtype=vec3d, requires_grad=True, **dev)
+        tape, fp = self._reverse((nodes, w, weight, face), dp)
+        tape.backward(grads={fp: seed})
+        wp.launch(_write_blocks, dim=(m, SLOTS, SLOTS), inputs=[dp.grad, m], outputs=[vals], **dev)
+        return nodes[:m], face[:m]
+
+    def _blocks_fifteen_passes(self, vals: wp.array) -> None:
+        """The blocks of every point of the edge into `vals`: one reverse pass
+        for each of the 15 components of a pair's force."""
+        dev = dict(device=self.device)
+        dim = (self.points, SLOTS)
+        dp = wp.zeros(dim, dtype=vec3d, requires_grad=True, **dev)
+        tape, fp = self._reverse((self._pt_nodes, self._pt_w, self._weight, self._face), dp)
+        if not self._seeds:
+            for slot in range(SLOTS):
+                for component in range(3):
+                    seed = np.zeros((*dim, 3))
+                    seed[:, slot, component] = 1.0
+                    self._seeds.append((slot, component, wp.array(seed, dtype=vec3d, **dev)))
+        for slot, component, seed in self._seeds:
+            tape.backward(grads={fp: seed})
+            wp.launch(_write_row, dim=dim, inputs=[dp.grad, slot, component], outputs=[vals], **dev)
+            tape.zero()
+
+    def _triplets(self, points: np.ndarray) -> tuple:
+        """((rows, cols, vals) of the 5 x 5 blocks of `points`, in their
+        order, unconstrained; their nodes; their facets), by `self.tangent`.
+        K = -d(contact force)/dx with the facet of each point held, so it is
+        added to the stiffness."""
+        dev = dict(device=self.device)
+        m = len(points)
+        size = m * SLOTS * SLOTS
+        vals = wp.empty(size, dtype=mat33d, **dev)
+        if self.tangent == "fifteen-pass":
+            self._blocks_fifteen_passes(vals)
+            nodes, face = self._pt_nodes, self._face
+        else:
+            nodes, face = self._blocks_one_pass(points, vals)
+        rows, cols = wp.empty(size, dtype=wp.int32, **dev), wp.empty(size, dtype=wp.int32, **dev)
+        inputs = [nodes, face, self._triangles]
+        wp.launch(_pair_entries, dim=(m, SLOTS, SLOTS), inputs=inputs, outputs=[rows, cols], **dev)
+        return (rows, cols, vals), nodes, face
+
+    def _matrix(self, free: wp.array, pattern: str):
+        """The tangent on the block pattern `pattern` (contact/pattern.py),
+        with the rows and columns of constrained unknowns zeroed. None if no
+        point presses, or no block is left. But for "fifteen-pass", which
+        takes every point, only the points whose blocks are in the matrix are
+        looked at: those with a facet, and under "neighbours" and "near" of
+        these only the ones that are not far, or that press, by the gaps of
+        the last update."""
+        if self.tangent not in TANGENTS:
+            raise ValueError(f"tangent must be one of {TANGENTS}, not {self.tangent!r}")
+        gap = self.data["gap"].numpy()
+        press = gap < 0.0
+        if self.factor <= 0.0 or not press.any():
+            return None
+        dev = dict(device=self.device)
+        found = self._face.numpy() >= 0
+        press &= found
+        far = np.zeros(self.points, dtype=bool)
         if pattern != "pairs":
-            triplets, zeros = self._pattern_triplets(pattern)
+            if self._neighbours is None:
+                self._neighbours = contact_pattern.NeighbourPattern(
+                    self._triangles_host, contact_pattern.mean_edge(self._triangles_host, self._X_host), self.device
+                )
+            far = found & (gap > self._neighbours.distance)
+        inside = found & (press | ~far)
+        points = np.arange(self.points) if self.tangent == "fifteen-pass" else np.flatnonzero(inside)
+        if len(points) == 0:
+            return None
+        triplets, nodes, face = self._triplets(points)
+        zeros = ()
+        if pattern != "pairs":
+            flags = [wp.array(v[points].astype(np.int32), dtype=wp.int32, **dev) for v in (press, far)]
+            around = (face, nodes, wp.full(len(points), 2, dtype=wp.int32, **dev))
+            if pattern == "near":
+                triplets, blocks = self._neighbours.apply_near(*triplets, SLOTS * SLOTS, flags[1], *around)
+                zeros = (blocks,)
+            else:
+                triplets = self._neighbours.apply(*triplets, SLOTS * SLOTS, *flags, *around)
+            # The far points that were not looked at.
+            contact_pattern.STATS["dropped_points_last"] += int(far.sum() - far[points].sum())
         K = warp.sparse.bsr_from_triplets(self.n, self.n, *triplets, prune_numerical_zeros=False)
         nnz = K.nnz_sync()
         if nnz == 0:

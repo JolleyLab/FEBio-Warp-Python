@@ -258,6 +258,10 @@ class NeighbourPattern:
         for a point with a block that is not zero: `per` entries a point, in
         point order; far: an int32 flag per point."""
         dev = self.device
+        count = int(far.numpy().sum())
+        STATS["dropped_points_last"] = count
+        if count == 0:
+            return
         nonzero = wp.zeros(far.shape[0], dtype=wp.int32, device=dev)
         if rows.shape[0]:
             wp.launch(_guard, dim=rows.shape[0], inputs=[far, per, vals], outputs=[nonzero], device=dev)
@@ -272,7 +276,7 @@ class NeighbourPattern:
                     "surface have a nonzero block; their blocks are kept (exact, with less benefit)",
                     stacklevel=3,
                 )
-        STATS["dropped_points_last"] = int(far.numpy().sum()) - kept
+        STATS["dropped_points_last"] = count - kept
 
     def _around(self, flag, facet, own, own_count, start: int = 0) -> tuple:
         """(rows, cols) of the blocks over U x U for the points with flag 1,
