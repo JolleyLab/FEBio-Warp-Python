@@ -456,8 +456,8 @@ class DynamicEdgeContact(unittest.TestCase):
     `es_beam_slid_seg_up_1` run as a dynamic step, continued from a file at
     t = 0.85, with one node put on another facet before the restore, which
     has to search it back. The run itself moves a node at the restore only
-    at the tie of t = 0.9, and there round-off decides: Intel CPUs move one,
-    AMD CPUs and GPUs need not. The CPU rule: 1e-12 of the largest
+    at the ties of t = 0.9 and 0.95, and there round-off decides: Intel CPUs
+    move one, AMD CPUs and GPUs need not. The CPU rule: 1e-12 of the largest
     displacement, the same iterations and times. On the CPU only: a GPU
     restart is compared by the GPU rule of restart.md, section 13."""
 
