@@ -174,7 +174,8 @@ class TestPlate(unittest.TestCase):
     whole run, on CPU only, by its states. On a GPU the atomic sums of the
     force round differently from run to run, the ties go either way, and
     the last time step takes from 9 to 20 iterations (FEBio: 20); in one of
-    17 runs on a P100 it did not converge in 25 reformations.
+    17 runs on a P100 it did not converge in 25 reformations. AMD CPUs take
+    the other facet at t = 0.9 with `seg_up` 1 (`test_seg_up_1`).
 
     E6, E1 with `search_radius` 0.3: one end is within it of a facet node,
     the other is not and passes through the facet with no force."""

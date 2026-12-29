@@ -454,16 +454,14 @@ class DynamicEdgeContact(unittest.TestCase):
     facet it starts from, so the two runs go on from the same facets.
 
     `es_beam_slid_seg_up_1` run as a dynamic step, continued from a file at
-    t = 0.9, where the update at the restore moves one node to another
-    facet (December 2026: of the States at t = 0.05 to 0.95, it moves one
-    at 0.9 and at 0.95, and all 19 restarts, and the 19 of `seg_up` 3, end
-    to the last bit). The CPU rule: 1e-12 of the largest displacement, the
-    same iterations and times. On the CPU only: a GPU run takes another
-    path, on which the restore at t = 0.9 need not move a facet (with Warp's
-    deterministic mode it moves none), and a GPU restart is compared by the
-    GPU rule of restart.md, section 13."""
+    t = 0.85, with one node put on another facet before the restore, which
+    has to search it back. The run itself moves a node at the restore only
+    at the tie of t = 0.9, and there round-off decides: Intel CPUs move one,
+    AMD CPUs and GPUs need not. The CPU rule: 1e-12 of the largest
+    displacement, the same iterations and times. On the CPU only: a GPU
+    restart is compared by the GPU rule of restart.md, section 13."""
 
-    @unittest.skipIf(DEVICE.startswith("cuda"), "the premise (a facet moved at the restore) is the CPU's path")
+    @unittest.skipIf(DEVICE.startswith("cuda"), "the CPU rule for restarts")
     def test_a_restart_where_the_restore_searches_again(self):
         from febio_warp.contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 
@@ -471,15 +469,20 @@ class DynamicEdgeContact(unittest.TestCase):
         dynamic = feb.replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>", 1)
         self.assertNotEqual(dynamic, feb)
         system, results, states = end_of(dynamic)
-        k = next(k for k, s in enumerate(states) if abs(s.time - 0.9) < 1e-9)
+        k = next(k for k, s in enumerate(states) if abs(s.time - 0.85) < 1e-9)
         path = write_state(folder(self) / "state.npz", states[k], system)
 
-        # The premise: the update at the restore changes a facet.
+        # The update at the restore finds a node on the wrong facet, and changes it.
         moved = []
         update = EdgeToSurfaceSliding.update
 
         def watched(term, state):
             before = term.facet.numpy().copy()
+            if not moved:
+                paired = np.nonzero(before >= 0)[0]
+                self.assertGreater(len(paired), 0)
+                before[paired[0]] = 0 if before[paired[0]] else 1
+                term.facet.assign(before)
             out = update(term, state)
             moved.append(int((term.facet.numpy() != before).sum()))
             return out
@@ -487,8 +490,7 @@ class DynamicEdgeContact(unittest.TestCase):
         again = system_of(dynamic)
         with mock.patch.object(EdgeToSurfaceSliding, "update", watched):
             results2, states2 = run(again, start=read_state(path, again), keep_states=True)
-        if moved[0] == 0:  # the tie at the ridge is round-off: it moves on Intel CPUs, not on AMD ones
-            self.skipTest("the update at the restore moves no facet on this processor")
+        self.assertGreater(moved[0], 0, msg="the update at the restore does not search")
 
         n = len(results2.iterations)
         self.assertEqual(list(results2.iterations), list(results.iterations[-n:]))
