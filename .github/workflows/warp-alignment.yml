@@ -52,7 +52,7 @@ jobs:
   compatibility:
     name: tests with Warp ${{ matrix.warp }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60  # the whole suite: 24 minutes on December 21, over 30 a week later
     continue-on-error: true
     strategy:
       fail-fast: false

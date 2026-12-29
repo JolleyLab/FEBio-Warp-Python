@@ -174,7 +174,8 @@ class TestPlate(unittest.TestCase):
     whole run, on CPU only, by its states. On a GPU the atomic sums of the
     force round differently from run to run, the ties go either way, and
     the last time step takes from 9 to 20 iterations (FEBio: 20); in one of
-    17 runs on a P100 it did not converge in 25 reformations.
+    17 runs on a P100 it did not converge in 25 reformations. AMD CPUs take
+    the other facet at t = 0.9 with `seg_up` 1 (`test_seg_up_1`).
 
     E6, E1 with `search_radius` 0.3: one end is within it of a facet node,
     the other is not and passes through the facet with no force."""
@@ -199,17 +200,13 @@ class TestPlate(unittest.TestCase):
 
     def test_seg_up_1(self):
         """E5 at `search_tol` 0.01 with `seg_up` 1: a node changes facet in
-        the first two iterations of a time step only. FEBio's iterations
-        up to the tie at the ridge (t = 0.9, where ours takes 7 to FEBio's
-        6 and ends at the same state), every state at 1e-9 (measured
-        2.6e-10). Its states differ from those of `seg_up` 0 by 0.8 percent
-        of the largest displacement from t = 0.6 on. On a GPU the tie goes
-        the other way and the run does not join FEBio's again, so there it
-        is compared to the time step before the tie."""
-        if DEVICE == "cpu":
-            compare(self, "es_beam_slid_seg_up_1", iterations=17)
-        else:
-            compare(self, "es_beam_slid_seg_up_1", time_steps=17)
+        the first two iterations of a time step only. FEBio's states up to
+        the tie at the ridge (t = 0.9), at 1e-9. Which facet the node takes
+        at the tie is round-off: Intel CPUs join FEBio's run again, AMD CPUs
+        and GPUs do not, so no state from the tie on is compared. Its states
+        differ from those of `seg_up` 0 by 0.8 percent of the largest
+        displacement from t = 0.6 on."""
+        compare(self, "es_beam_slid_seg_up_1", time_steps=17)
 
     def test_seg_up_3(self):
         """The same with `seg_up` 3, to the time step before the second tie
