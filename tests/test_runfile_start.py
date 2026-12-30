@@ -31,7 +31,8 @@ class Folder(unittest.TestCase):
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        cls.dir = pathlib.Path(folder.name)
+        # As the run gives its paths: Windows may name the folder by a short name (RUNNER~1).
+        cls.dir = pathlib.Path(folder.name).resolve()
         cls.feb = cls.dir / "three.feb"
         cls.feb.write_text(three_steps())
 
@@ -280,7 +281,10 @@ class Kept(Folder):
         """`--restart latest.npz`, a link to a State of `keep`: the files of
         the run that wrote that State are kept."""
         link = self.dir / "latest.npz"
-        link.symlink_to("kept_state_t1.npz")
+        try:
+            link.symlink_to("kept_state_t1.npz")
+        except OSError as error:  # Windows: only with Developer Mode or as an administrator
+            self.skipTest(f"no symbolic link can be made here: {error}")
         self.addCleanup(link.unlink)
         ran = command(["run", self.write("linked", 'output = "kept.xplt"\n'), "--restart", link])
         self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None), ran.text)

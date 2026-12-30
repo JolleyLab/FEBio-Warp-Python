@@ -441,8 +441,12 @@ class Arguments(InAFolder):
         for path in (folder / "sub", self.folder / "elsewhere"):
             path.mkdir(parents=True)
         there = self.folder / "elsewhere" / "notes.txt"
-        (folder / "link").symlink_to(self.folder / "none" / "notes.txt")
-        (folder / "loop").symlink_to("loop")
+        no_links = ""
+        try:
+            (folder / "link").symlink_to(self.folder / "none" / "notes.txt")
+            (folder / "loop").symlink_to("loop")
+        except OSError as error:  # Windows: only with Developer Mode or as an administrator
+            no_links = f"no symbolic link can be made here: {error}"
         for name, file in (
             ("notes.txt/", None),
             ("", None),
@@ -455,6 +459,8 @@ class Arguments(InAFolder):
             ("none/notes.txt", None),
         ):
             with self.subTest(name):
+                if no_links and name in ("link", "loop"):
+                    self.skipTest(no_links)
                 feb = folder / "a.feb"
                 feb.write_text(self.input("bk_levels_mixed", ("levels_x1.txt", str(name))).read_text())
                 (folder / "notes.txt").write_text("unrelated")

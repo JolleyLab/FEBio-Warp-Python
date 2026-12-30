@@ -115,22 +115,18 @@ class TestAgainstFEBio(unittest.TestCase):
         self.agree("es_e2_segment_through_warped_quad4")
 
 
-def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
+def compare(test, case, time_steps=None):
     """Run a case and compare every logged record in every state with
     FEBio's, relative to the record's largest value; and FEBio's iterations
-    in every time step, or in the first `iterations` of them. With
-    `time_steps`, the (one-step) case is run for that many time steps only."""
+    in every time step. With `time_steps`, the (one-step) case is run for
+    that many time steps only."""
     ref, model = load(case)
     test.assertTrue(inspect_model(model).runnable)
     if time_steps is not None:
         model.steps[0].control.set("time_steps", time_steps)
     results = run(build_system(model, device=DEVICE))
     ours = [s.iterations for s in results.states[1:]]
-    if iterations is None and time_steps is None:
-        test.assertEqual(ours, FEBIO_ITERATIONS[case])
-    else:
-        count = len(ours) if iterations is None else iterations
-        test.assertEqual(ours[:count], FEBIO_ITERATIONS[case][:count])
+    test.assertEqual(ours, FEBIO_ITERATIONS[case][:time_steps])
     for record in ref["records"]:
         field = "displacement" if record["data"][0] == "ux" else "reaction_force"
         nodes = model.mesh.node_index(record["items"])
@@ -143,7 +139,7 @@ def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
         if scale == 0:  # a record of held nodes only
             test.assertEqual(abs(found).max(), 0.0, field)
         else:
-            test.assertLess(abs(found - logged).max() / scale, agree, field)
+            test.assertLess(abs(found - logged).max() / scale, AGREE, field)
     return results
 
 
@@ -157,23 +153,25 @@ class TestPlate(unittest.TestCase):
     every record at 1e-9 (measured: 4.2e-12).
 
     E5, the beam slid over facet boundaries, a ridge between facets that
-    face apart and off the plate's edge: the states at 1e-7 (measured:
-    1.3e-8, in the reaction at the plate's held edge), and FEBio's
-    iterations up to the time step in which the tip, over the ridge,
-    projects on the edge the two facets share (ProjectSpecial). Both
-    facets give the same point there, so FEBio's choice between them, the
-    first whose squared distance is strictly smaller, is decided by
-    rounding; the facets' normals differ, so the iterates do. In our run
-    the two distances are equal to the last bit at t = 0.9 (tol 0.01) and
-    the first facet of the node's star is kept; FEBio takes the second.
-    Made to take the second, the run follows FEBio's norms in the first two
-    iterations of that time step and parts at the next such tie. So E5 is
-    compared to FEBio's digits and iterations up to that time step; the
-    whole run, on CPU only, by its states. On a GPU the atomic sums of the
-    force round differently from run to run, the ties go either way, and
-    the last time step takes from 9 to 20 iterations (FEBio: 20); in one of
-    17 runs on a P100 it did not converge in 25 reformations. AMD CPUs take
-    the other facet at t = 0.9 with `seg_up` 1 (`test_seg_up_1`).
+    face apart and off the plate's edge: the states and FEBio's iterations
+    up to the time step in which the tip, over the ridge, projects on the
+    edge the two facets share (ProjectSpecial). Both facets give the same
+    point there, so FEBio's choice between them, the first whose squared
+    distance is strictly smaller, is decided by rounding; the facets'
+    normals differ, so the iterates do. In our run the two distances are
+    equal to the last bit at t = 0.9 (tol 0.01) and the first facet of the
+    node's star is kept; FEBio takes the second. Made to take the second,
+    the run follows FEBio's norms in the first two iterations of that time
+    step and parts at the next such tie. So E5 is compared to FEBio's
+    digits and iterations up to that time step, and not after it: a change
+    of 1e-13 in the nodes can move the last state by 0.4 percent of the
+    largest displacement. With tol 0.3 ties come from the first state on,
+    and the symmetry of the mesh settles them as in FEBio: nodes moved by
+    1e-15 part from its run. On a GPU the atomic sums of the force round
+    differently from run to run, the ties go either way, and the last time
+    step takes from 9 to 20 iterations (FEBio: 20); in one of 17 runs on a
+    P100 it did not converge in 25 reformations. AMD CPUs take the other
+    facet at t = 0.9 with `seg_up` 1 (`test_seg_up_1`).
 
     E6, E1 with `search_radius` 0.3: one end is within it of a facet node,
     the other is not and passes through the facet with no force."""
@@ -214,11 +212,6 @@ class TestPlate(unittest.TestCase):
         the time step before it."""
         as_febio = DEVICE == "cpu" and sys.platform != "win32"
         compare(self, "es_beam_slid_seg_up_3", time_steps=18 if as_febio else 17)
-
-    @unittest.skipIf(DEVICE != "cpu", "the ties at the ridge go either way on a GPU")
-    def test_beam_slid_to_the_end(self):
-        compare(self, "es_e5_beam_slid_tol_0p3", agree=1e-7, iterations=19)
-        compare(self, "es_e5_beam_slid_tol_0p01", agree=1e-7, iterations=17)
 
     def test_search_radius(self):
         case = "es_e6_segment_search_radius"
