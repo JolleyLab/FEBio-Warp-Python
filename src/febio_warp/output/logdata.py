@@ -671,7 +671,7 @@ def is_foreign_log(path) -> bool:
     path = Path(path)
     if not path.is_file():
         return False
-    with path.open(errors="replace") as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         return LOG_HEAD not in f.readline()
 
 
@@ -747,7 +747,7 @@ def read_data_file(path) -> list:
                 (int(head["Step"]), float(head["Time"]), head["Data"], table[:, 0].astype(np.int64), table[:, 1:])
             )
 
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("*"):
             key, _, value = line[1:].partition("=")
             if key.strip() == "Step":
@@ -770,7 +770,7 @@ def read_log_records(path_or_text) -> list:
 
     text = str(path_or_text)
     if "\n" not in text:
-        text = Path(text).read_text(errors="replace")
+        text = Path(text).read_text(encoding="utf-8", errors="replace")
     pattern = re.compile(r"Data Record #(\d+)\n=+\nStep = (\d+)\nTime = ([^\n]+)\nData = ([^\n]+)\n((?:[^\n]+\n)*)")
     records = {}
     for m in pattern.finditer(text):

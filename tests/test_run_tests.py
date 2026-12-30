@@ -12,6 +12,7 @@ Standard library only, as the runner is; in the ci list.
 """
 
 import importlib.util
+import io
 import json
 import os
 import re
@@ -89,6 +90,30 @@ class Header(unittest.TestCase):
             line,
             r"; commit ([0-9a-f]{7,} (clean|uncommitted changes)|unknown unknown tree); test suite found, model repository missing",
         )
+
+
+class Outcomes(unittest.TestCase):
+    def test_a_class_set_up_that_fails_first(self):
+        """An error before any test has started is reported, and the tests
+        after it run and are recorded."""
+
+        class Broken(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise ValueError("made to fail")
+
+            def test_a(self):
+                pass
+
+        class Sound(unittest.TestCase):
+            def test_b(self):
+                pass
+
+        load = unittest.defaultTestLoader.loadTestsFromTestCase
+        runner = unittest.TextTestRunner(stream=io.StringIO(), resultclass=run_tests.TimedResult)
+        result = runner.run(unittest.TestSuite([load(Broken), load(Sound)]))
+        self.assertEqual((len(result.errors), result.testsRun), (1, 1))
+        self.assertEqual([r["outcome"] for r in result.records], ["passed"])
 
 
 class RequireData(unittest.TestCase):

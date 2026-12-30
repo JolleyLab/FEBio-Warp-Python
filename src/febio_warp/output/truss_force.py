@@ -95,6 +95,6 @@ def write_axial_force(model, results, stem) -> list:
             )
             text += [f"{int(i)} {value:.12g}\n" for i, value in zip(ids, state.axial_force[name])]
         path = axial_force_path(stem, name)
-        path.write_text("".join(text))
+        path.write_text("".join(text), encoding="utf-8")
         written.append(path)
     return written

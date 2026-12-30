@@ -281,25 +281,46 @@ def _corrected(system, start) -> bool:
     return False
 
 
-#: An absolute path in a text, as the platform writes one: how it starts
-#: (_ROOT), what separates its parts (_SEP), and the path in quotes (it may
-#: have spaces) or bare. Not the slash of a unit (N/mm) or of an address
-#: (https://).
-if os.name == "nt":
-    # A drive (C:\ or C:/), a share (\\server) or a slash; parts separated
-    # by either slash.
-    _ROOT = r"(?:[A-Za-z]:[\\/]|\\\\|/)"
-    _SEP = r"[\\/]"
-    _QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>(?:[A-Za-z]:[\\/]|\\\\|/)[^'"`\n]+)(?P=quote)""")
-    _BARE = re.compile(
-        r"(?<![\w./~\\-])(?:[A-Za-z]:[\\/]|\\\\|/)"
-        r"[^\s/\\'\"`,;:()\[\]<>]+(?:[\\/][^\s/\\'\"`,;:()\[\]<>]*)*"
-    )
-else:
-    _ROOT = "/"
-    _SEP = "/"
-    _QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>/[^'"`\n]+)(?P=quote)""")
-    _BARE = re.compile(r"(?<![\w./~-])/[^\s/'\"`,;:()\[\]<>]+(?:/[^\s/'\"`,;:()\[\]<>]*)*")
+class _Paths:
+    """How a platform writes an absolute path in a text: `root`, how it
+    starts; `quoted`, in quotes (it may have spaces); `bare`, without them.
+    Not the slash of a unit (N/mm) or of an address (https://). On Windows a
+    drive (C:\\ or C:/), a share (\\\\server) or a slash, with \\\\?\\ before
+    it or not, and parts separated by either slash."""
+
+    def __init__(self, windows: bool):
+        self.windows = windows
+        start = r"\\\\[?.]\\(?:UNC\\|[A-Za-z]:[\\/])?|[A-Za-z]:[\\/]|\\\\|/" if windows else "/"
+        slash = r"\\/" if windows else "/"
+        part = rf"[^\s{slash}'\"`,;:()\[\]<>]"
+        self.root = re.compile(f"(?:{start})")
+        self.quoted = re.compile(rf"""(?P<quote>['"`])(?P<path>(?:{start})[^'"`\n]+)(?P=quote)""")
+        self.bare = re.compile(rf"(?<![\w.{slash}~-])(?:{start}){part}+(?:[{slash}]{part}*)*")
+
+    def below(self, folder) -> tuple:
+        """Two patterns of a known `folder` bare in a text, where its spaces
+        would end a bare path: up to the paths below it, and by itself. On
+        Windows in either slash and case."""
+        if self.windows:
+            parts = [re.escape(part) for part in re.split(r"[\\/]+", str(folder)) if part]
+            share = str(folder).startswith("\\\\")
+            lead = r"\\\\(?:[?.]\\UNC\\)?" if share else r"(?:\\\\[?.]\\)?"
+            name, slash, flags = lead + r"[\\/]+".join(parts), r"[\\/]+", re.IGNORECASE
+        else:
+            name, slash, flags = re.escape(str(folder)), "/", 0
+        inside = re.compile(name + slash + r"(?=[^\s'\"])", flags)
+        return inside, re.compile(rf"(?<![\w./\\~-]){name}(?:{slash})?(?![\w-]|\.\w)", flags)
+
+    def plain(self, path: str) -> str:
+        r"""`path` without the \\?\ of Windows: \\?\C:\a is C:\a, and
+        \\?\UNC\server\a is \\server\a. Another name after it (a volume) stays."""
+        if not self.windows:
+            return path
+        lead = r"^\\\\[?.]\\(?:(UNC\\)|(?=[A-Z]:))"
+        return re.sub(lead, lambda m: r"\\" if m[1] else "", path, flags=re.IGNORECASE)
+
+
+_PATHS = _Paths(os.name == "nt")
 
 
 def _is_a_home(path: Path) -> bool:
@@ -312,7 +333,7 @@ def _is_a_home(path: Path) -> bool:
 def _short(path, folder: Path) -> str:
     """`path` from `folder`, the record's, where it lies in or below it, else
     its name; "~" for a home folder."""
-    path = Path(os.path.abspath(path))
+    path = Path(os.path.abspath(_PATHS.plain(str(path))))
     if path.is_relative_to(folder):
         return path.relative_to(folder).as_posix()
     resolved = path.resolve()
@@ -333,15 +354,17 @@ def shareable(value, folder: Path):
     if not isinstance(value, str):
         return value
     # A value that is a path as a whole may have spaces in it.
-    if re.match(_ROOT, value) and not re.search(r"[\n,;]|: ", value) and Path(value).parent.is_dir():
+    if _PATHS.root.match(value) and not re.search(r"[\n,;]|: ", value) and Path(value).parent.is_dir():
         return _short(value, folder)
-    text = _QUOTED.sub(lambda m: m["quote"] + _short(m["path"], folder) + m["quote"], value)
+    text = _PATHS.quoted.sub(lambda m: m["quote"] + _short(m["path"], folder) + m["quote"], value)
     # Folders with spaces, bare in a text: the known ones first.
     for known in (folder, Path.cwd(), Path.home()):
         if len(known.parts) > 1:
-            text = re.sub(re.escape(str(known)) + _SEP + r"(?=[^\s'\"])", "", text)
+            text = _PATHS.below(known)[0].sub("", text)
+    if len(Path.home().parts) > 1 and not _PATHS.bare.fullmatch(str(Path.home())):
+        text = _PATHS.below(Path.home())[1].sub("~", text)
     # A full stop after a path is the sentence's.
-    return _BARE.sub(lambda m: _short(m[0].rstrip("."), folder) + "." * m[0].endswith("."), text)
+    return _PATHS.bare.sub(lambda m: _short(m[0].rstrip("."), folder) + "." * m[0].endswith("."), text)
 
 
 def _file(path) -> dict | None:

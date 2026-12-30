@@ -220,6 +220,7 @@ class TimedResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.records = []
+        self._outcome = "passed"  # a class or module set-up can fail before any test starts
         self._start = None
         self._cache_before = None
 

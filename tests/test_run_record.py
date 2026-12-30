@@ -24,7 +24,16 @@ from febio_warp.exit_codes import FILE_MISSING, NOT_RUN
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
-from febio_warp.run_record import DIRECT, add_block, gradient_refusals, held_fixed, shareable, start_effect, step_values
+from febio_warp.run_record import (
+    DIRECT,
+    _Paths,
+    add_block,
+    gradient_refusals,
+    held_fixed,
+    shareable,
+    start_effect,
+    step_values,
+)
 from febio_warp.runfile import sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -537,6 +546,54 @@ class Records(Folder):
         self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
         self.assertIn("is a StickyAugmented in the state and a Sticky here", ran.text)
 
+    def test_paths_as_windows_writes_them(self):
+        """The patterns of Windows, on every platform: what is read as a path
+        in a text, and a folder with a space in its name, in either slash."""
+        paths = _Paths(windows=True)
+        for text, found in (
+            (r"no room in C:\Users\Jane\x.npz (N/mm)", r"C:\Users\Jane\x.npz"),
+            ("no room in c:/Users/Jane/x.npz, stopped", "c:/Users/Jane/x.npz"),
+            (r"cache \\?\C:\Users\Jane\x", r"\\?\C:\Users\Jane\x"),
+            (r"cache \\?\UNC\server\Jane\x", r"\\?\UNC\server\Jane\x"),
+            (r"on \\server\Jane\x: full", r"\\server\Jane\x"),
+            ("see https://febio.org/a", None),
+        ):
+            match = paths.bare.search(text)
+            self.assertEqual(match and match[0], found, text)
+        quoted = paths.quoted.search(r"in '\\?\C:\Users\Jane Doe\x'")
+        self.assertEqual(quoted["path"], r"\\?\C:\Users\Jane Doe\x")
+        inside, itself = paths.below(r"C:\Users\Jane Doe")
+        for text, said in (
+            ("in C:/Users/Jane Doe/run/a.feb", "in run/a.feb"),
+            (r"in c:\users\jane doe\run\a.feb", r"in run\a.feb"),
+            (r"in \\?\C:\Users\Jane Doe\run\a.feb", r"in run\a.feb"),
+            (r"no room in C:\Users\Jane Doe.", "no room in ~."),
+            ("no room in C:/Users/Jane Doe/ now", "no room in ~ now"),
+            (r"in C:\Users\Jane Doedel\a.feb", r"in C:\Users\Jane Doedel\a.feb"),
+        ):
+            self.assertEqual(itself.sub("~", inside.sub("", text)), said, text)
+        inside, _ = paths.below(r"\\srv\homes\Jane Doe")
+        for text in (r"in \\srv\homes\Jane Doe\a.feb", r"in \\?\UNC\srv\homes\Jane Doe\a.feb"):
+            self.assertEqual(inside.sub("", text), "in a.feb", text)
+        for path, plain in (
+            (r"\\?\C:\Users\Jane\x", r"C:\Users\Jane\x"),
+            (r"\\?\unc\server\Jane\x", r"\\server\Jane\x"),
+            (r"\\?\Volume{12-ab}\Users\Jane\x", r"\\?\Volume{12-ab}\Users\Jane\x"),
+            (r"C:\Users\Jane\x", r"C:\Users\Jane\x"),
+        ):
+            self.assertEqual(paths.plain(path), plain)
+
+    def test_a_home_whose_name_ends_a_bare_path(self):
+        for name in ("Jane Doe", "O'Brien"):
+            home = self.dir / "users" / name
+            with mock.patch.object(pathlib.Path, "home", return_value=home):
+                for given, said in (
+                    (f"no room in {home}.", "no room in ~."),
+                    (f"no room in {home}, stopped", "no room in ~, stopped"),
+                    (f"in {home}/run/a.feb", "in run/a.feb"),
+                ):
+                    self.assertEqual(shareable(given, pathlib.Path("/elsewhere")), said, given)
+
     def test_no_private_path(self):
         """No absolute path and not the home folder, whatever the options,
         the folders and the error: a record is shared with results."""
@@ -558,6 +615,7 @@ class Records(Folder):
             (f"{home}: full", "~: full"),
             (f"/scratch/{pathlib.Path(home).name}/ is full", "~ is full"),
             (f"in {home}/some one/d.feb", "in some one/d.feb"),
+            (f"in {home}@lab.org/study/d.feb", "in d.feb"),
         ):
             for folder in (self.dir, pathlib.Path(home) / "a study"):
                 self.assertEqual(shareable(given, folder), said, given)
