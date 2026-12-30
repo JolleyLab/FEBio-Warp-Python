@@ -1,4 +1,7 @@
-<img src="docs/images/febio_warp_logo.png" alt="FEBio-Warp logo" width="200">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/logo-dark.svg">
+  <img src="docs/images/logo/logo-light.svg" alt="FEBio-Warp logo" width="440">
+</picture>
 
 # FEBio-Warp-Python
 
