@@ -281,10 +281,25 @@ def _corrected(system, start) -> bool:
     return False
 
 
-#: An absolute path in a text: in quotes (it may have spaces), or bare. Not
-#: the slash of a unit (N/mm) or of an address (https://).
-_QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>/[^'"`\n]+)(?P=quote)""")
-_BARE = re.compile(r"(?<![\w./~-])/[^\s/'\"`,;:()\[\]<>]+(?:/[^\s/'\"`,;:()\[\]<>]*)*")
+#: An absolute path in a text, as the platform writes one: how it starts
+#: (_ROOT), what separates its parts (_SEP), and the path in quotes (it may
+#: have spaces) or bare. Not the slash of a unit (N/mm) or of an address
+#: (https://).
+if os.name == "nt":
+    # A drive (C:\ or C:/), a share (\\server) or a slash; parts separated
+    # by either slash.
+    _ROOT = r"(?:[A-Za-z]:[\\/]|\\\\|/)"
+    _SEP = r"[\\/]"
+    _QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>(?:[A-Za-z]:[\\/]|\\\\|/)[^'"`\n]+)(?P=quote)""")
+    _BARE = re.compile(
+        r"(?<![\w./~\\-])(?:[A-Za-z]:[\\/]|\\\\|/)"
+        r"[^\s/\\'\"`,;:()\[\]<>]+(?:[\\/][^\s/\\'\"`,;:()\[\]<>]*)*"
+    )
+else:
+    _ROOT = "/"
+    _SEP = "/"
+    _QUOTED = re.compile(r"""(?P<quote>['"`])(?P<path>/[^'"`\n]+)(?P=quote)""")
+    _BARE = re.compile(r"(?<![\w./~-])/[^\s/'\"`,;:()\[\]<>]+(?:/[^\s/'\"`,;:()\[\]<>]*)*")
 
 
 def _is_a_home(path: Path) -> bool:
@@ -318,13 +333,13 @@ def shareable(value, folder: Path):
     if not isinstance(value, str):
         return value
     # A value that is a path as a whole may have spaces in it.
-    if value.startswith("/") and not re.search(r"[\n,;]|: ", value) and Path(value).parent.is_dir():
+    if re.match(_ROOT, value) and not re.search(r"[\n,;]|: ", value) and Path(value).parent.is_dir():
         return _short(value, folder)
     text = _QUOTED.sub(lambda m: m["quote"] + _short(m["path"], folder) + m["quote"], value)
     # Folders with spaces, bare in a text: the known ones first.
     for known in (folder, Path.cwd(), Path.home()):
         if len(known.parts) > 1:
-            text = re.sub(re.escape(str(known)) + r"/(?=[^\s'\"])", "", text)
+            text = re.sub(re.escape(str(known)) + _SEP + r"(?=[^\s'\"])", "", text)
     # A full stop after a path is the sentence's.
     return _BARE.sub(lambda m: _short(m[0].rstrip("."), folder) + "." * m[0].endswith("."), text)
 

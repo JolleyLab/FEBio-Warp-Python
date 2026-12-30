@@ -574,6 +574,7 @@ class Records(Folder):
                 home in text
                 or str(self.dir) in text
                 or text.startswith("/")
+                or re.search(r"\b[A-Za-z]:[\\/]", text)  # a drive of Windows
                 or any(b in text for b in (" /", "'/", '"/'))
             )
             return [text] if bad else []
