@@ -239,7 +239,7 @@ class Endings(InAFolder):
         broken = dict.fromkeys(("febio_warp.assembly.system", "febio_warp.solvers.nonlinear.newton"))
         for where in ("febio_warp.__main__.main", "febio_warp.__main__.command_parser"):
             with self.subTest(where), mock.patch.dict(sys.modules, broken):
-                with mock.patch(where, side_effect=lambda *_, **__: os.kill(os.getpid(), signal.SIGTERM)):
+                with mock.patch(where, side_effect=lambda *_, **__: signal.raise_signal(signal.SIGTERM)):
                     code, printed = self.call("-i", feb)
             self.assertEqual(code, 1)
             self.assertIn("signal SIGTERM", printed)
@@ -248,8 +248,10 @@ class Endings(InAFolder):
     def test_a_signal_outside_the_solve(self):
         """SIGTERM while the model is built, and while the plot file is written."""
 
+        # Raised in this process: on Windows `os.kill` would end it with no
+        # handler run, and a signal from another process is not delivered.
         def terminate(*_, **__):
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
 
         for where in ("febio_warp.analysis.steps.build_system", "febio_warp.io.write_xplt"):
             with self.subTest(where), mock.patch(where, side_effect=terminate):

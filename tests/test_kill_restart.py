@@ -4,7 +4,8 @@
 (docs/design/restart.md, section 12; Handoff BG, part BG3).
 
 `python -m febio_warp run INPUT --dump` runs in a child process, which is
-sent SIGKILL after a chosen dump: nothing of the run can react to that.
+sent SIGKILL (on Windows, ended by TerminateProcess) after a chosen dump:
+nothing of the run can react to that.
 Then `run INPUT --restart <stem>.dump.npz --dump` continues from the last
 State written whole. Held:
 
@@ -47,6 +48,9 @@ wp.config.quiet = True
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems" / "inputs"
 CLOSE = 1e-9 if not DEVICE.startswith("cuda") else 1e-6
+#: The exit code of a child ended by `Popen.kill`: SIGKILL, or on Windows
+#: TerminateProcess, which has no signals and ends the process with code 1.
+KILLED = 1 if sys.platform == "win32" else -signal.SIGKILL
 CONVERGED = re.compile(r"^converged at time (\S+) in (\d+) iterations")
 
 #: A time stepper whose step sizes follow the iteration counts, so that the
@@ -87,11 +91,12 @@ class KilledAndRestarted(unittest.TestCase):
             if line.startswith("dump: wrote"):
                 dumps += 1
                 if dumps == kill_after:
-                    child.send_signal(signal.SIGKILL)
+                    self.assertIsNone(child.poll(), "the child ended before it was killed")
+                    child.kill()
                     break
         child.stdout.close()
         child.wait(timeout=600)
-        self.assertEqual(child.returncode, -signal.SIGKILL, "the child ended before it was killed")
+        self.assertEqual(child.returncode, KILLED, "the child ended before it was killed")
         dump = where / f"{name}.dump.npz"
         # The time of the State written whole last (the line says it to six digits).
         killed_at = read_state(dump, build_system(read_feb(feb), device=DEVICE)).time
