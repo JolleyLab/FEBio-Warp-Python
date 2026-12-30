@@ -227,14 +227,14 @@ class Plumbing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "r.toml"
             path.write_text(
-                f'input = "{SOLID}"\nlinear_solver = "direct"\nfactor_dtype = "float32"\nrefine = "stagnation"\n'
+                f'input = "{SOLID.as_posix()}"\nlinear_solver = "direct"\nfactor_dtype = "float32"\nrefine = "stagnation"\n'
             )
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = main(["run", str(path)])
             self.assertEqual(code, 2)
             self.assertIn("refine=stagnation are choices of the cuDSS linear solvers", out.getvalue())
-            path.write_text(f'input = "{SOLID}"\nlinear_solver = "direct"\n')
+            path.write_text(f'input = "{SOLID.as_posix()}"\nlinear_solver = "direct"\n')
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = main(["run", str(path), "--factor-dtype", "float32", "--refine", "stagnation"])

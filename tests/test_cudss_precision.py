@@ -368,7 +368,7 @@ class ChoicesReachTheSolver(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
             path.write_text(
-                f'input = "{SOLID}"\ndevice = "{DEVICE}"\nlinear_solver = "cudss-lazy"\n'
+                f'input = "{SOLID.as_posix()}"\ndevice = "{DEVICE}"\nlinear_solver = "cudss-lazy"\n'
                 'factor_dtype = "float32"\nrefine = 1\n'
             )
             code, text = call(["run", str(path), "-o", str(pathlib.Path(tmp) / "p.xplt")])
@@ -591,7 +591,7 @@ class Refusals(unittest.TestCase):
             run(system, linear_solver="direct", refine=1)
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
-            path.write_text(f'input = "{SOLID}"\nlinear_solver = "direct"\nfactor_dtype = "float32"\n')
+            path.write_text(f'input = "{SOLID.as_posix()}"\nlinear_solver = "direct"\nfactor_dtype = "float32"\n')
             code, text = call(["run", str(path)])
             self.assertEqual(code, 2)
             self.assertIn("choices of the cuDSS linear solvers", text)

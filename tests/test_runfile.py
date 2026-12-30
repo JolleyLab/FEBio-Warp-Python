@@ -49,7 +49,7 @@ class Load(unittest.TestCase):
     def test_reads_every_key(self):
         sha = hashlib.sha256(RETRY.read_bytes()).hexdigest()
         path = self.write(
-            f'input = "{RETRY}"\ninput_sha256 = "{sha}"\npreset = "febio_warp"\ndevice = "cpu"\n'
+            f'input = "{RETRY.as_posix()}"\ninput_sha256 = "{sha}"\npreset = "febio_warp"\ndevice = "cpu"\n'
             'linear_solver = "direct"\noutput = "out/r.xplt"\n'
             '[choices]\nbeams = "febio"\n[control]\ndtol = 1e-4\netol = 1e-4\ndtmax = 0.02\n'
         )
@@ -63,26 +63,26 @@ class Load(unittest.TestCase):
     def test_dump_and_restart(self):
         """--dump and --restart as keys: a stride (true for 1), and a State
         file relative to the run file."""
-        run = load(self.write(f'input = "{RETRY}"\ndump = true\nrestart = "out/r.dump.npz"\n'))
+        run = load(self.write(f'input = "{RETRY.as_posix()}"\ndump = true\nrestart = "out/r.dump.npz"\n'))
         self.assertEqual((run.dump, run.restart), (1, self.dir / "out" / "r.dump.npz"))
-        self.assertEqual(load(self.write(f'input = "{RETRY}"\ndump = 5\n')).dump, 5)
-        self.assertIsNone(load(self.write(f'input = "{RETRY}"\ndump = false\n')).dump)
-        for text in (f'input = "{RETRY}"\ndump = 0\n', f'input = "{RETRY}"\ndump = "often"\n'):
+        self.assertEqual(load(self.write(f'input = "{RETRY.as_posix()}"\ndump = 5\n')).dump, 5)
+        self.assertIsNone(load(self.write(f'input = "{RETRY.as_posix()}"\ndump = false\n')).dump)
+        for text in (f'input = "{RETRY.as_posix()}"\ndump = 0\n', f'input = "{RETRY.as_posix()}"\ndump = "often"\n'):
             with self.assertRaisesRegex(RunFileError, "dump must be"):
                 load(self.write(text))
         with self.assertRaisesRegex(RunFileError, "restart must be a string"):
-            load(self.write(f'input = "{RETRY}"\nrestart = 3\n'))
+            load(self.write(f'input = "{RETRY.as_posix()}"\nrestart = 3\n'))
 
     def test_factor_dtype_and_refine(self):
         """The precision of a cuDSS solver's factors and its refinement: read
         when given, None when not, refused when not one of the values."""
-        run = load(self.write(f'input = "{RETRY}"\nfactor_dtype = "float32"\nrefine = 1\n'))
+        run = load(self.write(f'input = "{RETRY.as_posix()}"\nfactor_dtype = "float32"\nrefine = 1\n'))
         self.assertEqual((run.factor_dtype, run.refine), ("float32", 1))
-        run = load(self.write(f'input = "{RETRY}"\n'))
+        run = load(self.write(f'input = "{RETRY.as_posix()}"\n'))
         self.assertEqual((run.factor_dtype, run.refine), (None, None))
         for text in ('factor_dtype = "float16"\n', "factor_dtype = 32\n"):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "factor_dtype must be"):
-                load(self.write(f'input = "{RETRY}"\n' + text))
+                load(self.write(f'input = "{RETRY.as_posix()}"\n' + text))
         for text in (
             "refine = 2\n",
             "refine = true\n",
@@ -94,20 +94,20 @@ class Load(unittest.TestCase):
                 self.subTest(text=text),
                 self.assertRaisesRegex(RunFileError, 'refine must be 0, 1, "auto" or "stagnation"'),
             ):
-                load(self.write(f'input = "{RETRY}"\n' + text))
-        run = load(self.write(f'input = "{RETRY}"\nfactor_dtype = "float32"\nrefine = "stagnation"\n'))
+                load(self.write(f'input = "{RETRY.as_posix()}"\n' + text))
+        run = load(self.write(f'input = "{RETRY.as_posix()}"\nfactor_dtype = "float32"\nrefine = "stagnation"\n'))
         self.assertEqual((run.factor_dtype, run.refine), ("float32", "stagnation"))
 
     def test_pivot(self):
         """cuDSS's pivoting: read when given, None when not, refused when not
         a name of cudss.PIVOTS."""
-        self.assertEqual(load(self.write(f'input = "{RETRY}"\npivot = "NONE"\n')).pivot, "NONE")
-        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).pivot)
+        self.assertEqual(load(self.write(f'input = "{RETRY.as_posix()}"\npivot = "NONE"\n')).pivot, "NONE")
+        self.assertIsNone(load(self.write(f'input = "{RETRY.as_posix()}"\n')).pivot)
         for text in ('pivot = "PIVOT_NONE"\n', "pivot = 0\n"):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "pivot is .*; it is one of AUTO"):
-                load(self.write(f'input = "{RETRY}"\n' + text))
+                load(self.write(f'input = "{RETRY.as_posix()}"\n' + text))
         # Other than AUTO with FP32 factors, every refinement: exploration only.
-        text = f'input = "{RETRY}"\nfactor_dtype = "float32"\n'
+        text = f'input = "{RETRY.as_posix()}"\nfactor_dtype = "float32"\n'
         for refine in ("", "refine = 0\n", "refine = 1\n", 'refine = "auto"\n'):
             with self.subTest(refine=refine):
                 self.assertEqual(load(self.write(text + refine + 'pivot = "NONE"\n')).pivot, "NONE")
@@ -116,7 +116,7 @@ class Load(unittest.TestCase):
         """A linear preset with settings over it, or beside a choice, that
         the run would refuse whatever the device is refused at load, with
         the run's message (LinearSettings.check and check_factors)."""
-        head = f'input = "{RETRY}"\n'
+        head = f'input = "{RETRY.as_posix()}"\n'
         for text, message in (
             (
                 'linear_preset = "fp32-refine1"\nlinear_solver = "direct"\n',
@@ -151,11 +151,11 @@ class Load(unittest.TestCase):
 
     def test_symmetric(self):
         """cuDSS's symmetric type: read when given, None when not, a bool only."""
-        self.assertIs(load(self.write(f'input = "{RETRY}"\nsymmetric = false\n')).symmetric, False)
-        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).symmetric)
+        self.assertIs(load(self.write(f'input = "{RETRY.as_posix()}"\nsymmetric = false\n')).symmetric, False)
+        self.assertIsNone(load(self.write(f'input = "{RETRY.as_posix()}"\n')).symmetric)
         for text in ('symmetric = "true"\n', "symmetric = 1\n"):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
-                load(self.write(f'input = "{RETRY}"\n' + text))
+                load(self.write(f'input = "{RETRY.as_posix()}"\n' + text))
 
     def test_the_gate_keys(self):
         """analysis_gate, pattern_pad and stagnation_fp64_after: read when
@@ -167,7 +167,7 @@ class Load(unittest.TestCase):
 
         # Every key of the linear solve is a key of a run file ([choices] has contact_pattern).
         self.assertEqual(set(LINEAR_FILE_KEYS), set(LINEAR_KEYS) - {"contact_pattern"})
-        head = f'input = "{RETRY}"\n'
+        head = f'input = "{RETRY.as_posix()}"\n'
         run = load(self.write(head))
         self.assertEqual((run.analysis_gate, run.pattern_pad, run.stagnation_fp64_after), (None, None, None))
         run = load(self.write(head + 'linear_preset = "fp64-lazy"\nanalysis_gate = 0.1\npattern_pad = "keep_last"\n'))
@@ -192,20 +192,20 @@ class Load(unittest.TestCase):
                 load(self.write(head + text))
 
     def test_relative_input(self):
-        path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
+        path = self.write(f'input = "{pathlib.Path(os.path.relpath(RETRY, self.dir)).as_posix()}"\n')
         self.assertEqual(load(path).input, RETRY)
 
     def test_refusals(self):
         cases = {
-            f'input = "{RETRY}"\nthreads = 4\n': "unknown keys",
+            f'input = "{RETRY.as_posix()}"\nthreads = 4\n': "unknown keys",
             'preset = "febio"\n': "no input",
-            f'input = "{RETRY}"\npreset = "fast"\n': "preset 'fast'",
-            f'input = "{RETRY}"\n[choices]\nbeams = "exact"\n': "beams must be one of",
-            f'input = "{RETRY}"\n[choices]\ncolour = "red"\n': "'colour' is not a choice",
-            f'input = "{RETRY}"\n[control]\nmaxref = 5\n': "unknown [control] keys",
-            f'input = "{RETRY}"\n[control]\ndtol = "small"\n': "dtol must be a number",
-            f'input = "{RETRY}"\n[control]\nfixed_grid = true\ndtmax = 0.1\n': "no effect with fixed_grid",
-            f'input = "{RETRY}"\ninput_sha256 = "{"0" * 64}"\n': "another version of the file",
+            f'input = "{RETRY.as_posix()}"\npreset = "fast"\n': "preset 'fast'",
+            f'input = "{RETRY.as_posix()}"\n[choices]\nbeams = "exact"\n': "beams must be one of",
+            f'input = "{RETRY.as_posix()}"\n[choices]\ncolour = "red"\n': "'colour' is not a choice",
+            f'input = "{RETRY.as_posix()}"\n[control]\nmaxref = 5\n': "unknown [control] keys",
+            f'input = "{RETRY.as_posix()}"\n[control]\ndtol = "small"\n': "dtol must be a number",
+            f'input = "{RETRY.as_posix()}"\n[control]\nfixed_grid = true\ndtmax = 0.1\n': "no effect with fixed_grid",
+            f'input = "{RETRY.as_posix()}"\ninput_sha256 = "{"0" * 64}"\n': "another version of the file",
             'input = "missing.feb"\n': "not found",
             "input = \n": "not TOML",
         }
@@ -307,7 +307,7 @@ class Command(unittest.TestCase):
         command line's device and output after it."""
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
-            path.write_text(f'input = "{PRESSURE}"\npreset = "febio_warp"\n[control]\ndtol = 1e-4\n')
+            path.write_text(f'input = "{PRESSURE.as_posix()}"\npreset = "febio_warp"\n[control]\ndtol = 1e-4\n')
             code, text = call(["run", str(path), "--device", DEVICE, "-o", str(pathlib.Path(tmp) / "p.xplt")])
             self.assertEqual(code, 0, text)
             self.assertIn("Settings of this run: preset febio_warp.", text)
@@ -325,14 +325,14 @@ class Command(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
             path.write_text(
-                f'input = "{PRESSURE}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\noutput = "out/q.xplt"\n'
+                f'input = "{PRESSURE.as_posix()}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\noutput = "out/q.xplt"\n'
                 '[choices]\nbeams = "febio"\n'
             )
             code, text = call(["run", str(path), "--preset", "febio", "--beams", "invariant"])
             self.assertEqual(code, 0, text)
             self.assertIn('Settings of this run: preset febio, with beams="invariant".', text)
             self.assertTrue((pathlib.Path(tmp) / "out" / "q.xplt").is_file())
-            path.write_text(f'input = "{PRESSURE}"\nlinear_solver = "bogus"\n')
+            path.write_text(f'input = "{PRESSURE.as_posix()}"\nlinear_solver = "bogus"\n')
             code, text = call(["run", str(path)])
             self.assertEqual(code, 2)
             self.assertIn("bogus", text)
@@ -345,7 +345,7 @@ class Command(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
             path.write_text(
-                f'input = "{PRESSURE}"\ndevice = "{DEVICE}"\noutput = "p.xplt"\n'
+                f'input = "{PRESSURE.as_posix()}"\ndevice = "{DEVICE}"\noutput = "p.xplt"\n'
                 'linear_preset = "fp64-lazy"\nanalysis_gate = 0.1\n'
             )
             code, text = call(["run", str(path), "--linear-solver", "direct"])
@@ -360,9 +360,8 @@ class Command(unittest.TestCase):
     def test_inspect_takes_the_files_beam(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "p.toml"
-            path.write_text(
-                f'input = "{EXAMPLE.parent / "../../references/small_problems/inputs/tv_small_deploy_line2_L05.feb"}"\n[choices]\nbeams = "invariant"\n'
-            )
+            feb = EXAMPLE.parent / "../../references/small_problems/inputs/tv_small_deploy_line2_L05.feb"
+            path.write_text(f'input = "{feb.as_posix()}"\n[choices]\nbeams = "invariant"\n')
             code, text = call(["inspect", str(path)])
         self.assertIn("invariant-beam", text)
 
@@ -373,11 +372,11 @@ class Refusals(unittest.TestCase):
             path = pathlib.Path(tmp) / "p.toml"
             for body in (
                 "input = 3\n",
-                f'input = "{PRESSURE}"\nchoices = "x"\n',
-                f'input = "{PRESSURE}"\ncontrol = 3\n',
-                f'input = "{PRESSURE}"\npreset = ["a"]\n',
-                f'input = "{PRESSURE}"\ninput_sha256 = 1\n',
-                f'input = "{PRESSURE}"\n[control]\ndtol = -1\n',
+                f'input = "{PRESSURE.as_posix()}"\nchoices = "x"\n',
+                f'input = "{PRESSURE.as_posix()}"\ncontrol = 3\n',
+                f'input = "{PRESSURE.as_posix()}"\npreset = ["a"]\n',
+                f'input = "{PRESSURE.as_posix()}"\ninput_sha256 = 1\n',
+                f'input = "{PRESSURE.as_posix()}"\n[control]\ndtol = -1\n',
                 'input = "model_repository:../x.feb"\n',
             ):
                 path.write_text(body)

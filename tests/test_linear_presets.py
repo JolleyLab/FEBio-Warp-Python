@@ -433,7 +433,7 @@ class RunFile(unittest.TestCase):
 
     def write(self, body: str) -> pathlib.Path:
         path = pathlib.Path(self.tmp.name) / "r.toml"
-        path.write_text(f'input = "{PRESSURE}"\noutput = "out/r.xplt"\n{body}')
+        path.write_text(f'input = "{PRESSURE.as_posix()}"\noutput = "out/r.xplt"\n{body}')
         return path
 
     def test_the_key(self):
@@ -817,7 +817,7 @@ class Registration(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(lines_of(text), [line])
         path = pathlib.Path(self.tmp.name) / "r.toml"
-        path.write_text(f'input = "{PRESSURE}"\noutput = "out/r.xplt"\nlinear_preset = "{self.NAME}"\n')
+        path.write_text(f'input = "{PRESSURE.as_posix()}"\noutput = "out/r.xplt"\nlinear_preset = "{self.NAME}"\n')
         self.assertEqual(load(path).linear_preset, self.NAME)
         code, text = call(["run", str(path), "--device", DEVICE])
         self.assertEqual(code, 0, text)

@@ -215,7 +215,9 @@ class Folder(unittest.TestCase):
 
     def write(self, name, text="", feb=None):
         path = self.dir / f"{name}.toml"
-        path.write_text(f'input = "{feb or self.feb}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\n{text}')
+        path.write_text(
+            f'input = "{pathlib.Path(feb or self.feb).as_posix()}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\n{text}'
+        )
         return path
 
     def record(self, name):
@@ -303,7 +305,7 @@ class Records(Folder):
         self.assertEqual(record["gradients_refused_because"], ["the run did not complete"])
         self.assertEqual([c["time_steps"] for c in record["counts"]], [5, 5])
         # From its State on the input without the jump: allowed, as from any other (R10).
-        _, record = self.run_file("again", f'restart = "{state}"\noutput = "again.xplt"\n')
+        _, record = self.run_file("again", f'restart = "{state.as_posix()}"\noutput = "again.xplt"\n')
         self.assertTrue(record["completed"])
         self.assertEqual((record["start"]["path"], record["start"]["sha256"]), (state.name, sha256(state)))
         self.assertEqual(record["start"]["provenance"], read_provenance(state))
@@ -577,7 +579,9 @@ class Records(Folder):
             return [text] if bad else []
 
         out, vtk = self.dir / "sub" / "a.xplt", "../elsewhere.vtkhdf"
-        path = self.write("private", f'reference = "{RETRY}"\ndump = 1\nkeep = [1.0]\n[control]\nlast_step = 1\n')
+        path = self.write(
+            "private", f'reference = "{RETRY.as_posix()}"\ndump = 1\nkeep = [1.0]\n[control]\nlast_step = 1\n'
+        )
         with (
             mock.patch("febio_warp.io.write_vtkhdf"),
             mock.patch("febio_warp.runfile.compare_plot_files", return_value=[]),

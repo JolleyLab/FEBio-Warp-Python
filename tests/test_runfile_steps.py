@@ -65,7 +65,9 @@ class ThreeSteps(unittest.TestCase):
 
     def write(self, name, text="", feb=None):
         path = self.dir / f"{name}.toml"
-        path.write_text(f'input = "{feb or self.feb}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\n{text}')
+        path.write_text(
+            f'input = "{pathlib.Path(feb or self.feb).as_posix()}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\n{text}'
+        )
         return path
 
     def model(self):

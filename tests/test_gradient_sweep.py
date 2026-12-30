@@ -82,7 +82,9 @@ class Arguments(unittest.TestCase):
         main = tool().main
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
-            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\n[control]\ndtol = 1e-10\netol = 1e-10\n')
+            (out / "r.toml").write_text(
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\n[control]\ndtol = 1e-10\netol = 1e-10\n'
+            )
             main(
                 [
                     "fd",
@@ -109,7 +111,9 @@ class Arguments(unittest.TestCase):
         main = tool().main
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
-            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\n')
+            (out / "r.toml").write_text(
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\n'
+            )
             common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
             main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
             info = json.loads((out / "a.json").read_text())
@@ -129,11 +133,11 @@ class Arguments(unittest.TestCase):
             out = pathlib.Path(d)
             common = ["--tol", "1e-10", "--output", "y0"]
             (out / "r.toml").write_text(
-                f'input = "{INPUT}"\npreset = "febio"\nlinear_solver = "direct"\nsymmetric = true\n'
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_solver = "direct"\nsymmetric = true\n'
             )
             with self.assertRaisesRegex(SystemExit, "symmetric=True .* is a choice of the cuDSS linear solvers"):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), "--device", DEVICE, *common])
-            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\nsymmetric = true\n')
+            (out / "r.toml").write_text(f'input = "{INPUT.as_posix()}"\npreset = "febio"\nsymmetric = true\n')
             with self.assertRaisesRegex(ValueError, "symmetric=True .* is a choice of the cuDSS linear solvers"):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), "--device", "cpu", *common])
 
@@ -146,21 +150,21 @@ class Arguments(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
             common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
-            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\nanalysis_gate = 0.1\n')
+            (out / "r.toml").write_text(f'input = "{INPUT.as_posix()}"\npreset = "febio"\nanalysis_gate = 0.1\n')
             with self.assertRaisesRegex(SystemExit, 'choices of the linear solver "cudss-lazy"'):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
             (out / "r.toml").write_text(
-                f'input = "{INPUT}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\npattern_pad = "keep_last"\n'
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\npattern_pad = "keep_last"\n'
             )
             with self.assertRaisesRegex(SystemExit, 'choices of the linear solver "cudss-lazy"'):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
             (out / "r.toml").write_text(
-                f'input = "{INPUT}"\npreset = "febio"\nlinear_preset = "fp32-refine1"\nstagnation_fp64_after = 2\n'
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_preset = "fp32-refine1"\nstagnation_fp64_after = 2\n'
             )
             with self.assertRaisesRegex(SystemExit, 'a choice of refine "stagnation"'):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
             (out / "r.toml").write_text(
-                f'input = "{INPUT}"\npreset = "febio"\nlinear_solver = "direct"\nanalysis_gate = 0\n'
+                f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_solver = "direct"\nanalysis_gate = 0\n'
             )
             main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
             info = json.loads((out / "a.json").read_text())

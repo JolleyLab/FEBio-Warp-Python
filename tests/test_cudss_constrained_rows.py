@@ -130,7 +130,7 @@ class Values(unittest.TestCase):
             _unregister_linear_preset("testpkg-rows")
 
     def test_a_run_file(self):
-        head = f'input = "{HEX_BLOCK}"\n'
+        head = f'input = "{HEX_BLOCK.as_posix()}"\n'
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "run.toml"
 
