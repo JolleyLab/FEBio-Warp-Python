@@ -55,6 +55,7 @@ Warp gets a message and not a traceback.
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib.util
 import os
 import re
@@ -460,7 +461,11 @@ class _Screen:
     def _try(self, action, *arguments):
         try:
             return action(*arguments)
-        except BrokenPipeError:
+        except OSError as error:
+            # Windows says EINVAL of a pipe whose reader has gone.
+            gone = isinstance(error, BrokenPipeError) or (os.name == "nt" and error.errno == errno.EINVAL)
+            if not gone:
+                raise
             # Also for what is still in the buffer, which the interpreter
             # writes at its exit (exit status 120).
             null = os.open(os.devnull, os.O_WRONLY)
