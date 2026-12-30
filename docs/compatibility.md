@@ -65,9 +65,11 @@ such a machine stays on that branch.
 | Quadro RTX 8000 | 7.5 | `gpu` and `gpu-cu12` |
 | Tesla P100 (PCIe, 16 GB) | 6.0 | `gpu-cu12` with Warp's `+cu12` wheel |
 
-GitHub Actions runs the `ci` tier on the CPU only. Tests on a GPU are run locally by contributors
-([tests](../tests/README.md#gpu-runs)); cards below compute capability 7.5
-are not covered by any automatic run.
+GitHub Actions runs the `ci` tier on the CPU, under Linux and under Windows, for every pull
+request; under Windows also five test modules on paths, run files and round-off. The rest of the
+suite is run under Linux only. Tests on a GPU are run locally by contributors
+([tests](../tests/README.md#gpu-runs)). A GPU under Windows and cards below compute capability
+7.5 are not covered by any automatic run.
 
 ## Libraries
 

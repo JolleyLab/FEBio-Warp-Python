@@ -62,7 +62,7 @@ does not exist, a `CI` name does not load or names a test above quick, or an are
 `cpu` on every pull request and push to `main`. `cpu` installs the `dev` extra, checks out FEBio's
 test suite at `986005f`, and runs `tools/run_tests.py --tier ci`, keeping Warp's kernel cache between
 pull request runs as its comments describe. `cpu-windows` runs the same tier on Windows, and the
-modules that meet paths, symlinks and run files; for now it blocks nothing. `.github/workflows/gpu.yml` runs the quick tier on a
+modules that meet paths, symlinks and run files; `tools/merge_pr.sh` warns when it is not green. `.github/workflows/gpu.yml` runs the quick tier on a
 billed GPU runner, only when started by hand.
 
 **The scoreboard.** `tools/suite_scoreboard.py --compare` checks FEBio's test suite against the

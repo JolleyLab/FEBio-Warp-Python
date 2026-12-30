@@ -33,5 +33,8 @@ for need in lint cpu; do
         '[.[] | select(.name == $n) | .result] | if . == [] then "missing" else unique | join(", ") end' <<<"$checks")
     [ "$result" = success ] || { echo "#$number: check $need at ${head:0:7} is $result"; exit 1; }
 done
+# Not required: a change of GitHub's Windows runner would hold every merge.
+windows=$(jq -r '[.[] | select(.name == "cpu-windows") | .result] | if . == [] then "missing" else unique | join(", ") end' <<<"$checks")
+[ "$windows" = success ] || echo "Warning: #$number: check cpu-windows at ${head:0:7} is $windows" >&2
 gh pr merge "$number" -R "$repo" --merge --match-head-commit "$head"
 echo "#$number merged at ${head:0:7}"

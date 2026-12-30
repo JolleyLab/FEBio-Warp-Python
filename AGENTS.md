@@ -63,6 +63,7 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` in test files.
 - Avoid timing-based assertions. They are unreliable on shared CI runners.
 - A restart or retry comparison on a GPU needs both deterministic modes (Warp's and cuDSS's), and the cuDSS solvers dropped at the State (restart) or at the attempt that fails (retry); without them, compare only inputs with one end state ([docs/design/restart.md](docs/design/restart.md#13-standing-tests-findings-and-the-gpu-rule), section 13).
+- The tests also run on Windows: the rules for that are in `tests/README.md`, "Writing a test".
 - State plainly in the pull request what was and was not run, including whether a GPU was used.
 
 ### How much to run
