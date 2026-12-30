@@ -266,7 +266,7 @@ class FebioLog:
         log that is there, under a box, as FEBioRestart::Init does."""
         from . import __version__
 
-        self.file = self.log_path.open("a" if self.restart else "w")
+        self.file = self.log_path.open("a" if self.restart else "w", encoding="utf-8")
         if self.restart and self.file.tell():
             line = " " + "*" * 73 + "\n"
             self.file.write(f"\n{line} * {' - R E S T':>33}{' A R T -':<36} *\n")
@@ -359,7 +359,7 @@ class FebioLog:
             self.open()
             for target in self.data_files.values():
                 if not self.restart:
-                    target.write_text("")
+                    target.write_text("", encoding="utf-8")
         from .output.logdata import record_entry
 
         records = self.logged < len(self.results.logged) and bool(self.records)
@@ -371,7 +371,7 @@ class FebioLog:
                 # To the file only, as FEBioModel::WriteData.
                 self.write(heading.removesuffix("\n"), echo=False)
                 if record.file:
-                    with self.data_files[record.number].open("a") as file:
+                    with self.data_files[record.number].open("a", encoding="utf-8") as file:
                         file.write(rows)
         if records:
             self.write(echo=False)  # a reader takes the rows up to the empty line
@@ -450,7 +450,8 @@ def solve_failed(error) -> bool:
 
 class _Screen:
     """A standard stream whose reader may go away (`| head`): what is printed
-    after that is dropped, and the run goes on."""
+    after that is dropped, and the run goes on. A character the stream's
+    encoding lacks (a file or a pipe on Windows) is printed as its escape."""
 
     def __init__(self, stream):
         self.stream = stream
@@ -473,7 +474,11 @@ class _Screen:
             os.close(null)
 
     def write(self, text):
-        self._try(self.stream.write, text)
+        try:
+            self._try(self.stream.write, text)
+        except UnicodeEncodeError:
+            encoding = self.stream.encoding  # the error names some only as "charmap"
+            self._try(self.stream.write, text.encode(encoding, "backslashreplace").decode(encoding))
         return len(text)
 
     def flush(self):

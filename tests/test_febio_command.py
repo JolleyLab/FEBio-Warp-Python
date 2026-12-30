@@ -33,7 +33,7 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.__main__ import command_parser
-from febio_warp.febio_command import DEVICE_VARIABLE, ERROR, NORMAL, FebioLog, main
+from febio_warp.febio_command import DEVICE_VARIABLE, ERROR, NORMAL, FebioLog, _Screen, main
 from febio_warp.io import read_feb, read_xplt
 from febio_warp.output.logdata import LOG_HEAD, is_foreign_log, read_data_file, read_log_records
 
@@ -277,6 +277,21 @@ class Endings(InAFolder):
         self.assertTrue(feb.with_suffix(".log").read_text().endswith(NORMAL + "\n\n"))
         self.assertTrue(feb.with_suffix(".xplt").is_file())
 
+    def test_a_screen_without_a_letter_of_the_name(self):
+        """Output to a file or a pipe on Windows has the platform's encoding:
+        a letter it lacks is escaped there, and whole in the log."""
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+        feb = self.input("bk_levels_mixed").rename(self.folder / "\u0394.feb")
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["-i", str(feb), "--device", DEVICE]), 0)
+        self.assertIn(b"\\u0394.xplt", out.buffer.getvalue())
+        self.assertIn("\u0394.feb", feb.with_suffix(".log").read_text(encoding="utf-8"))
+
+        # A letter of Latin-1 that this encoding lacks, beside one it has.
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1251", write_through=True)
+        _Screen(out).write("\u0416\u00e9")
+        self.assertEqual(out.buffer.getvalue(), b"\xc6\\xe9")
+
     def test_run_keeps_the_log_of_the_command(self):
         from febio_warp.__main__ import main as run
 
@@ -431,6 +446,31 @@ class Arguments(InAFolder):
                 self.assertEqual(self.call("-i", feb, *more, "--device", DEVICE)[0], 0)
                 self.assertEqual({p.name for p in feb.parent.iterdir()}, {feb.name, *kept})
                 self.assertTrue(null.is_char_device())
+
+    def test_text_files_state_their_encoding(self):
+        """Python warns where a text file is opened with the platform's
+        encoding: an error here, for the log, the data files and what reads
+        them. (On Windows that encoding is not UTF-8.)"""
+        feb = self.input("bk_levels_mixed")
+        script = self.folder / "script.py"
+        script.write_text(
+            "import sys\n"
+            "from febio_warp.febio_command import main\n"
+            "from febio_warp.io.atomic import replace_file\n"
+            "from febio_warp.output.logdata import is_foreign_log, read_data_file, read_log_records\n"
+            "feb, log, data, text = sys.argv[1:]\n"
+            "assert main(['-i', feb, '--device', 'cpu', '-silent']) == 0\n"
+            "assert is_foreign_log(log) and read_log_records(log) is not None and read_data_file(data)\n"
+            "replace_file(text, '\\u0394')\n"
+        )
+        modules = ("febio_warp.febio_command", "febio_warp.io.atomic", "febio_warp.output.logdata")
+        flags = [part for name in modules for part in ("-W", f"error::EncodingWarning:{name}")]
+        names = (feb, feb.with_suffix(".log"), self.folder / "levels_x1.txt", self.folder / "a.txt")
+        done = subprocess.run(
+            [sys.executable, "-X", "warn_default_encoding", *flags, script, *names], capture_output=True, text=True
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.folder / "a.txt").read_bytes(), "\u0394".encode())
 
     def test_a_data_file_is_the_one_named(self):
         """An absolute name, folders and `..`: that file is written, and one
