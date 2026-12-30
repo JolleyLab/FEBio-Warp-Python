@@ -19,7 +19,9 @@ import io
 import os
 import pathlib
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
@@ -163,6 +165,38 @@ class LostGround(unittest.TestCase):
     def test_inputs_left_out_by_only_are_not_lost(self):
         before = [{**ran("aa01"), "result": "counts"}, {**ran("bb02"), "result": "counts"}]
         self.assertEqual(self.lost([{**ran("aa01"), "result": "counts"}], before), [])
+
+
+class TimeLimits(unittest.TestCase):
+    """The time limit of a run, by the alarm signal or, on Windows, by a
+    timer thread: a run past it is a row that failed, and the solvers left
+    are not tried; a run within it leaves nothing to be raised later."""
+
+    def row(self, solve, limit=1):
+        row = {"name": "aa01", "runnable": True}
+        with mock.patch.object(scoreboard, "solve", solve):
+            scoreboard.run_input(row, "aa01.feb", STORED, "cpu", 1e-4, limit)
+        return row
+
+    def test_a_run_past_the_limit_failed(self):
+        tried = []
+
+        def endless(path, device, linear_solver):
+            tried.append(linear_solver)
+            stop = time.monotonic() + 30
+            while time.monotonic() < stop:
+                pass
+
+        row = self.row(endless)
+        self.assertEqual((row["result"], row["error"], tried), ("failed", "TimeLimit: over 1 s", ["direct"]))
+        self.assertLess(row["seconds"], 10)
+
+    def test_a_run_within_the_limit_is_left_alone(self):
+        row = self.row(lambda *_: (10, 30, 2.0), limit=1)
+        self.assertEqual(row["result"], "counts")
+        stop = time.monotonic() + 1.5  # past the limit: nothing is raised here
+        while time.monotonic() < stop:
+            pass
 
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")

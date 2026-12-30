@@ -42,12 +42,15 @@ with "cg" (bt01 has a singular first tangent); the row says which ran.
 import argparse
 import ast
 import collections
+import contextlib
+import ctypes
 import json
 import os
 import pathlib
 import re
 import signal
 import sys
+import threading
 import time
 
 # Runnable inputs whose stored norm is not a value to compare, with the reason
@@ -102,6 +105,44 @@ class TimeLimit(Exception):
     pass
 
 
+@contextlib.contextmanager
+def limited_to(seconds):
+    """Raise TimeLimit in the calling (main) thread once `seconds` have passed
+    inside the block. With SIGALRM where the platform has it. Windows has no
+    alarm signal: there a timer thread sets the exception in the main thread
+    (PyThreadState_SetAsyncExc). Either is raised between two Python
+    instructions, so a call into native code ends first."""
+
+    def expired(*_):
+        raise TimeLimit(f"over {seconds} s")
+
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(seconds)
+        try:
+            yield
+        finally:
+            signal.alarm(0)
+        return
+
+    set_exception = ctypes.pythonapi.PyThreadState_SetAsyncExc
+    thread = ctypes.c_ulong(threading.main_thread().ident)
+    # It takes a class, so the message is given where it arrives.
+    timer = threading.Timer(seconds, lambda: set_exception(thread, ctypes.py_object(TimeLimit)))
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except TimeLimit:
+        expired()
+    finally:
+        timer.cancel()
+        # Too late to cancel: the timer has set it, or is about to. Wait for
+        # it, and take back an exception that has not been raised yet.
+        timer.join()
+        set_exception(thread, None)
+
+
 def solve(path, device, linear_solver):
     """(steps, iterations, norm) of one input, as FEBio's -task=test counts them."""
     import numpy as np
@@ -124,16 +165,11 @@ def solve(path, device, linear_solver):
 
 def run_input(row, path, stored, device, tolerance, time_limit):
     """Run one runnable input and fill in its row."""
-
-    def expired(*_):
-        raise TimeLimit(f"over {time_limit} s")
-
     start = time.time()
     for linear_solver in ("direct", "cg"):
-        signal.signal(signal.SIGALRM, expired)
-        signal.alarm(time_limit)
         try:
-            row["steps"], row["iterations"], row["norm"] = solve(path, device, linear_solver)
+            with limited_to(time_limit):
+                row["steps"], row["iterations"], row["norm"] = solve(path, device, linear_solver)
             row["linear_solver"] = linear_solver
             row.pop("error", None)
             break
@@ -141,8 +177,6 @@ def run_input(row, path, stored, device, tolerance, time_limit):
             row.setdefault("error", f"{type(err).__name__}: {err}"[:200])
             if isinstance(err, TimeLimit):
                 break
-        finally:
-            signal.alarm(0)
     row["seconds"] = round(time.time() - start, 1)
     classify(row, stored, tolerance)
 
