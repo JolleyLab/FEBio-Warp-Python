@@ -353,7 +353,7 @@ DRIVER = textwrap.dedent(
             if how == "interrupt":
                 raise KeyboardInterrupt
             if how == "sigterm":
-                os.kill(os.getpid(), signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)  # on Windows os.kill would end the process
             if how == "error":
                 raise MemoryError("made to fail")
         return real(*args, **kwargs)

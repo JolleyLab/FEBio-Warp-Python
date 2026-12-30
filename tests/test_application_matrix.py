@@ -62,8 +62,9 @@ class Process(Folder):
 
     def test_a_line_can_kill_it(self):
         out = self.result(STEP + "import time; time.sleep(60)", on_line=lambda line, child: child.kill())
-        self.assertEqual((out["status"], out["exit"]), ("failed", -9))
+        self.assertEqual((out["status"], out["exit"]), ("failed", tool.KILLED))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows ends a process without a signal: no handler runs")
     def test_sigterm_ends_the_child_too(self):
         """The queue in a process of its own, its run a child that sleeps."""
         child = "import os, time; print(os.getpid(), flush=True); time.sleep(120)"

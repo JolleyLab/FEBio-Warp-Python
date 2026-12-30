@@ -140,6 +140,9 @@ ABOUT = "tools/application_matrix.py: "
 
 FAILED_ATTEMPT = re.compile(r"step to time (\S+) failed")
 CONVERGED = re.compile(r"converged at time (\S+) in (\d+) iterations")
+#: The exit code of a child ended by `Popen.kill`: SIGKILL, or on Windows
+#: TerminateProcess, which ends the process with code 1.
+KILLED = 1 if sys.platform == "win32" else -signal.SIGKILL
 #: Item 5 of the GPU rule: the difference, and the counts per time step.
 ITEM_5 = (1e-12, 3)
 
@@ -166,7 +169,9 @@ def process(argv, log, limit, env, on_line=None) -> dict:
     ("completed", "failed" or "time limit"), the seconds, the exit code, the
     reason of a failure and the time of the last converged time step. A
     SIGTERM or an interrupt stops the child too, and this process once the
-    child has ended: a run left alive would write into a cell made again."""
+    child has ended: a run left alive would write into a cell made again.
+    On Windows only an interrupt does: a process ended from outside is ended
+    by TerminateProcess, which runs no handler, and its child is left."""
     start = time.perf_counter()
     late, ended = threading.Event(), threading.Event()
     child = None
@@ -540,13 +545,13 @@ class Matrix:
             elif since[0] is not None and CONVERGED.search(line):
                 since[0] += 1
                 if since[0] == 2:
-                    child.send_signal(signal.SIGKILL)
+                    child.kill()
 
         try:
             killed = process(
                 [*argv, "--dump", full["middle"]], folder / "killed.log", self.limit(name), self.env, after_the_dump
             )
-            if killed["exit"] != -signal.SIGKILL or killed["status"] == "time limit":
+            if killed["exit"] != KILLED or killed["status"] == "time limit":
                 why = killed.get("reason", "it ended before it was killed")
                 return dict(killed, status="failed", reason=f"the run to be killed: {why}")
             with np.load(folder / "killed.dump.npz") as f:

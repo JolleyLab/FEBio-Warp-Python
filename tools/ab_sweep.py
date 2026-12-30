@@ -30,7 +30,8 @@ run
                       JSON where it parses, else as text. May repeat.
     --checkout PATH   run the inputs with the code and environment of another
                       checkout (a worktree of another commit): its
-                      `.venv/bin/python`, which imports that checkout's
+                      `.venv/bin/python` (on Windows
+                      `.venv\\Scripts\\python.exe`), which imports that checkout's
                       `febio_warp`. The inputs are this checkout's.
 
     Per input the record has the steps, iterations, failed time steps,
@@ -341,7 +342,8 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
     states = out.with_suffix(".states")
     states.mkdir(parents=True, exist_ok=True)
     checkout = pathlib.Path(arm["checkout"]).resolve() if arm.get("checkout") else ROOT
-    python = str(checkout / ".venv" / "bin" / "python") if arm.get("checkout") else sys.executable
+    in_venv = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+    python = str(checkout.joinpath(".venv", *in_venv)) if arm.get("checkout") else sys.executable
     record = {
         "tool": "ab_sweep",
         "arm": dict(arm, python=python),
