@@ -9,7 +9,7 @@ generated; nothing here is patient data. See
 | Path | Contents |
 |---|---|
 | `inputs/*.feb` | The FEBio input files |
-| `febio/*.json`, `febio_dev/*.json` | What FEBio 4.13.0, or FEBio develop, produced for an input: logged data, FEBio version and build, and the hash of the input it came from |
+| `febio/*.json`, `febio_dev/*.json` | What FEBio 4.13.0, or FEBio develop, produced for an input: logged data, FEBio version and build, and the hash of the input it came from (a record: tests do not check it, and Git may change the line endings) |
 | `generate.py` | Writes the input files and the index `cases.json` |
 | `shell_closed_forms.json` | The closed form of each `sh_cf_*` input, with its quantity and regime, written by `generate.py` from `generate_shell_closed_forms.py` |
 | `make_references.py` | Runs FEBio on each input and writes the reference. It records FEBio's output and checks nothing |

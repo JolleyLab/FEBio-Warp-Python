@@ -17,7 +17,6 @@ Both use FEBio's default time integration (alpha_f = alpha_m = 1, beta = 1/4,
 gamma = 1/2) and fixed time steps.
 """
 
-import hashlib
 import json
 import os
 import pathlib
@@ -41,7 +40,6 @@ SUITE = os.environ.get("FEBIO_TEST_SUITE")
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

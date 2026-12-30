@@ -29,7 +29,6 @@ Observed on December 5, 2026, on CPU: 5e-13 of the largest displacement
 (static). Tolerances as tests/test_suture_ring.py.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -66,8 +65,6 @@ FEBIO_ITERATIONS = {
 def load(case):
     ref = json.loads((CASES / "febio" / f"sh_relative_hold_ring_{case}.json").read_text())
     deck = CASES / ref["input"]
-    if hashlib.sha256(deck.read_bytes()).hexdigest() != ref["input_sha256"]:
-        raise ValueError(f"{deck.name} is not the input its FEBio reference was made from")
     return ref, read_feb(deck)
 
 

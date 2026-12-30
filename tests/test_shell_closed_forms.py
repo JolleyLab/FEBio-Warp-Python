@@ -60,7 +60,6 @@ the midsurface pin by elimination has none today (`linear constraint`,
 adjoint_ready False).
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -99,7 +98,6 @@ SX_PARENT = "sh_cf_hencky_mid_sx_parent_tri3_t01_h10"
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

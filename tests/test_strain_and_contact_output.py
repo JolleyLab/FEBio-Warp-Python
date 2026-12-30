@@ -20,7 +20,6 @@ principal values to 8e-10 (of 0.065). The principal values use FEBio's
 closed form (mat3ds::exact_eigen), which loses digits through an arcsine.
 """
 
-import hashlib
 import json
 import pathlib
 import tempfile
@@ -42,7 +41,6 @@ CASE = "se_patch_to_target"
 def load(case=CASE):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

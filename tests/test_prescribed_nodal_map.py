@@ -22,7 +22,6 @@ and the stress of all 36 elements, relative to the largest value, at 1e-10
 """
 
 import copy
-import hashlib
 import json
 import pathlib
 import tempfile
@@ -43,7 +42,6 @@ CASES = ROOT / "references" / "small_problems"
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

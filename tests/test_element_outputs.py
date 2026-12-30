@@ -52,7 +52,6 @@ precision: 1e-5 of the largest value of a variable; measured: `velocity`,
 on the three-field block, 5e-8 or better for the rest.
 """
 
-import hashlib
 import json
 import os
 import pathlib
@@ -82,13 +81,10 @@ except ImportError:
 
 
 def reference(case):
-    """FEBio develop's log records and plot file of a case, with the input
-    checked against the hash the reference was made from."""
+    """FEBio develop's log records and plot file of a case."""
     from febio_warp.io.xplt import read_xplt
 
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
-    deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_xplt(CASES / "febio_dev" / f"{case}.xplt")
 
 

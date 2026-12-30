@@ -18,7 +18,7 @@ FEBIO_BIN=/path/to/febio4 uv run references/model_repository/make_reference.py /
 
 A reference is valid only for the input whose hash it carries. The tests that use one read the
 input from the folder named in `FEBIO_MODEL_REPOSITORY` (the folder that holds `project_153/`,
-with the files as downloaded) and are skipped without it, or when the file there has another hash.
+with the files as downloaded) and are skipped without it, or when the file there has another hash (line endings aside).
 
 A reference may be read from a run FEBio made earlier (`--reuse --work FOLDER`, with FEBio's
 `run.log`, `run.xplt` and log data files in the folder). If that run was of an edited copy of

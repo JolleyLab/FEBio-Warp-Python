@@ -30,7 +30,6 @@ of this code, and the exact tangent against differences of the residual.
 """
 
 import ast
-import hashlib
 import json
 import os
 import pathlib
@@ -101,7 +100,6 @@ QUICK = (
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

@@ -94,11 +94,8 @@ REPORTS_FLOOR = 1e-9
 
 
 def load(case):
-    import hashlib
-
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

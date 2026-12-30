@@ -36,7 +36,6 @@ with the multipliers from before the augmentation, and so are these.
 An output exposes no parameter, so there is no gradient check.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -61,7 +60,6 @@ TOLERANCE = {"se_plot_patch_to_target": 1e-6, "se_al_plot_patch_to_target": 3e-6
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

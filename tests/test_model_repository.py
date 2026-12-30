@@ -37,7 +37,6 @@ A second reference for the same input, from FEBio develop at 32f11dd1 (MKL
 Pardiso, 8 threads), is compared with the preset of this code.
 """
 
-import hashlib
 import importlib.util
 import json
 import os
@@ -61,6 +60,7 @@ from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
 from febio_warp.loads import mass_damping
 from febio_warp.output.logdata import log_records, record_values
+from febio_warp.runfile import matches_sha256
 
 wp.config.quiet = True
 
@@ -140,7 +140,7 @@ class Project153(unittest.TestCase):
     def test_parametric_mitral_against_febio(self):
         path = project_file(153, "Parametric_Mitral.feb")
         ref = json.loads((REFERENCES / "project_153_Parametric_Mitral.json").read_text())
-        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+        if not matches_sha256(path, ref["input_sha256"]):
             self.skipTest(f"{path} is not the file the reference was made from")
         model = read_feb(path)
         # The linear solver. The pattern of the tangent changes as contact
@@ -220,7 +220,7 @@ class Project153(unittest.TestCase):
         """
         path = project_file(153, "Parametric_Mitral.feb")
         ref = json.loads((REFERENCES / "project_153_Parametric_Mitral_febio_dev.json").read_text())
-        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+        if not matches_sha256(path, ref["input_sha256"]):
             self.skipTest(f"{path} is not the file the reference was made from")
         model = read_feb(path)
         last = run(build_system(model, device=DEVICE, **FEBIO_WARP)).states[-1]
@@ -262,7 +262,7 @@ class Project134(unittest.TestCase):
     def test_dilation_mitral_on_the_preset_against_febio_dev(self):
         path = project_file(134, "Dilation_Mitral.feb")
         ref = json.loads((REFERENCES / "project_134_Dilation_Mitral.json").read_text())
-        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+        if not matches_sha256(path, ref["input_sha256"]):
             self.skipTest(f"{path} is not the file the reference was made from")
         model = read_feb(path)
         # The preset of this code: the smooth contact form, the exact

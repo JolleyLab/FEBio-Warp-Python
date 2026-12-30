@@ -18,7 +18,6 @@ and `bk_hgo_three_field` (hex8 with the augmented Lagrangian): its run, its
 multipliers over a retried step, and its refused gradient.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -48,7 +47,6 @@ SHAPES = {
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

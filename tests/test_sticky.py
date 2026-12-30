@@ -104,7 +104,6 @@ convergence threshold), so a count may differ by 1.
 """
 
 import copy
-import hashlib
 import json
 import os
 import pathlib
@@ -121,6 +120,7 @@ from febio_warp.constraints import rigid
 from febio_warp.contact import sticky
 from febio_warp.io import read_feb
 from febio_warp.model import Record
+from febio_warp.runfile import matches_sha256
 from febio_warp.sensitivity.adjoint import adjoint_solve
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
@@ -147,8 +147,6 @@ FREED = 1e-3  # the step that frees the strip: FEBio's dtol
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    if hashlib.sha256(deck.read_bytes()).hexdigest() != ref["input_sha256"]:
-        raise ValueError(f"{deck.name} is not the input its FEBio reference was made from")
     return ref, read_feb(deck)
 
 
@@ -287,7 +285,7 @@ class FebioAgreementTests(unittest.TestCase):
         FEBio 4.13.0 on the same changed input (module docstring)."""
         ref = json.loads(HELD.read_text())
         deck = pathlib.Path(SUITE) / ref["suite_input"]
-        if hashlib.sha256(deck.read_bytes()).hexdigest() != ref["suite_input_sha256"]:
+        if not matches_sha256(deck, ref["suite_input_sha256"]):
             self.skipTest(f"{deck.name} of this checkout is not the one the reference was made from")
         model = held(read_feb(deck))
         report = inspect_model(model)

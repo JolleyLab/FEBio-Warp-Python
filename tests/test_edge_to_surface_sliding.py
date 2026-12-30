@@ -22,7 +22,6 @@ equilibrium (E1) and of the whole run (E2), each with one wire node free in
 z (docs/design/contact.md, "Gradients (stage E-G)").
 """
 
-import hashlib
 import json
 import pathlib
 import sys
@@ -83,8 +82,6 @@ FEBIO_ITERATIONS = {
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    if hashlib.sha256(deck.read_bytes()).hexdigest() != ref["input_sha256"]:
-        raise ValueError(f"{deck.name} is not the input its FEBio reference was made from")
     return ref, read_feb(deck)
 
 

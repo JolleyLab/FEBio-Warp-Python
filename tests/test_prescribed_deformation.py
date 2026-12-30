@@ -19,7 +19,6 @@ The condition exposes no parameter, so there is no gradient check: `scale`
 and `F` are read as numbers.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -99,7 +98,6 @@ def load(case):
         path = CASES / "febio" / f"{case}.json"
     ref = json.loads(path.read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

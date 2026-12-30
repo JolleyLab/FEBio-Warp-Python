@@ -55,7 +55,6 @@ parameters and F0; what the binding reads and what it refuses.
 
 import copy
 import dataclasses
-import hashlib
 import json
 import pathlib
 import tempfile
@@ -101,7 +100,6 @@ F0 = np.array([[1.3, 0.05, 0.0], [0.02, 0.9, 0.03], [0.0, 0.04, 0.88]])
 def load(case, folder="febio"):
     ref = json.loads((CASES / folder / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

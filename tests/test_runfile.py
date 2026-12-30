@@ -16,7 +16,15 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.__main__ import main
 from febio_warp.io import read_feb
-from febio_warp.runfile import RunFileError, apply_control, compare_plot_files, load, resolve_device
+from febio_warp.runfile import (
+    RunFileError,
+    apply_control,
+    compare_plot_files,
+    load,
+    matches_sha256,
+    resolve_device,
+    sha256,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INPUTS = ROOT / "references" / "small_problems" / "inputs"
@@ -213,6 +221,27 @@ class Load(unittest.TestCase):
             with self.subTest(said=said), self.assertRaises(RunFileError) as caught:
                 load(self.write(text))
             self.assertIn(said, str(caught.exception))
+
+    def test_input_sha256_ignores_line_endings(self):
+        """An LF file and its CRLF copy match the hash of either content they
+        can stand for; a changed character does not; `sha256` stays that of
+        the bytes, which binary State files are checked by."""
+        text = b"<febio_spec>\n  <Module/>\n</febio_spec>\n"
+        lf, crlf, other = (self.dir / name for name in ("lf.feb", "crlf.feb", "other.feb"))
+        lf.write_bytes(text)
+        crlf.write_bytes(text.replace(b"\n", b"\r\n"))
+        other.write_bytes(crlf.read_bytes().replace(b"Module", b"module"))
+        digest = hashlib.sha256(text).hexdigest()
+        self.assertTrue(matches_sha256(lf, digest))
+        self.assertTrue(matches_sha256(crlf, digest.upper()))
+        self.assertTrue(matches_sha256(crlf, hashlib.sha256(crlf.read_bytes()).hexdigest()))
+        self.assertFalse(matches_sha256(other, digest))
+        self.assertEqual(load(self.write(f'input = "crlf.feb"\ninput_sha256 = "{digest}"\n')).input, crlf.resolve())
+        with self.assertRaisesRegex(RunFileError, "another version of the file"):
+            load(self.write(f'input = "other.feb"\ninput_sha256 = "{digest}"\n'))
+        state = self.dir / "state.npz"
+        state.write_bytes(b"PK\x03\x04\r\n\x00\n")
+        self.assertEqual(sha256(state), hashlib.sha256(b"PK\x03\x04\r\n\x00\n").hexdigest())
 
     def test_model_repository(self):
         """`model_repository:` resolves under FEBIO_MODEL_REPOSITORY; a missing

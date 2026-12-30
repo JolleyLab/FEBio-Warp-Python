@@ -5,7 +5,7 @@
 A run file is TOML::
 
     input = "model_repository:project_152/sensitivity_baseline_sim.feb"
-    input_sha256 = "0fb8ffde..."  # checked when given
+    input_sha256 = "0fb8ffde..."  # for a file from outside the repository: checked when given, line endings aside
     preset = "febio_warp"  # one of the presets, or left out (the defaults)
     linear_preset = "fp64-lazy"  # a linear preset, or left out (the linear solve of a run without one); --linear-preset
     device = "auto"  # Warp's default device: the first GPU, else the CPU
@@ -63,7 +63,8 @@ Inputs. A path is relative to the run file. `model_repository:` names a
 file of the FEBio model repository (https://repo.febio.org/modelRepo), as
 `model_repository:project_<number>/<file>`, under the folder in
 FEBIO_MODEL_REPOSITORY, or by default under ~/.cache/febio_warp/model_repository.
-A missing file raises with where to put it; `input_sha256` is checked.
+A missing file raises with where to put it; `input_sha256` is checked, and CRLF
+line endings in the file count as LF.
 """
 
 from __future__ import annotations
@@ -191,11 +192,21 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def matches_sha256(path: Path, expected: str) -> bool:
+    """Whether `expected` is the sha256 of the file, either of its bytes as
+    they are or of its bytes with every CRLF as LF: a text file that Git or a
+    download wrote with Windows line endings is the same input."""
+    expected = expected.lower()
+    if sha256(path) == expected:
+        return True
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest() == expected
+
+
 def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, help_text: str | None = None) -> Path:
     """The file an input names: a path relative to `base`, or a file of the
     FEBio model repository (`model_repository:project_<n>/<file>`). Raises
-    RunFileError where it is missing (with where to get it) or where its
-    sha256 is not `expected_sha256`."""
+    RunFileError where it is missing (with where to get it) or where it
+    does not match `expected_sha256` (matches_sha256)."""
     if spec.startswith(REPOSITORY):
         relative = spec[len(REPOSITORY) :].lstrip("/")
         if ".." in Path(relative).parts:
@@ -217,10 +228,9 @@ def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, hel
         if not path.is_file():
             raise RunFileError(f"input {spec!r}: {path} not found" + (f"\n{help_text}" if help_text else ""))
     if expected_sha256 is not None:
-        found = sha256(path)
-        if found != expected_sha256.lower():
+        if not matches_sha256(path, expected_sha256):
             raise RunFileError(
-                f"input {spec!r}: {path} has sha256 {found}, the run file asks for {expected_sha256}: "
+                f"input {spec!r}: {path} has sha256 {sha256(path)}, the run file asks for {expected_sha256}: "
                 "another version of the file"
             )
     return path

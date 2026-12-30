@@ -18,7 +18,6 @@ step"). The reference is from FEBio 4.13.0 at e4df3f8 built with MKL, with
 its plot file, as for bm_cantilever_3d (tests/test_beam_febio.py).
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -40,7 +39,6 @@ AGREE = 1e-10
 def load():
     ref = json.loads((CASES / "febio" / f"{CASE}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

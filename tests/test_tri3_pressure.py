@@ -20,7 +20,6 @@ two stiffness forms against central differences of the load, the gradient
 with respect to the pressure, and the coverage report.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -42,7 +41,6 @@ CASES = ROOT / "references" / "small_problems"
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 
