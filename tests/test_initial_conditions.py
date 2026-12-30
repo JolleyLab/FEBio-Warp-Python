@@ -24,7 +24,6 @@ initial velocity, dy09 and ex02; both need contact interfaces that are not
 built here (sliding-facet-on-facet, and the explicit solver for ex02).
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -53,7 +52,6 @@ FEBIO_ITERATIONS = {
 def load(case):
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

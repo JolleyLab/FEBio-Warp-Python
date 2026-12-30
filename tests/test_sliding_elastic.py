@@ -39,7 +39,6 @@ grid of the reference is placed to avoid it.
 """
 
 import copy
-import hashlib
 import json
 import pathlib
 import unittest
@@ -62,7 +61,6 @@ CASE = "se_patch_to_target"
 def load(case=CASE):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

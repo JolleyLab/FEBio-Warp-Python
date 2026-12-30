@@ -16,7 +16,6 @@ references/small_problems: eight hex8 with eight frames, and free nodes
 whose displacements depend on them.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -41,7 +40,6 @@ ROW = "ElementData mat_axis, part Part1"
 def load(case=CASE):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

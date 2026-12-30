@@ -18,7 +18,6 @@ The variable is an output of the reactions the run already holds: it
 exposes no parameter, so there is no gradient check.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -45,7 +44,6 @@ LOAD = np.array([-0.02 * 2.0 * 8.0, 0.0, 9 * 0.004])
 def load():
     ref = json.loads((CASES / "febio" / f"{CASE}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

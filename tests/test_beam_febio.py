@@ -20,7 +20,6 @@ strategy as the input asks for it, which here is full Newton: the same
 number of iterations, 40, is part of the check.
 """
 
-import hashlib
 import json
 import os
 import pathlib
@@ -47,7 +46,6 @@ SUITE = os.environ.get("FEBIO_TEST_SUITE")
 def load(case=CASE):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

@@ -14,7 +14,6 @@ DRAFT (contact in a run, November 2026).
 The FEBio results of both were stored before this code existed.
 """
 
-import hashlib
 import itertools
 import json
 import pathlib
@@ -39,7 +38,6 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

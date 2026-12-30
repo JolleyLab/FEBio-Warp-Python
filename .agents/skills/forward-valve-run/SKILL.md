@@ -5,7 +5,7 @@ description: Use when running an application input (a valve or a device model) t
 
 # Run an application input and report it
 
-1. **Find the input.** Inputs of the FEBio model repository are not copied here: `FEBIO_MODEL_REPOSITORY` names the folder that holds `project_<n>/` as downloaded (`references/model_repository/README.md`). Where a stored reference records the input's hash, check it: `sha256sum INPUT.feb` against `input_sha256` in the reference.
+1. **Find the input.** Inputs of the FEBio model repository are not copied here: `FEBIO_MODEL_REPOSITORY` names the folder that holds `project_<n>/` as downloaded (`references/model_repository/README.md`). Where a stored reference records the input's hash, check it: `sha256sum INPUT.feb` against `input_sha256` in the reference (of the file with LF line endings).
 2. **Look at the input first**: `uv run -m febio_warp inspect INPUT.feb`. It lists what is read, built and refused, and exits non-zero if the input cannot run.
 3. **Choose the preset for the purpose of the run.**
    - **To compare with FEBio** (a stored reference, at the tolerances of `tests/test_model_repository.py`): FEBio's settings, `--preset febio`, or `--preset febio_4_13` for a reference made with FEBio 4.13.0 (what the references in `references/model_repository/` record in `febio.version`, and what the test runs).

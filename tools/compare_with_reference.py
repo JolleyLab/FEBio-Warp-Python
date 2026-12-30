@@ -38,7 +38,6 @@ whatever the differences.
 """
 
 import argparse
-import hashlib
 import json
 import pathlib
 import sys
@@ -147,6 +146,7 @@ def read_axial_force(model, plot: pathlib.Path) -> dict | None:
 def compare(run: pathlib.Path, deck: pathlib.Path, reference: pathlib.Path) -> dict:
     """Read a run and its input and compare the last state with a reference."""
     from febio_warp.io import read_feb, read_xplt
+    from febio_warp.runfile import matches_sha256
 
     ref = json.loads(reference.read_text())
     model = read_feb(deck)
@@ -155,7 +155,7 @@ def compare(run: pathlib.Path, deck: pathlib.Path, reference: pathlib.Path) -> d
     axial_force = read_axial_force(model, plot_path)
     row = {
         "input": deck.name,
-        "same_input": hashlib.sha256(deck.read_bytes()).hexdigest() == ref.get("input_sha256"),
+        "same_input": matches_sha256(deck, ref.get("input_sha256") or ""),
         "reference": {"febio": ref.get("febio"), "states": ref["states"], "time": ref["time"]},
         "states": len(plot.states),
         "time": float(plot.times[-1]),

@@ -43,7 +43,6 @@ Quantities and tolerances
     the pressure, to 1e-5 relative, on one quad4 element and on the sheet.
 """
 
-import hashlib
 import json
 import math
 import pathlib
@@ -80,11 +79,9 @@ ALL = (
 
 
 def reference(case):
-    """FEBio's log records and plot file of a case, with the input checked
-    against the hash the reference was made from."""
+    """FEBio's log records and plot file of a case, and the path of its input."""
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_xplt(CASES / "febio" / f"{case}.xplt"), deck
 
 

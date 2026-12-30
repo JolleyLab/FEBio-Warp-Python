@@ -17,7 +17,6 @@ uncoupled HGO with local 0,0,0 and with 2,7,4; sixteen distorted penta6 with
 0,0,0; the hex8 block with a record as well.
 """
 
-import hashlib
 import json
 import pathlib
 import sys
@@ -46,7 +45,6 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

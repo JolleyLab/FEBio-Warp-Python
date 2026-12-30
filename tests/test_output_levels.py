@@ -28,7 +28,6 @@ The TPVR inputs of model repository project 152 ask for PLOT_STEP_FINAL and
 OUTPUT_FINAL in all three steps.
 """
 
-import hashlib
 import json
 import pathlib
 import tempfile
@@ -49,7 +48,6 @@ LEVEL_CASES = ("bk_levels_step_final_zero0", "bk_levels_step_final_zero1", "bk_l
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

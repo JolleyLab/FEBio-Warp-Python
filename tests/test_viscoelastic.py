@@ -32,7 +32,6 @@ the binding reads and refuses; and that the adjoint of one state and
 a run are in tests/test_history_adjoint.py.
 """
 
-import hashlib
 import itertools
 import json
 import pathlib
@@ -69,7 +68,6 @@ TERMS = dict(g0=0.4, g1=0.3, g2=0.2, g3=0.1, t1=0.05, t2=0.4, t3=3.0)
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

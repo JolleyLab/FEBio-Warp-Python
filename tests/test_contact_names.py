@@ -20,7 +20,6 @@ FEBio to 4e-12 (displacement) and 4e-11 (reaction force), with its iterations.
 """
 
 import copy
-import hashlib
 import json
 import pathlib
 import unittest
@@ -41,7 +40,6 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 def load(case):
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

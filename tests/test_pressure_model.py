@@ -17,7 +17,6 @@ the vessel's material pulled 30 percent with free sides, with "default" and
 with the option left out.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -43,7 +42,6 @@ def hgo(**options):
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

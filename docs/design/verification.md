@@ -46,8 +46,9 @@ flowchart TB
     cmp --> notyet["Not yet runnable<br/>(coverage report)"]
 ```
 
-A reference is valid only for the input whose SHA-256 hash it carries; a test that finds another
-hash skips.
+A reference is valid only for the input it was made from, whose SHA-256 hash it records. An input in
+this repository is held by Git, and tests do not check its hash; a changed input comes with a new
+reference. A test of an input from outside skips on another hash, with CRLF line endings read as LF.
 
 ## 3. The inputs
 
@@ -107,7 +108,7 @@ mass damping, `normal displacement`, penta6 and the uncoupled HGO have one each.
 The open application models in the [FEBio model repository](https://repo.febio.org/modelRepo) are
 public and large, so they are referred to there and not copied. Tests read them from the folder
 named in `FEBIO_MODEL_REPOSITORY` (`project_<number>/` with the files as downloaded) and skip
-without it, without the file, or on another hash.
+without it, without the file, or on another hash (line endings aside).
 
 | Project | Paper | Inputs | State here |
 | --- | --- | --- | --- |

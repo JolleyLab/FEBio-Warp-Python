@@ -17,7 +17,6 @@ references/small_problems: an elliptic tube pressed inward in two steps, the
 second with `relative`.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -46,7 +45,6 @@ def tube():
 def load(case=CASE):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

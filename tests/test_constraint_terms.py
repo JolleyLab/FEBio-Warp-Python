@@ -30,7 +30,6 @@ for BFGS and the references are of that version.
 """
 
 import ast
-import hashlib
 import json
 import os
 import pathlib
@@ -71,7 +70,6 @@ SMALL = {
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

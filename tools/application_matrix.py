@@ -48,8 +48,8 @@ difference and the spread of `repeats`, not a pass or a failure of restart.
 
 The inputs are public: the FEBio model repository (FEBIO_MODEL_REPOSITORY)
 and references/small_problems. The project 152 row is made from its input by
-febio_warp.remesh as tools/remeshed_tpvr_baseline.json records it, and its
-sha256 is checked. The kernel caches are WARP_CACHE_PATH and CUPY_CACHE_DIR,
+febio_warp.remesh as tools/remeshed_tpvr_baseline.json records it, and the
+sha256 of what is made is checked. The kernel caches are WARP_CACHE_PATH and CUPY_CACHE_DIR,
 by default in OUTDIR, caches of its own so that a compile is seen.
 """
 

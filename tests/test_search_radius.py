@@ -11,7 +11,6 @@ point meets two neighbouring triangles there, both inside the band of
 `search_tol`, and FEBio's gap is that of the triangle not chosen here; the gap of every facet at the end 3e-11 mm.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -31,7 +30,6 @@ NAMES = ("se_short_radius", "se_short_radius_quad", "se_short_radius_flipped")
 def load(case):
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 

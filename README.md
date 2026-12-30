@@ -57,7 +57,7 @@ uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a s
 
 Its keys are `input` (a path relative to the file, or `model_repository:project_<n>/<file>` for a file of
 the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), found under
-`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `linear_preset`, `[choices]`, `device`
+`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`, whatever its line endings), `preset`, `linear_preset`, `[choices]`, `device`
 (`"auto"`: the first GPU, else the CPU), `linear_solver`, `factor_dtype`, `refine`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
 `fixed_grid` for the input's step size throughout, `last_step` to end with that step) applied to every
 step, and `reference`, a FEBio plot file of the input that the run is compared with at the end; options on

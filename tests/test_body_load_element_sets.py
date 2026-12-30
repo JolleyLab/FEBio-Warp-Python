@@ -19,7 +19,6 @@ here to 1e-10 of the largest value of each record, with FEBio's iteration
 count to within a small allowance.
 """
 
-import hashlib
 import json
 import pathlib
 import unittest
@@ -39,7 +38,6 @@ CASES = ROOT / "references" / "small_problems"
 def load(case):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     deck = CASES / ref["input"]
-    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
     return ref, read_feb(deck)
 
 
