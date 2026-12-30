@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/logo-dark.svg">
+  <img src="docs/images/logo/logo-light.svg" alt="FEBio-Warp logo" width="440">
+</picture>
+
 # FEBio-Warp-Python
 
 GPU-accelerated, differentiable finite element mechanics for cardiovascular simulation,
