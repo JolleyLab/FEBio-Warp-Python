@@ -188,3 +188,47 @@ jobs:
                 [[ "$out" == *"HTTP 404"* ]] || { echo "$out"; exit 1; }
               fi
             done
+
+  cpu-windows:
+    # Windows on the CPU, as a user meets it: Git's own line-ending setting
+    # and Python's own text encoding are left as they are. It blocks nothing
+    # while continue-on-error stands.
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Line endings, temp folder, processor
+        run: |
+          git config --show-origin --get core.autocrlf || echo "core.autocrlf unset"
+          git ls-files --eol AGENTS.md
+          echo "TEMP=$TEMP workspace=$GITHUB_WORKSPACE cpu=$PROCESSOR_IDENTIFIER"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          version: "0.13.6"
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: FEBio test suite, at the commit the tests name
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          repository: febiosoftware/TestSuite
+          ref: 986005fc1865f5de7f2c789b8153d6f8fe2c0acd
+          path: TestSuite
+          persist-credentials: false
+      - name: Unit tests, ci tier (CPU)
+        env:
+          FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
+        run: uv run --no-sync tools/run_tests.py --tier ci -v --durations 25
+      - name: Windows-sensitive modules outside ci
+        # Paths, symlinks, run files and round-off, which the ci tier does not reach.
+        if: ${{ !cancelled() }}
+        env:
+          FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
+        run: >-
+          uv run --no-sync tools/run_tests.py --tier quick -v --durations 25
+          --modules test_run_record,test_febio_command,test_runfile,test_runfile_start,test_edge_to_surface_sliding
