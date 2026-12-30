@@ -20,6 +20,7 @@ uncoupled HGO with local 0,0,0 and with 2,7,4; sixteen distorted penta6 with
 import hashlib
 import json
 import pathlib
+import sys
 import unittest
 from dataclasses import replace
 
@@ -171,8 +172,13 @@ class ReadingTests(unittest.TestCase):
 # time step differs. The first iterates of a time step that starts at the
 # reference state depend on HGO's fiber switch (E >= 0 with E about 1e-16),
 # which the rounding of each device decides at each point
-# (docs/design/materials.md, section 4.3, AF5). Measured on CPU and on a Tesla
-# P100 ("cuda"); another GPU may round otherwise.
+# (docs/design/materials.md, section 4.3, AF5). Measured on CPU under Linux
+# ("cpu") and under Windows ("cpu, windows", on the processor that gives the
+# "cpu" counts under Linux) and on a Tesla P100 ("cuda"); another GPU may round
+# otherwise.
+ROUNDING = DEVICE.split(":")[0]
+if ROUNDING == "cpu" and sys.platform == "win32":
+    ROUNDING = "cpu, windows"
 FEBIO_ITERATIONS = {
     "bk_hgo_local_axes": [5, 4, 4, 4, 4, 4, 4, 4, 4, 3],
     "bk_hgo_local_axes_triple": [7, 3, 3, 3, 3, 3, 3, 3, 3, 3],
@@ -181,15 +187,18 @@ FEBIO_ITERATIONS = {
 }
 FIRST_TIME_STEP = {
     ("bk_hgo_local_axes_triple", "cuda"): 6,
+    ("bk_hgo_local_axes_triple", "cpu, windows"): 6,
     ("bk_penta6_hgo_local_axes", "cpu"): 6,
+    ("bk_penta6_hgo_local_axes", "cpu, windows"): 6,
     ("bk_hgo_local_axes_record", "cpu"): 6,
+    ("bk_hgo_local_axes_record", "cpu, windows"): 6,
     ("bk_hgo_local_axes_record", "cuda"): 6,
 }
 
 
 def expected_iterations(case):
     counts = list(FEBIO_ITERATIONS[case])
-    counts[0] = FIRST_TIME_STEP.get((case, DEVICE.split(":")[0]), counts[0])
+    counts[0] = FIRST_TIME_STEP.get((case, ROUNDING), counts[0])
     return counts
 
 
@@ -223,8 +232,9 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_hex8_local_2_7_4(self):
         """The triple 2,7,4: the same tolerances (measured 5e-13, 3.5e-12,
-        6.5e-13). FEBio's iterations on CPU; on a Tesla P100 the first time
-        step takes 6 against FEBio's 7 (FIRST_TIME_STEP)."""
+        6.5e-13). FEBio's iterations on CPU under Linux; on a Tesla P100 and
+        on CPU under Windows the first time step takes 6 against FEBio's 7
+        (FIRST_TIME_STEP)."""
         self.check("bk_hgo_local_axes_triple")
 
     def test_penta6_local_0_0_0(self):

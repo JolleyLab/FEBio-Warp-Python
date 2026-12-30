@@ -25,6 +25,7 @@ z (docs/design/contact.md, "Gradients (stage E-G)").
 import hashlib
 import json
 import pathlib
+import sys
 import unittest
 
 import numpy as np
@@ -211,9 +212,11 @@ class TestPlate(unittest.TestCase):
     def test_seg_up_3(self):
         """The same with `seg_up` 3, to the time step before the second tie
         (t = 0.95, where the run parts from FEBio's by 0.8 percent and
-        joins it again at t = 1). On a GPU the tie at t = 0.9 goes the other
-        way, so there it is compared to the time step before it."""
-        compare(self, "es_beam_slid_seg_up_3", time_steps=18 if DEVICE == "cpu" else 17)
+        joins it again at t = 1). On a GPU, and on the CPU under Windows,
+        the tie at t = 0.9 goes the other way, so there it is compared to
+        the time step before it."""
+        as_febio = DEVICE == "cpu" and sys.platform != "win32"
+        compare(self, "es_beam_slid_seg_up_3", time_steps=18 if as_febio else 17)
 
     @unittest.skipIf(DEVICE != "cpu", "the ties at the ridge go either way on a GPU")
     def test_beam_slid_to_the_end(self):
