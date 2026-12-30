@@ -472,7 +472,7 @@ class Arguments(InAFolder):
                     self.assertEqual(file.read_text().count("*Step"), 7)
                     self.assertEqual(set(re.findall(r"^File = (.*)$", log, re.M)), {str(folder / name)})
 
-    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only file")
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write to a read-only file")
     def test_a_read_only_file(self):
         """The log: one line, exit 1, as FEBio. A data file: its rows go to the log."""
         feb = self.input("bk_levels_mixed")
@@ -484,17 +484,21 @@ class Arguments(InAFolder):
         self.assertIn(f"the log cannot be written: {log} (no permission to write to it)", printed)
         self.assertEqual({p.name for p in self.folder.iterdir()}, {feb.name, log.name})
         self.assertEqual(log.read_text(), "earlier")
+        log.chmod(0o644)  # Windows does not delete a read-only file
         log.unlink()
         data.write_text("earlier")
         data.chmod(0o444)
+        self.addCleanup(data.chmod, 0o644)
         self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 0)
         self.assertIn("FAILED CREATING DATA FILE", log.read_text())
         self.assertEqual(data.read_text(), "earlier")
         # The plot file is renamed into place, which needs its folder; a
-        # folder that cannot be entered is no traceback either.
+        # folder that cannot be entered is no traceback either. Not on
+        # Windows, where the mode of a folder keeps no file out of it.
+        folder_modes = sys.platform != "win32"
         (self.folder / "plots").mkdir()
         (self.folder / "plots" / "a.xplt").write_text("earlier")
-        for mode in (0o555, 0):
+        for mode in (0o555, 0) if folder_modes else ():
             (self.folder / "plots").chmod(mode)
             for option in ("-p", "-o") if mode == 0 else ("-p",):
                 with self.subTest(mode=mode, option=option):
@@ -508,6 +512,8 @@ class Arguments(InAFolder):
         code, printed = self.call("-i", feb, "-o", self.folder / "none" / "new.log")
         self.assertEqual((code, (self.folder / "none").exists()), (1, False))
         self.assertIn("its log cannot be written", printed)
+        if not folder_modes:
+            return
         self.folder.chmod(0o555)
         self.addCleanup(self.folder.chmod, 0o755)
         code, printed = self.call("-i", feb, "-o", self.folder / "new.log")
