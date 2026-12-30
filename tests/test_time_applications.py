@@ -133,7 +133,8 @@ class Compare(unittest.TestCase):
                 if where == "references":
                     self.assertTrue((tool.ROOT / path).is_file(), path)
                 else:
-                    self.assertEqual(tool.input_path(name, {"FEBIO_MODEL_REPOSITORY": "/r"}).parts[:2], ("/", "r"))
+                    found = tool.input_path(name, {"FEBIO_MODEL_REPOSITORY": "/r"})
+                    self.assertTrue(found.is_relative_to(pathlib.Path("/r")), found)
         with self.assertRaises(SystemExit):
             tool.input_path("Dilation_Mitral", {})
 

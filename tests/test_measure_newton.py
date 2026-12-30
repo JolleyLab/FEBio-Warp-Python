@@ -112,9 +112,10 @@ class MeasureNewton(unittest.TestCase):
             ):
                 # Present; their size is not asserted (a small input rounds to zero).
                 self.assertGreaterEqual(out[key], 0.0, key)
-            data = np.load(saved)
-            self.assertEqual(len(data["iterations"]), 4)  # the initial state and three steps
-            self.assertAlmostEqual(float(np.linalg.norm(data["displacement"])), out["displacement_norm"], places=12)
+            with np.load(saved) as data:  # closed: Windows does not delete an open file
+                self.assertEqual(len(data["iterations"]), 4)  # the initial state and three steps
+                found = float(np.linalg.norm(data["displacement"]))
+            self.assertAlmostEqual(found, out["displacement_norm"], places=12)
         from febio_warp.analysis import steps
 
         self.assertEqual(steps.collect.__name__, "collect")  # the tool's wrapper is removed after the run
