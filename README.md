@@ -1,3 +1,5 @@
+<img src="docs/images/febio_warp_logo.png" alt="FEBio-Warp logo" width="200">
+
 # FEBio-Warp-Python
 
 GPU-accelerated, differentiable finite element mechanics for cardiovascular simulation,
