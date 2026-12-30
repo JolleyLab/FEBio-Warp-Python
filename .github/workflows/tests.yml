@@ -191,10 +191,9 @@ jobs:
 
   cpu-windows:
     # Windows on the CPU, as a user meets it: Git's own line-ending setting
-    # and Python's own text encoding are left as they are. It blocks nothing
-    # while continue-on-error stands.
+    # and Python's own text encoding are left as they are. A failure shows
+    # red; tools/merge_pr.sh warns of it and does not refuse.
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 45
     defaults:
       run:

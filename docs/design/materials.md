@@ -283,7 +283,7 @@ point. The first iterates from the reference state then differ from FEBio's and 
 by at most one iteration in the cases held; converged states agree. Matching FEBio would take its
 arithmetic bit for bit, so it is left
 ([finding](../../findings/2026-12-06_hgo-fiber-switch-first-iterates.md)); `tests/test_local_axes.py`
-holds the counts per device, with kappa 0.1, since near 1/3 the frame hardly matters.
+allows either count of that time step where they differ, with kappa 0.1, since near 1/3 the frame hardly matters.
 
 ## 5. Standing measurements
 

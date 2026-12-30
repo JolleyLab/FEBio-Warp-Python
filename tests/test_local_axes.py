@@ -19,7 +19,6 @@ uncoupled HGO with local 0,0,0 and with 2,7,4; sixteen distorted penta6 with
 
 import json
 import pathlib
-import sys
 import unittest
 from dataclasses import replace
 
@@ -166,17 +165,13 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(any("not inside a mixture" in i.note for i in issues if i.status == NOT_SUPPORTED))
 
 
-# Newton iterations per time step: FEBio's, and this code's where its first
-# time step differs. The first iterates of a time step that starts at the
-# reference state depend on HGO's fiber switch (E >= 0 with E about 1e-16),
-# which the rounding of each device decides at each point
-# (docs/design/materials.md, section 4.3, AF5). Measured on CPU under Linux
-# ("cpu") and under Windows ("cpu, windows", on the processor that gives the
-# "cpu" counts under Linux) and on a Tesla P100 ("cuda"); another GPU may round
-# otherwise.
-ROUNDING = DEVICE.split(":")[0]
-if ROUNDING == "cpu" and sys.platform == "win32":
-    ROUNDING = "cpu, windows"
+# FEBio's Newton iterations per time step. The first iterates of a time step
+# that starts at the reference state depend on HGO's fiber switch (E >= 0 with
+# E about 1e-16), which the rounding of each device and platform decides at each
+# point (docs/design/materials.md, section 4.3, AF5): for the cases of
+# FIRST_TIME_STEP the first time step may take either count. Seen so far, for
+# the triple, the penta6 and the record: 7, 6, 6 on CPU under Linux, 6, 6, 6 on
+# CPU under Windows, and 6, 5, 6 on a Tesla P100.
 FEBIO_ITERATIONS = {
     "bk_hgo_local_axes": [5, 4, 4, 4, 4, 4, 4, 4, 4, 3],
     "bk_hgo_local_axes_triple": [7, 3, 3, 3, 3, 3, 3, 3, 3, 3],
@@ -184,20 +179,10 @@ FEBIO_ITERATIONS = {
     "bk_hgo_local_axes_record": [5, 4, 4, 4, 4, 4, 4, 4, 4, 4],
 }
 FIRST_TIME_STEP = {
-    ("bk_hgo_local_axes_triple", "cuda"): 6,
-    ("bk_hgo_local_axes_triple", "cpu, windows"): 6,
-    ("bk_penta6_hgo_local_axes", "cpu"): 6,
-    ("bk_penta6_hgo_local_axes", "cpu, windows"): 6,
-    ("bk_hgo_local_axes_record", "cpu"): 6,
-    ("bk_hgo_local_axes_record", "cpu, windows"): 6,
-    ("bk_hgo_local_axes_record", "cuda"): 6,
+    "bk_hgo_local_axes_triple": (6, 7),
+    "bk_penta6_hgo_local_axes": (5, 6),
+    "bk_hgo_local_axes_record": (5, 6),
 }
-
-
-def expected_iterations(case):
-    counts = list(FEBIO_ITERATIONS[case])
-    counts[0] = FIRST_TIME_STEP.get((case, ROUNDING), counts[0])
-    return counts
 
 
 class FebioAgreementTests(unittest.TestCase):
@@ -217,7 +202,9 @@ class FebioAgreementTests(unittest.TestCase):
         ):
             with self.subTest(name):
                 np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-9 * abs(logged).max())
-        self.assertEqual(results.iterations, expected_iterations(case))
+        first, *others = FEBIO_ITERATIONS[case]
+        self.assertIn(results.iterations[0], FIRST_TIME_STEP.get(case, (first,)))
+        self.assertEqual(results.iterations[1:], others)
         return results, nodal
 
     def test_hex8_local_0_0_0(self):
@@ -230,16 +217,14 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_hex8_local_2_7_4(self):
         """The triple 2,7,4: the same tolerances (measured 5e-13, 3.5e-12,
-        6.5e-13). FEBio's iterations on CPU under Linux; on a Tesla P100 and
-        on CPU under Windows the first time step takes 6 against FEBio's 7
+        6.5e-13). The first time step takes 6 iterations or FEBio's 7
         (FIRST_TIME_STEP)."""
         self.check("bk_hgo_local_axes_triple")
 
     def test_penta6_local_0_0_0(self):
         """Sixteen penta6, nodes 1, 2, 4 of the wedge (measured 5e-13,
-        1.6e-12, 3.0e-12). FEBio takes 5 iterations in the first time step,
-        as a Tesla P100 does, and the CPU 6; the nine others are FEBio's on
-        both (FIRST_TIME_STEP)."""
+        1.6e-12, 3.0e-12). The first time step takes FEBio's 5 iterations or
+        6 (FIRST_TIME_STEP); the nine others are FEBio's."""
         self.check("bk_penta6_hgo_local_axes")
 
     def test_a_record_and_local_axes_is_the_record_alone(self):
@@ -247,8 +232,8 @@ class FebioAgreementTests(unittest.TestCase):
         run equals the same input without <mat_axis> to round-off, and both
         agree with FEBio's run of the input with both (measured 3.9e-12,
         3.1e-12, 5.7e-13), which is 0.19 of the largest reaction away from
-        FEBio's run with the local frames alone. First time step: 6
-        iterations on CPU and on a Tesla P100 against FEBio's 5."""
+        FEBio's run with the local frames alone. First time step:
+        FEBio's 5 iterations or 6 (FIRST_TIME_STEP)."""
         both, nodal = self.check("bk_hgo_local_axes_record")
         _, model = load("bk_hgo_local_axes_record")
         material = model.material("vessel").params
