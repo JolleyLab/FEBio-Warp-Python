@@ -267,8 +267,8 @@ is returned.
 
 **Whole or not at all** ([io/atomic.py](../../src/febio_warp/io/atomic.py)): a temporary file in
 the same folder, synced, given a plain write's permissions, and renamed over the target
-(`os.replace`); on any error it is removed and the target left as it was. The plot file and log data
-a dump rewrites go the same way (`replace_file`).
+(`os.replace`); on any error the target is left as it was and it is removed, unless Windows refused
+the rename. A dump's plot file and log data too (`replace_file`).
 
 **The fingerprint** (`structure`): the node ids in order; the field table; each part's
 connectivity; the terms with history by key, with their kinds and array shapes; and what each one's
