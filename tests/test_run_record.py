@@ -8,6 +8,7 @@ gradient sweep (docs/design/run_path.md, section 2)."""
 import contextlib
 import io
 import json
+import os
 import pathlib
 import re
 import tempfile
@@ -662,7 +663,7 @@ class Records(Folder):
 
     def test_no_record_beside_a_device(self):
         path = self.write("nowhere", "[control]\nlast_step = 1\n", self.no_log())
-        ran = command(["run", path, "-o", "/dev/null"])
+        ran = command(["run", path, "-o", os.devnull])
         self.assertEqual(ran.code, 0, ran.text)
         self.assertNotIn("record", ran.text)
 

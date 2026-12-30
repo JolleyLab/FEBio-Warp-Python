@@ -44,7 +44,8 @@ def call(argv):
 class Load(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = pathlib.Path(self.tmp.name)
+        # As `load` gives its paths: Windows may name the folder by a short name (RUNNER~1).
+        self.dir = pathlib.Path(self.tmp.name).resolve()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -200,8 +201,13 @@ class Load(unittest.TestCase):
                 load(self.write(head + text))
 
     def test_relative_input(self):
-        path = self.write(f'input = "{pathlib.Path(os.path.relpath(RETRY, self.dir)).as_posix()}"\n')
-        self.assertEqual(load(path).input, RETRY)
+        """A path from the folder of the run file. The input is beside it: on
+        Windows no relative path leads to another drive."""
+        for folder in ("inputs", "runs"):
+            (self.dir / folder).mkdir()
+        feb = self.dir / "inputs" / RETRY.name
+        feb.write_bytes(RETRY.read_bytes())
+        self.assertEqual(load(self.write(f'input = "../inputs/{feb.name}"\n', "runs/run.toml")).input, feb)
 
     def test_refusals(self):
         cases = {
