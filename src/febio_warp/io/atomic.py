@@ -93,6 +93,19 @@ def replacing(path, mode: str = "wb"):
         ) from refusal
 
 
+@contextlib.contextmanager
+def gathering(failures: list | None):
+    """Add an error of the block to `failures`, so that the files after it are
+    still written; the caller says or raises what the list holds. Without a
+    list the error is raised. An interrupt always is."""
+    try:
+        yield
+    except Exception as failure:
+        if failures is None:
+            raise
+        failures.append(failure)
+
+
 def replace_file(path, data: bytes | str) -> None:
     """Write `data` (bytes, or text, written as UTF-8) to `path`
     whole or not at all."""
