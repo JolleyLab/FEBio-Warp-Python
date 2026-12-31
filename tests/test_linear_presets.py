@@ -549,6 +549,17 @@ class CommandLine(unittest.TestCase):
         self.assertIn("Settings of this run: preset febio_warp.", text)
         self.assertEqual(len(lines_of(text, "linear preset: fp64 \u2192")), 1)
 
+    def test_the_line_on_a_screen_without_its_arrow(self):
+        """A standard output whose encoding lacks the arrow of the line (a
+        file or a pipe on Windows): the run goes on, and the arrow is printed
+        as its escape."""
+        screen = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with contextlib.redirect_stdout(screen):
+            code = main(["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", "fp64", "-o", self.out])
+        screen.flush()
+        self.assertEqual(code, 0)
+        self.assertIn(b"linear preset: fp64 \\u2192 ", screen.buffer.getvalue())
+
     @unittest.skipUnless(has_cudss_here(), "needs a CUDA device and cuDSS (the gpu extra)")
     def test_cudss_presets_on_the_device(self):
         """fp64-lazy, fp64-lazy-symmetric and fp32-refine1 run, and say so

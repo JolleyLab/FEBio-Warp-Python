@@ -386,7 +386,21 @@ def main(argv=None, log=None):
     argv: the arguments, or what `command_parser` made of them. log: for
     `run`, a log of the caller's own (febio_command.py, FebioLog) that takes
     every line in place of the screen, names the plot file and writes the log
-    data."""
+    data. Without one, what is printed goes through the screens of
+    febio_command.py: a character the screen's encoding lacks (the arrow of
+    the line on a linear preset, in a file or a pipe on Windows) is printed
+    as its escape."""
+    if log is not None:  # that caller has the screens already
+        return _main(argv, log)
+    from .febio_command import screens
+
+    with screens():
+        return _main(argv, log)
+
+
+def _main(argv, log):
+    """`main`, with what it prints on its way to the caller's log or to the
+    screens: every command of the module docstring."""
     args = argv if isinstance(argv, argparse.Namespace) else command_parser().parse_args(argv)
     say = log or print
 

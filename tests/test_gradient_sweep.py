@@ -4,7 +4,9 @@
 over a node set at the end of the run, against a central difference of two
 runs of the tool's own `fd` mode (docs/design/sensitivity.md, section 15)."""
 
+import contextlib
 import importlib
+import io
 import json
 import pathlib
 import tempfile
@@ -115,7 +117,13 @@ class Arguments(unittest.TestCase):
                 f'input = "{INPUT.as_posix()}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\n'
             )
             common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
-            main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
+            # A standard output whose encoding lacks the arrow of the line (a
+            # file or a pipe on Windows): it is printed as its escape.
+            screen = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+            with contextlib.redirect_stdout(screen):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
+            screen.flush()
+            self.assertIn(b"linear preset: fp64 \\u2192 ", screen.buffer.getvalue())
             info = json.loads((out / "a.json").read_text())
         self.assertEqual((info["linear_preset"], info["linear_solver"]), ("fp64", "auto"))
         self.assertEqual(info["pivot"], "AUTO")
