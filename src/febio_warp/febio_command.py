@@ -485,6 +485,21 @@ class _Screen:
         self._try(self.stream.flush)
 
 
+@contextlib.contextmanager
+def screens():
+    """Standard output and standard error as `_Screen`s while a command
+    runs, flushed at its end. For every command that prints the lines of a
+    run: the line on a linear preset has an arrow, which a file or a pipe on
+    Windows lacks."""
+    out, err = _Screen(sys.stdout), _Screen(sys.stderr)
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            yield
+        finally:
+            out.flush()
+            err.flush()
+
+
 HELP = """usage: {name} [-i] FILE [-o LOG] [-p PLOT] [-silent] [options of `python -m febio_warp run`]
 
 Run a FEBio input file with FEBio-Warp, called as FEBio is called.
@@ -542,7 +557,6 @@ def with_extension(name: str) -> str:
 def main(argv=None) -> int:
     name = Path(sys.argv[0]).name
     argv = sys.argv[1:] if argv is None else list(argv)
-    out, err = _Screen(sys.stdout), _Screen(sys.stderr)
 
     def terminated(signum, frame):
         raise KeyboardInterrupt(f"signal {signal.Signals(signum).name}")
@@ -550,7 +564,7 @@ def main(argv=None) -> int:
     # `run` has the same handler, for the time it solves only.
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, terminated) if on_main else None
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with screens():
         try:
             if "-h" in argv or "--help" in argv:
                 print(HELP.format(name=name, variable=DEVICE_VARIABLE))
@@ -565,8 +579,6 @@ def main(argv=None) -> int:
         finally:
             if on_main:
                 signal.signal(signal.SIGTERM, previous)
-            out.flush()
-            err.flush()
 
 
 def command(argv) -> int:
