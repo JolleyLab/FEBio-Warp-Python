@@ -34,7 +34,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 
 from febio_warp.__main__ import command_parser
 from febio_warp.febio_command import DEVICE_VARIABLE, ERROR, NORMAL, FebioLog, _Screen, main
-from febio_warp.io import read_feb, read_xplt
+from febio_warp.io import atomic, read_feb, read_xplt
 from febio_warp.output.logdata import LOG_HEAD, is_foreign_log, read_data_file, read_log_records
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -632,6 +632,52 @@ class Arguments(InAFolder):
         code, printed = self.call("--help")
         self.assertEqual(code, 0)
         self.assertIn(DEVICE_VARIABLE, printed)
+
+
+class AFileThatIsOpen(unittest.TestCase):
+    """Windows refuses to replace a file that another program has open (io/atomic.py)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = pathlib.Path(folder.name) / "a.xplt"
+        self.path.write_bytes(b"earlier")
+
+    def names(self):
+        return {p.name for p in self.path.parent.iterdir()}
+
+    def test_a_short_lock_is_waited_for(self):
+        rename, refusals = os.replace, [PermissionError(13, "in use")] * 2
+
+        def replace(*names):
+            if refusals:
+                raise refusals.pop()
+            rename(*names)
+
+        with mock.patch.object(atomic.os, "replace", replace), mock.patch.object(atomic.time, "sleep") as sleep:
+            atomic.replace_file(self.path, b"new")
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], list(atomic.WAITS[:2]))
+        self.assertEqual((self.path.read_bytes(), self.names()), (b"new", {"a.xplt"}))
+
+    def test_a_long_lock_keeps_the_new_file(self):
+        """The lock is a real one on Windows, and stands for one elsewhere."""
+        refused = mock.patch.object(atomic.os, "replace", side_effect=PermissionError(13, "in use"))
+        with self.path.open("rb"), contextlib.nullcontext() if sys.platform == "win32" else refused:
+            with mock.patch.object(atomic.time, "sleep") as sleep, self.assertRaises(PermissionError) as raised:
+                atomic.replace_file(self.path, b"new")
+        self.assertEqual(sleep.call_count, len(atomic.WAITS))
+        self.assertEqual(self.path.read_bytes(), b"earlier")
+        (kept,) = self.names() - {"a.xplt"}
+        self.assertEqual((self.path.parent / kept).read_bytes(), b"new")
+        self.assertIn(kept, str(raised.exception))
+        self.assertEqual(raised.exception.filename, str(self.path))
+
+    def test_an_interrupt_while_it_waits_leaves_no_file(self):
+        refused = mock.patch.object(atomic.os, "replace", side_effect=PermissionError(13, "in use"))
+        with refused, mock.patch.object(atomic.time, "sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                atomic.replace_file(self.path, b"new")
+        self.assertEqual((self.path.read_bytes(), self.names()), (b"earlier", {"a.xplt"}))
 
 
 class WithoutWarp(unittest.TestCase):
