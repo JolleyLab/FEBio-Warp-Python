@@ -70,6 +70,7 @@ from febio_warp.analysis.choices import (
 )
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
+from febio_warp.febio_command import screens
 from febio_warp.io import read_feb
 from febio_warp.model.model import Model
 from febio_warp.run_record import gradient_refusals, held_fixed, step_values
@@ -144,7 +145,15 @@ def residual_at(system, state, free):
 def main(argv=None):
     """The command line of the module docstring: read the options, run the
     model forward (with the entries of `--move` changed), for `grad` make one
-    reverse sweep per output, and write the JSON."""
+    reverse sweep per output, and write the JSON. What it prints goes through
+    the screens of febio_command.py, as `python -m febio_warp run` does."""
+    with screens():
+        return _main(argv)
+
+
+def _main(argv):
+    """`main`, with what it prints on its way to the screens: the forward
+    run, the reverse sweeps of `grad`, and the JSON."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("grad", "fd"))
     parser.add_argument("input")
