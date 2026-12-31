@@ -105,36 +105,38 @@ def write_partial(model, err, out, log_path, system=None, source=None, say=print
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
     to continue the run; and the record of a run file's run (`record`,
     run_record.py, or None). Said in one line. The error that stopped the run
-    goes on whatever happens here: a write that fails is said, not raised."""
+    goes on whatever happens here: a write that fails is said, not raised,
+    and the files after it are still written."""
     from .io import write_xplt
+    from .io.atomic import gathering
     from .io.state_file import write_state
     from .output.logdata import write_logfile
 
-    written, failed = [], None
+    written, failed, failures = [], None, []
     results = getattr(err, "results", None)
     state = getattr(err, "state", None)
-    try:
-        if results is not None and results.states:
+    if results is not None and results.states:
+        with gathering(failures):
             write_xplt(model, results, out)
             if record is not None:
                 record.output = out
             written.append(f"{out} with the {len(results.plotted)} states before it")
-        if results is not None and log_path is not None:
-            written += [str(path) for path in write_logfile(model, results, log_path, True, data_files)]
-        if state is not None:
+    if results is not None and log_path is not None:
+        with gathering(failures):
+            written += [str(path) for path in write_logfile(model, results, log_path, True, data_files, failures)]
+    if state is not None:
+        with gathering(failures):
             path = Path(out).with_suffix(".failed.npz")
             failed = write_state(path, state, system, source=source, failed=True)
             written.append(f"{failed} with the last converged State, at time {state.time:g}")
-    except Exception as failure:
-        # The error of the run is the one that goes on; this one is said.
-        written.append(f"nothing more: {failure!r}")
     if record is not None:
         try:
             written.append(str(record.write(results, err, failed)))
         except Exception as failure:
             written.append(f"no record: {failure!r}")
     what = type(err).__name__
-    say(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
+    said = [f"not written: {type(failure).__name__}: {failure}" for failure in failures]
+    say(f"the run stopped ({what}): wrote " + "; ".join((written or ["nothing"]) + said))
 
 
 def write_record(record, results, say, quiet=False) -> bool:
@@ -416,6 +418,7 @@ def _main(argv, log):
         return 0
 
     from .io import read_feb, write_vtkhdf, write_xplt
+    from .io.atomic import gathering
     from .runfile import STEP_FLAGS, RunFileError, apply, load
 
     run_file, before = None, None
@@ -762,29 +765,39 @@ def _main(argv, log):
     finally:
         if on_main:
             signal.signal(signal.SIGTERM, previous)
+    recorded = True
     if record is not None:
         record.end()
         # Before the files, so that one that cannot be written leaves the record
         # of a completed run; again with the plot file.
-        write_record(record, results, say, quiet=True)
-    write_xplt(model, results, out)
-    say(f"wrote {out}")
-    recorded = True
-    if record is not None:
+        recorded = write_record(record, results, say, quiet=True)
+    # Each file is tried, whatever became of the one before it; the first
+    # error is raised at the end.
+    failures, plotted = [], False
+    with gathering(failures):
+        write_xplt(model, results, out)
+        plotted = True
+        say(f"wrote {out}")
+    if record is not None and plotted:
         record.output = out
         recorded = write_record(record, results, say)
     if write_log:
-        for written in write_logfile(model, results, log_path, True, data_files):
-            say(f"wrote {written}")
+        with gathering(failures):
+            for path in write_logfile(model, results, log_path, True, data_files, failures):
+                say(f"wrote {path}")
     if args.axial_force:
         from .output.truss_force import write_axial_force
 
-        for written in write_axial_force(model, results, Path(out).with_suffix("")):
-            say(f"wrote {written}")
+        with gathering(failures):
+            for path in write_axial_force(model, results, Path(out).with_suffix(""), failures):
+                say(f"wrote {path}")
     if args.vtkhdf:
-        write_vtkhdf(model, results, args.vtkhdf, axial_force=args.axial_force)
-        say(f"wrote {args.vtkhdf}")
-    if run_file is not None and run_file.reference is not None:
+        with gathering(failures):
+            write_vtkhdf(model, results, args.vtkhdf, axial_force=args.axial_force)
+            say(f"wrote {args.vtkhdf}")
+    for failure in failures:
+        say(f"not written: {type(failure).__name__}: {failure}")
+    if run_file is not None and run_file.reference is not None and plotted:
         from .runfile import compare_plot_files
 
         for line in compare_plot_files(out, run_file.reference):
@@ -800,8 +813,12 @@ def _main(argv, log):
                 add_block(record.path, "settled", shareable(values, record.path.resolve().parent))
             except (OSError, ValueError) as err:
                 say(f"settled: not in the record: {err}")
-    if kept is not None and kept.missing():
-        say("\n".join(kept.missing()))
+    missing = kept.missing() if kept is not None else ()
+    if missing:
+        say("\n".join(missing))
+    if failures:
+        raise failures[0]
+    if missing:
         return FILE_MISSING
     return COMPLETED if recorded else FILE_MISSING
 

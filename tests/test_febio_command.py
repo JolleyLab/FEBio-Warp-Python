@@ -33,6 +33,8 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.__main__ import command_parser
+from febio_warp.__main__ import main as run_command
+from febio_warp.assembly.system import SolveError
 from febio_warp.febio_command import DEVICE_VARIABLE, ERROR, NORMAL, FebioLog, _Screen, main
 from febio_warp.io import atomic, read_feb, read_xplt
 from febio_warp.output.logdata import LOG_HEAD, is_foreign_log, read_data_file, read_log_records
@@ -678,6 +680,65 @@ class AFileThatIsOpen(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 atomic.replace_file(self.path, b"new")
         self.assertEqual((self.path.read_bytes(), self.names()), (b"earlier", {"a.xplt"}))
+
+
+class AnOutputThatIsOpen(InAFolder):
+    """One output file that cannot be written does not stop the others."""
+
+    EARLIER = f"FEBio-Warp{LOG_HEAD}\n"  # a log of ours, which a run writes over
+
+    @contextlib.contextmanager
+    def held(self, *paths):
+        """The files `paths` open in another program: really on Windows, and
+        elsewhere with their rename refused."""
+        rename = os.replace
+
+        def replace(temporary, path):
+            if pathlib.Path(path) in paths:
+                raise PermissionError(13, "in use")
+            rename(temporary, path)
+
+        with contextlib.ExitStack() as stack:
+            for path in paths:
+                path.write_text(self.EARLIER)
+                stack.enter_context(path.open("rb"))
+            stack.enter_context(mock.patch.object(atomic, "WAITS", ()))
+            if sys.platform != "win32":
+                stack.enter_context(mock.patch.object(atomic.os, "replace", replace))
+            yield
+
+    def run_raising(self, error, *arguments):
+        """(the error, what was printed) of `febio_warp run`."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(error) as raised:
+            run_command(["run", *map(str, arguments), "--device", DEVICE])
+        return raised.exception, out.getvalue()
+
+    def test_a_run_that_completes(self):
+        record = '<element_data data="sx" file="sx.txt" elem_set="Chords"/>'
+        feb = self.input("ch_truss_chords", ("<logfile>", "<logfile>" + record))
+        plot, log, hdf = (feb.with_suffix(end) for end in (".xplt", ".log", ".vtkhdf"))
+        with self.held(plot, log):
+            error, printed = self.run_raising(PermissionError, feb, "-o", plot, "--axial-force", "--vtkhdf", hdf)
+        self.assertEqual(error.filename, str(plot))  # the first
+        self.assertEqual([path.read_text() for path in (plot, log)], [self.EARLIER] * 2)
+        self.assertEqual(printed.count("not written: PermissionError"), 2, printed)
+        self.assertEqual(len(read_data_file(self.folder / "sx.txt")), 11)
+        for path in (self.folder / "sx.txt", self.folder / "ch_truss_chords_Chords_axial_force.dat", hdf):
+            self.assertTrue(path.is_file(), path)
+            self.assertIn(f"wrote {path}", printed)
+
+    def test_a_run_that_fails(self):
+        """The log data and the State to continue from are there."""
+        feb = self.input("bm_retry_one_element", JUMP)
+        plot, log, state = (feb.with_suffix(end) for end in (".xplt", ".log", ".failed.npz"))
+        with self.held(plot):
+            _, printed = self.run_raising(SolveError, feb, "-o", plot)
+        self.assertEqual(plot.read_text(), self.EARLIER)
+        self.assertTrue(log.is_file() and state.is_file(), printed)
+        (said,) = [line for line in printed.splitlines() if line.startswith("the run stopped")]
+        for part in (f"wrote {log}; {state} with", "not written: PermissionError", repr(str(plot))):
+            self.assertIn(part, said)
 
 
 class WithoutWarp(unittest.TestCase):

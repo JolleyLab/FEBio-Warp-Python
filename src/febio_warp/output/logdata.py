@@ -93,7 +93,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..io.atomic import replace_file
+from ..io.atomic import gathering, replace_file
 
 # Order of the six components of a symmetric tensor in the results
 # (FEBio's mat3ds order: xx, yy, zz, xy, yz, xz).
@@ -687,7 +687,9 @@ def record_entry(model, record: LogRecord, state) -> tuple:
     return log + f"File = {record.file}\n", comments + rows
 
 
-def write_logfile(model, results, path, overwrite: bool = False, data_files: dict | None = None) -> list:
+def write_logfile(
+    model, results, path, overwrite: bool = False, data_files: dict | None = None, failures: list | None = None
+) -> list:
     """Write the log data of a run: the log file `path`, and in its folder
     the files the records name (`log_file_targets`). Returns the paths
     written, the log file first. Folders that are missing are made.
@@ -698,6 +700,9 @@ def write_logfile(model, results, path, overwrite: bool = False, data_files: dic
     data_files: {record number: path}, where a data file goes to another
     place than `log_file_targets` gives (a restart, which keeps the files of
     the run before).
+
+    failures: a list that takes the error of each file that cannot be
+    written, while the others are; without it the first one is raised.
 
     Raises:
         FileExistsError: `path` is a log this function did not write
@@ -721,13 +726,16 @@ def write_logfile(model, results, path, overwrite: bool = False, data_files: dic
             if record.file:
                 files[record.number].append(rows)
     # Whole or not at all: a run with --dump rewrites them while it runs.
-    replace_file(path, "".join(log))
-    written = [path]
+    written = []
+    with gathering(failures):
+        replace_file(path, "".join(log))
+        written.append(path)
     for record in records:
         if record.file:
             target = targets[record.number]
-            replace_file(target, "".join(files[record.number]))
-            written.append(target)
+            with gathering(failures):
+                replace_file(target, "".join(files[record.number]))
+                written.append(target)
     return written
 
 

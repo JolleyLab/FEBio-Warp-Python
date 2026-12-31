@@ -29,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..io.atomic import gathering
+
 #: The name of the quantity in this package's own files. Not a FEBio name.
 AXIAL_FORCE = "axial force"
 
@@ -75,14 +77,14 @@ def axial_force_path(stem, name: str) -> Path:
     return stem.with_name(f"{stem.name}_{safe}_axial_force.dat")
 
 
-def write_axial_force(model, results, stem) -> list:
+def write_axial_force(model, results, stem, failures: list | None = None) -> list:
     """Write the axial force of every truss part, one file per part:
     `<stem>_<part>_axial_force.dat`. Returns the paths written.
 
     The layout is that of a data file FEBio writes for a log record with
     `file=`: for each state the lines `*Step`, `*Time` and `*Data`, then one
     row per element, "element ID value", tension positive. `read_data_file`
-    of output/logdata.py reads it.
+    of output/logdata.py reads it. `failures` is as in `write_logfile`.
     """
     written = []
     for name in truss_parts(model, results):
@@ -95,6 +97,7 @@ def write_axial_force(model, results, stem) -> list:
             )
             text += [f"{int(i)} {value:.12g}\n" for i, value in zip(ids, state.axial_force[name])]
         path = axial_force_path(stem, name)
-        path.write_text("".join(text), encoding="utf-8")
-        written.append(path)
+        with gathering(failures):
+            path.write_text("".join(text), encoding="utf-8")
+            written.append(path)
     return written
