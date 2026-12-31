@@ -17,6 +17,13 @@ The model
     radius 10 and wall 1, 12 long, of 24 x 6 hex8, its ends held. The ring
     is larger than the vessel, as a self-expanding frame is.
 
+    In its plane the ring is held at two nodes: the one at 0 degrees in y
+    and the one at 90 degrees in x. Two supports do not stop the ring from
+    turning as a rigid body. When the ring is crimped by nodal forces (the
+    default), a third support is added: the node at 180 degrees is held in
+    y. When it is crimped by the tool of `crimp_to`, the tool stops the
+    turning and the third support is left out.
+
     time 0 to 1   radial forces on the ring's nodes crimp it. The contact is
                   off (its penalty is on a load curve at zero), since the
                   ring starts where the wall is
@@ -155,6 +162,8 @@ def ring_in_tube(
                     f'<dof>{dof}</dof><scale lc="1">{f(crimp * c)}</scale></nodal_load>'
                 )
     quarter = (struts // 4) * per_strut + 1
+    # Add a third support (at 180 degrees) if nodal forces crimp the ring (no crimping tool).
+    at_0 = f"1,{count // 2 + 1}" if crimp_to is None else "1"
     constraint = (
         '<constraint name="ring_on_vessel" type="edge-to-surface sliding" surface="lumen">'
         f'<penalty lc="2">{f(penalty)}</penalty><radius>{f(wire)}</radius><search_radius>3.0</search_radius>'
@@ -203,7 +212,7 @@ def ring_in_tube(
 <Elements type="line2" name="Ring">{"".join(f'<elem id="{i + 1}">{a},{b}</elem>' for i, (a, b) in enumerate(ring_elems))}</Elements>
 {vessel_mesh}
 {sets}{vessel_sets}<NodeSet name="mid_struts">{join(mid)}</NodeSet>
-<NodeSet name="at_0">1</NodeSet><NodeSet name="at_90">{quarter}</NodeSet>
+<NodeSet name="at_0">{at_0}</NodeSet><NodeSet name="at_90">{quarter}</NodeSet>
 <Edge name="ring_edge">{"".join(f'<line2 id="{i + 1}">{a},{b}</line2>' for i, (a, b) in enumerate(ring_elems))}</Edge>
 {lumen}</Mesh>
 <MeshDomains><BeamDomain name="Ring" mat="wire" type="invariant-beam"/>{vessel_domain}</MeshDomains>
