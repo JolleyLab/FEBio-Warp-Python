@@ -13,6 +13,10 @@ Workflows that repeat are skills in `.agents/skills/`.
 - Let uv take the Python version from `.python-version`.
 - If a change alters dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it. Do not change the Warp pin as part of an unrelated change.
 - Never use `python -c "..."` to run temporary scripts that define `@wp.kernel` functions. Always write to a `.py` file, because Warp's code generation calls `inspect.getsourcelines()`, which fails for code that is not in a file.
+- The package, the tools and the tests also run on Windows, so in any code, not only in tests:
+  - Name the encoding of every text file opened, read or written (`open(..., encoding="utf-8")`, `read_text(encoding="utf-8")`, `write_text(..., encoding="utf-8")`). The default there is the computer's code page, which lacks characters our own output has (the arrow of the "linear preset" line), and a run ends with `UnicodeEncodeError`.
+  - Write a path into a run file, or any text that is parsed again, with `Path.as_posix()`, never through an f-string of the path itself: a backslash is an escape in a TOML string.
+  - Do not assume `fork`, `fcntl`, `SIGALRM`, `/tmp` or `.venv/bin/python` (there `.venv\Scripts\python.exe`). The rest is in `tests/README.md`, "Writing a test".
 - Pin GitHub Actions to commit hashes, not tags, and add a comment with the corresponding tag.
 - Tooling follows Warp. Do not change the Python version, the Ruff or uv versions, the line length or the lint rules on their own; see [docs/WARP_ALIGNMENT.md](docs/WARP_ALIGNMENT.md) for what is tracked and how an update is applied. `uv run tools/check_warp_alignment.py` reports the current differences.
 
